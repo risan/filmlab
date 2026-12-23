@@ -2,7 +2,7 @@ dist/
 node_modules/
 playwright-report/
 test-results/
-.wrangler/
+.cloudflare/
 *.log
 .env*
 .DS_Store
