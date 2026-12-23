@@ -10,9 +10,10 @@ import {
   useTemplateRef,
   watch,
 } from "vue";
-import { Engine, type CompareMode, type Layout } from "../engine/engine";
+import { Engine, type CompareMode, type Layout, type Look } from "../engine/engine";
 import { UnsupportedError } from "../engine/gl/context";
 import { filmCard } from "../films";
+import { UNSUPPORTED_COLORS } from "../io/heif";
 import { active, dragging, notify, photos, settings } from "../store";
 import { engine, engineError, setEngine } from "./engine-host";
 
@@ -25,7 +26,7 @@ const zoom = ref(0);
 const center = reactive({ x: 0.5, y: 0.5 });
 const loading = ref(false);
 const failed = ref("");
-const lookReady = ref(true);
+const look = shallowRef<Look>({ failed: false });
 const layout = shallowRef<Layout>();
 /** Canvas pixels per CSS pixel. */
 const density = ref(1);
@@ -53,6 +54,10 @@ const frame = computed(() => {
   );
 });
 
+/** Names the film that is really in the picture, also while another one is loading. */
+const shownFilm = computed(() => filmCard(look.value.film ?? settings.value.film).name);
+const filmPending = computed(() => !look.value.failed && look.value.film !== settings.value.film);
+
 /** Side by side, each half of the canvas holds one centred picture. */
 const besideLeft = computed(() =>
   layout.value ? (canvas.value!.width / 2 - layout.value.width) / 2 / density.value : 0,
@@ -63,9 +68,10 @@ onMounted(() => {
     const created = new Engine(canvas.value!);
     created.onLayout = (next) => {
       layout.value = next;
+      loading.value = false;
     };
-    created.onLook = (ready) => {
-      lookReady.value = ready;
+    created.onLook = (next) => {
+      look.value = next;
     };
     created.onError = (error) => {
       console.error(error);
@@ -140,10 +146,9 @@ watch(
   [() => active.value?.id, engine],
   async () => {
     const photo = active.value;
-    zoom.value = 0;
-    center.x = 0.5;
-    center.y = 0.5;
+    fit();
     failed.value = "";
+    layout.value = undefined;
 
     if (!engine.value) {
       return;
@@ -151,7 +156,6 @@ watch(
 
     if (!photo) {
       engine.value.clear();
-      layout.value = undefined;
       loading.value = false;
 
       return;
@@ -168,9 +172,11 @@ watch(
 
       if (active.value?.id === photo.id) {
         engine.value.clear();
-        layout.value = undefined;
         loading.value = false;
-        failed.value = `${photo.file.name} could not be opened. The file may be damaged, or its format is not supported.`;
+        failed.value =
+          error instanceof Error && error.message === UNSUPPORTED_COLORS
+            ? `${photo.file.name} has HDR or other special colours that this browser cannot open. Use Safari, or save the photo as JPEG first.`
+            : `${photo.file.name} could not be opened. The file may be damaged, or its format is not supported.`;
       }
     }
   },
@@ -186,6 +192,12 @@ function moveSplit(event: PointerEvent): void {
   }
 }
 
+function fit(): void {
+  zoom.value = 0;
+  center.x = 0.5;
+  center.y = 0.5;
+}
+
 function zoomTo(next: number, clientX?: number, clientY?: number): void {
   const box = layout.value;
 
@@ -193,21 +205,29 @@ function zoomTo(next: number, clientX?: number, clientY?: number): void {
     return;
   }
 
-  const fit = fitScale();
-  const target = next <= fit * 1.02 ? 0 : Math.min(MAX_ZOOM, next);
+  if (next <= fitScale() * 1.02) {
+    fit();
 
-  // Keep the point under the pointer in place. Side by side, each half has its own centre.
-  if (clientX !== undefined && clientY !== undefined && target > 0) {
-    const rect = area.value!.getBoundingClientRect();
-    const areaWidth = canvas.value!.width / (compare.value === "beside" ? 2 : 1);
-    const px = (((clientX - rect.left) * density.value) % areaWidth) - areaWidth / 2;
-    const py = (clientY - rect.top) * density.value - box.top - box.height / 2;
-    const { width, height } = photoSize();
-    const pointX = center.x + px / (width * box.scale);
-    const pointY = center.y + py / (height * box.scale);
-    move(pointX - px / (width * target), pointY - py / (height * target), target);
+    return;
   }
 
+  const target = Math.min(MAX_ZOOM, next);
+  const rect = area.value!.getBoundingClientRect();
+  // Keeps the point under the pointer in place. Side by side, each half has its own centre.
+  const areaWidth = canvas.value!.width / (compare.value === "beside" ? 2 : 1);
+  const px =
+    clientX === undefined
+      ? 0
+      : (((clientX - rect.left) * density.value) % areaWidth) - areaWidth / 2;
+  const py =
+    clientY === undefined ? 0 : (clientY - rect.top) * density.value - canvas.value!.height / 2;
+  const { width, height } = photoSize();
+  // Starts from what is on screen. The wanted centre can be outside of what the last drawing allowed.
+  move(
+    box.centerX + px / (width * box.scale) - px / (width * target),
+    box.centerY + py / (height * box.scale) - py / (height * target),
+    target,
+  );
   zoom.value = target;
 }
 
@@ -248,6 +268,11 @@ function wheel(event: WheelEvent): void {
 function press(event: PointerEvent): void {
   pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
   area.value!.setPointerCapture(event.pointerId);
+
+  if (zoom.value && layout.value) {
+    center.x = layout.value.centerX;
+    center.y = layout.value.centerY;
+  }
 
   if (!zoom.value && compare.value === "slider" && pointers.size === 1) {
     moveSplit(event);
@@ -307,7 +332,7 @@ function nudge(step: number): void {
 
 function toggleZoom(event: MouseEvent): void {
   if (zoom.value) {
-    zoom.value = 0;
+    fit();
   } else {
     zoomTo(1, event.clientX, event.clientY);
   }
@@ -331,14 +356,14 @@ defineExpose({ holding });
     >
       <canvas
         ref="canvas"
-        :aria-label="active ? `${active.file.name} on ${filmCard(settings.film).name}` : 'No photo'"
+        :aria-label="active ? `${active.file.name} on ${shownFilm}` : 'No photo'"
         role="img"
       ></canvas>
 
       <div v-if="frame && active && !failed" class="frame" :style="frame">
         <template v-if="compare === 'slider' && !holding">
           <span v-if="split > 0.2" class="tag left">Original</span>
-          <span v-if="split < 0.8" class="tag right">{{ filmCard(settings.film).name }}</span>
+          <span v-if="split < 0.8" class="tag right">{{ shownFilm }}</span>
           <div
             class="handle"
             role="slider"
@@ -365,16 +390,17 @@ defineExpose({ holding });
       <template v-if="compare === 'beside' && layout && active && !failed && !holding">
         <span class="tag" :style="{ left: `${besideLeft + 10}px` }">Original</span>
         <span class="tag" :style="{ left: `calc(50% + ${besideLeft + 10}px)` }">{{
-          filmCard(settings.film).name
+          shownFilm
         }}</span>
       </template>
 
       <p v-if="engineError || failed" class="notice" role="alert">{{ engineError || failed }}</p>
       <p v-else-if="loading" class="loading" role="status">Opening photo…</p>
-      <div v-else-if="active && !lookReady" class="notice unready" role="alert">
+      <div v-else-if="active && look.failed" class="notice unready" role="alert">
         <p>This film could not be loaded. Check your internet connection.</p>
         <button type="button" class="button" @pointerdown.stop @click="retry">Try again</button>
       </div>
+      <p v-else-if="active && filmPending" class="loading pending" role="status">Loading film…</p>
       <p v-else-if="photos.length === 0" class="notice">
         Drop photos here, or choose “Add photos”.
       </p>
@@ -409,7 +435,7 @@ defineExpose({ holding });
         <span class="wide-only">Hold for&nbsp;</span>original
       </button>
       <div class="segments zoom" role="group" aria-label="Zoom">
-        <button type="button" :aria-pressed="zoom === 0" :disabled="!active" @click="zoom = 0">
+        <button type="button" :aria-pressed="zoom === 0" :disabled="!active" @click="fit">
           Fit
         </button>
         <button type="button" :aria-pressed="zoom === 1" :disabled="!active" @click="zoomTo(1)">
@@ -529,6 +555,19 @@ canvas {
   margin: auto;
   text-align: center;
   pointer-events: none;
+}
+
+/* At the top, away from the slider handle. Most films are there at once, which is not worth a message. */
+.pending {
+  inset: 16px 0 auto;
+  width: max-content;
+  animation: appear 0s 0.4s backwards;
+}
+
+@keyframes appear {
+  from {
+    visibility: hidden;
+  }
 }
 
 /* The old picture is still there, so the message needs its own background. */

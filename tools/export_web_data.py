@@ -7,6 +7,7 @@ Usage: python export_web_data.py [--reference]   (run make_profiles.py first)
 
 import hashlib
 import json
+import shutil
 import sys
 from pathlib import Path
 
@@ -24,6 +25,8 @@ from spektrafilm.utils.spectral_upsampling import _illuminant_to_xy, compute_han
 
 ROOT = Path(__file__).parent.parent
 PUBLIC = ROOT / "public" / "stocks"
+# Gets its final name, a hash of the content, when all files are there.
+NEXT = PUBLIC / "next"
 SOURCE = ROOT / "src" / "engine" / "data"
 FIXTURES = ROOT / "tests" / "fixtures"
 TC_SIZE = 128
@@ -158,7 +161,7 @@ def export_film(stock):
         floats(base),
         floats(np.nan_to_num(data.log_sensitivity, nan=-9.0, neginf=-9.0)),
     ])
-    (PUBLIC / f"{stock}.bin").write_bytes(blob)
+    (NEXT / f"{stock}.bin").write_bytes(blob)
     info = profile.info
     filters = read_neutral_print_filters()
     lookup = "kodak_vision3_500t" if stock == "cinestill_800t" else stock
@@ -201,7 +204,7 @@ def export_core():
         ]
         papers.append({"id": stock, "name": profile.info.name, "light": profile.info.viewing_illuminant})
 
-    (PUBLIC / "core.bin").write_bytes(b"".join(parts))
+    (NEXT / "core.bin").write_bytes(b"".join(parts))
 
     return papers
 
@@ -269,22 +272,28 @@ def export_reference():
 
 
 def main():
-    PUBLIC.mkdir(parents=True, exist_ok=True)
     SOURCE.mkdir(parents=True, exist_ok=True)
 
     if "--reference" in sys.argv:
         export_reference()
         return
 
+    NEXT.mkdir(parents=True, exist_ok=True)
     papers, films = export_core(), [export_film(stock) for stock in FILMS]
-    data = b"".join(path.read_bytes() for path in sorted(PUBLIC.glob("*.bin")))
-    manifest = {"version": hashlib.sha256(data).hexdigest()[:12], "tcSize": TC_SIZE, "grainSamples": GRAIN_SAMPLES, "papers": papers, "films": films}
+    data = b"".join(path.read_bytes() for path in sorted(NEXT.glob("*.bin")))
+    version = hashlib.sha256(data).hexdigest()[:12]
+
+    for old in PUBLIC.glob("[0-9a-f]" * 12):
+        shutil.rmtree(old)
+
+    NEXT.rename(PUBLIC / version)
+    manifest = {"version": version, "tcSize": TC_SIZE, "grainSamples": GRAIN_SAMPLES, "papers": papers, "films": films}
 
     with open(SOURCE / "manifest.json", "w") as file:
         json.dump(manifest, file, indent=2)
         file.write("\n")
 
-    print("exported", len(FILMS), "films,", len(PAPERS), "papers,", sum(f.stat().st_size for f in PUBLIC.iterdir()) // 1024, "KB")
+    print("exported", len(FILMS), "films,", len(PAPERS), "papers,", len(data) // 1024, "KB")
 
 
 if __name__ == "__main__":

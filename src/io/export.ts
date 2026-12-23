@@ -23,6 +23,7 @@ export async function exportPhoto(
   photo: Photo,
   settings: Settings,
   options: ExportOptions,
+  wanted?: () => boolean,
 ): Promise<Blob> {
   const longSide = options.longSide || Infinity;
 
@@ -37,6 +38,7 @@ export async function exportPhoto(
         writer = new TiffWriter(width, height);
       },
       (pixels, area) => writer!.write(pixels as Float32Array, area),
+      wanted,
     );
 
     return writer!.finish();
@@ -67,6 +69,7 @@ export async function exportPhoto(
         area.y,
       );
     },
+    wanted,
   );
   const blob = await canvas!.convertToBlob({
     type: `image/${options.format}`,

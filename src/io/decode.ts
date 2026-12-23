@@ -142,16 +142,33 @@ function shrink(bitmap: ImageBitmap, limit: number): Promise<ImageBitmap> {
   });
 }
 
+/** Kept as a small JPEG file. Hundreds of opened pictures would need far more memory. */
+export interface Thumbnail {
+  picture: Blob;
+  width: number;
+  height: number;
+}
+
 /** Small picture for the roll. RAW files carry a finished JPEG that is much faster to read. */
-export function decodeThumbnail(file: File, wanted: () => boolean): Promise<ImageBitmap> {
+export function decodeThumbnail(file: File, wanted: () => boolean): Promise<Thumbnail> {
   return inTurn({ wanted }, async () => {
     const bitmap = isRaw(file)
       ? await raw.request<ImageBitmap>({ file, want: "thumbnail" })
       : await decodeBitmap(file);
     const small = await shrink(bitmap, THUMBNAIL_SIZE);
     bitmap.close();
+    const { width, height } = small;
+    const context = new OffscreenCanvas(width, height).getContext("2d", {
+      colorSpace: "display-p3",
+    })!;
+    context.drawImage(small, 0, 0);
+    small.close();
 
-    return small;
+    return {
+      picture: await context.canvas.convertToBlob({ type: "image/jpeg", quality: 0.92 }),
+      width,
+      height,
+    };
   });
 }
 

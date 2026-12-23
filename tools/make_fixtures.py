@@ -88,6 +88,14 @@ def main():
     collection = pillow_heif.from_pillow(Image.new("RGB", (320, 240), (128, 128, 128)))
     collection.add_from_pillow(image.resize((800, 600)))
     collection.save(OUT / "collection.heic", quality=90, primary_index=1, save_nclx_profile=True, color_primaries=12)
+    # HDR numbers: Rec. 2020 colours (9) with the PQ curve (16).
+    hdr = pillow_heif.from_pillow(image.resize((800, 600)))
+    hdr.save(OUT / "hdr.heic", quality=90, save_nclx_profile=True, color_primaries=9, transfer_characteristics=16)
+    # The main picture has no camera information, but its neighbour does.
+    neighbour = pillow_heif.from_pillow(image.resize((320, 240)))
+    neighbour.add_from_pillow(Image.new("RGB", (320, 240), (128, 128, 128)))
+    neighbour[1].info["exif"] = exif(1).tobytes()
+    neighbour.save(OUT / "neighbour.heic", quality=90, primary_index=0)
     # Stored sideways, as phones do: the viewer must turn it by 90 degrees.
     image.rotate(90, expand=True).save(OUT / "rotated.jpg", quality=92, exif=exif(6).tobytes())
     make_dng(OUT / "photo.dng")

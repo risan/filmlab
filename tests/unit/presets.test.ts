@@ -14,7 +14,7 @@ describe("presets", () => {
 
   it("ignore values that make no sense", () => {
     const settings = {
-      film: "__proto__",
+      film: DEFAULTS.film,
       paper: "none",
       format: "constructor",
       contrast: 9999,
@@ -40,7 +40,9 @@ describe("presets", () => {
   });
 
   it("leave out entries without a look, so they cannot replace a good preset", () => {
-    for (const settings of [null, 5, [], {}, { contrast: 3 }]) {
+    const films = ["", "__proto__", "kodak_unknown"].map((film) => ({ ...DEFAULTS, film }));
+
+    for (const settings of [null, 5, [], {}, { contrast: 3 }, ...films]) {
       expect(parsePresets(file([{ name: "Summer", settings }]))).toEqual([]);
     }
   });

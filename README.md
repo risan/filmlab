@@ -64,6 +64,7 @@ python tools/make_fixtures.py                 # test photos
 
 - Code: GPL-3.0-or-later. It is derived from spektrafilm (GPL-3.0).
 - Film data in `public/stocks/`, `src/engine/data/` and `tools/data/`: CC BY-SA 4.0, see `public/stocks/LICENSE.txt`.
+- Libraries keep their own licences. `licenses/` holds those of the code inside the WebAssembly files.
 - Sample photos in `public/samples/`: CC0, from Wikimedia Commons (`Another look at Darwin While Driving into Town.jpg`,
   `Séjour à Singapour, Wikimania 2023. 20.jpg`, `Flower Mix.jpg`), made smaller.
 

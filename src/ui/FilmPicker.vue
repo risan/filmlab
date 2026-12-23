@@ -3,7 +3,7 @@ import { computed, ref, useTemplateRef, watch } from "vue";
 import { DEFAULTS } from "../engine/settings";
 import { filmCard, FILM_CARDS } from "../films";
 import { active, change, settings } from "../store";
-import { drawSmall } from "./engine-host";
+import { clearSmall, drawSmall } from "./engine-host";
 
 const showAll = ref(!filmCard(settings.value.film).popular);
 const cards = computed(() =>
@@ -18,31 +18,25 @@ watch(
   async ([thumbnail]) => {
     const mine = ++turn;
 
-    if (!thumbnail) {
-      // Never leave pictures of a photo that was removed, or of the one before.
-      for (const canvas of canvases.value ?? []) {
-        canvas.width = 3;
-        canvas.height = 2;
-        canvas.dataset.shown = "";
-      }
+    const photo = active.value?.id;
+    const outdated = (canvases.value ?? []).filter(
+      (canvas) => !thumbnail || canvas.dataset.shown !== photo,
+    );
 
-      return;
+    for (const canvas of outdated) {
+      clearSmall(canvas);
+      canvas.dataset.shown = "";
     }
 
-    for (const canvas of canvases.value ?? []) {
-      if (mine !== turn) {
-        return;
+    for (const canvas of thumbnail ? outdated : []) {
+      const settings = { ...DEFAULTS, film: canvas.dataset.film! };
+
+      if (await drawSmall(canvas, thumbnail!, settings, 1, () => mine === turn)) {
+        canvas.dataset.shown = photo;
       }
 
-      const film = canvas.dataset.film!;
-      const key = `${active.value?.id}/${film}`;
-
-      if (canvas.dataset.shown !== key) {
-        const wanted = () => mine === turn;
-
-        if (await drawSmall(canvas, thumbnail, { ...DEFAULTS, film }, 1, wanted)) {
-          canvas.dataset.shown = key;
-        }
+      if (mine !== turn) {
+        return;
       }
     }
   },

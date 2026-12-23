@@ -12,7 +12,7 @@
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
 
-# The app asks for these with a version number, so new data gets a new address.
+# The folder name changes with the data.
 /stocks/*
   Cache-Control: public, max-age=31536000, immutable
 

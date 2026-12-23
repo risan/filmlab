@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import { readExif } from "../../src/io/exif";
@@ -282,27 +283,89 @@ test("clearing the exact value of a slider changes nothing", async ({ page }) =>
   await expect(page.getByRole("button", { name: "Undo" })).toBeDisabled();
 });
 
-test("nothing can change the photos while they are being saved", async ({ page }) => {
+/** The files inside a ZIP, without the time of day that makes every ZIP different. */
+function unzip(data: Buffer): Map<string, string> {
+  const files = new Map<string, string>();
+  let at = 0;
+
+  while (data.readUInt32LE(at) === 0x04034b50) {
+    const [size, name] = [data.readUInt32LE(at + 18), data.readUInt16LE(at + 26)];
+    const start = at + 30 + name;
+    files.set(
+      data.toString("utf8", at + 30, start),
+      createHash("sha256")
+        .update(data.subarray(start, start + size))
+        .digest("hex"),
+    );
+    at = start + size;
+  }
+
+  return files;
+}
+
+test("nothing can change a batch while it is being saved", async ({ page }) => {
   await openApp(page);
   await addPhotos(page, "rotated.jpg", "photo.heic");
   await page.getByRole("button", { name: "Gold 200" }).click();
   await page.getByRole("button", { name: "Save", exact: true }).click();
-  await page.keyboard.press("Control+z");
-  const { data } = await save(page, "Save 2 photos");
-  const names = data.toString("latin1");
-  expect(names).toContain("rotated Gold 200.jpg");
-  expect(names).toContain("photo Gold 200.jpg");
+  const calm = unzip((await save(page, "Save 2 photos")).data);
+  expect([...calm.keys()]).toEqual(["rotated Gold 200.jpg", "photo Gold 200.jpg"]);
+  // Changes the film behind the window as soon as the first photo is in work, and tries to undo.
+  await page.evaluate(() => {
+    const observer = new MutationObserver(() => {
+      if (document.querySelector(".progress")) {
+        observer.disconnect();
+        window.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true }),
+        );
+        [...document.querySelectorAll<HTMLButtonElement>(".film")]
+          .find((button) => button.textContent!.includes("Velvia 50"))!
+          .click();
+      }
+    });
+    observer.observe(document.querySelector("dialog")!, { childList: true, subtree: true });
+  });
+  const disturbed = unzip((await save(page, "Save 2 photos")).data);
+  expect(disturbed).toEqual(calm);
+  await expect(page.locator(".film[aria-pressed=true]")).toContainText("Velvia 50");
 });
 
 test("a film that cannot be loaded says so and can be tried again", async ({ page }) => {
+  await page.route("**/kodak_ektar_100.bin", (route) => route.abort());
   await openApp(page);
-  await page.route("**/stocks/kodak_ektar_100.bin*", (route) => route.abort());
   await page.getByRole("button", { name: "Ektar 100" }).click();
   const notice = page.getByRole("alert").filter({ hasText: "This film could not be loaded" });
   await expect(notice).toBeVisible();
-  await page.unroute("**/stocks/kodak_ektar_100.bin*");
+  // The picture still shows the film from before, and says so.
+  await expect(page.getByRole("img", { name: "desert.jpg on Portra 400" })).toBeVisible();
+  await page.unroute("**/kodak_ektar_100.bin");
   await notice.getByRole("button", { name: "Try again" }).click();
   await expect(notice).toBeHidden();
+  await expect(page.getByRole("img", { name: "desert.jpg on Ektar 100" })).toBeVisible();
+});
+
+test("a film that loads slowly does not hold up the next one", async ({ page }) => {
+  const waiting: (() => void)[] = [];
+  await page.route("**/kodak_ektar_100.bin", async (route) => {
+    await new Promise<void>((resolve) => waiting.push(resolve));
+    await route.abort();
+  });
+  await openApp(page);
+  await page.getByRole("button", { name: "Ektar 100" }).click();
+  await expect(page.getByText("Loading film…")).toBeVisible();
+  await expect(page.getByRole("img", { name: "desert.jpg on Portra 400" })).toBeVisible();
+  await page.getByRole("button", { name: "Gold 200" }).click();
+  await expect(page.getByRole("img", { name: "desert.jpg on Gold 200" })).toBeVisible();
+  await expect(page.getByText("Loading film…")).toBeHidden();
+
+  for (const resolve of waiting) {
+    resolve();
+  }
+
+  // The late failure is about a film that nobody waits for any more.
+  await page.waitForTimeout(500);
+  await expect(page.getByRole("alert")).toBeHidden();
+  await expect(page.getByRole("img", { name: "desert.jpg on Gold 200" })).toBeVisible();
 });
 
 test("RAW photos work again after the decoder could not be loaded", async ({ page }) => {
@@ -335,19 +398,69 @@ test("a removed photo leaves nothing behind", async ({ page }) => {
   await expect.poll(async () => Math.max(...(await widths()))).toBe(3);
 });
 
+test("a removed photo is gone even when nothing can replace it", async ({ page }) => {
+  await openApp(page);
+  await addPhotos(page, "rotated.jpg", "photo.webp");
+  const previews = page.locator(".film canvas");
+  const widths = () =>
+    previews.evaluateAll((list) => list.map((canvas) => (canvas as HTMLCanvasElement).width));
+  await expect.poll(async () => Math.min(...(await widths()))).toBeGreaterThan(3);
+  await page.evaluate(() => {
+    window.createImageBitmap = () => Promise.reject(new Error("broken"));
+  });
+  await page.getByRole("button", { name: "Remove rotated.jpg" }).click();
+  await expect(page.getByRole("alert")).toContainText("photo.webp could not be opened");
+  await expect.poll(async () => Math.max(...(await widths()))).toBe(3);
+});
+
 test("zooming side by side stays at the point under the pointer", async ({ page }) => {
   await openApp(page);
   await addPhotos(page, "rotated.jpg");
   await page.getByRole("button", { name: "Side by side" }).click();
-  await expect
-    .poll(async () => difference(await colorAt(page, 0.15, 0.4), [200, 60, 50]))
-    .toBeLessThan(6);
-  const box = (await page.locator(".area").boundingBox())!;
-  await page.mouse.dblclick(box.x + box.width * 0.65, box.y + box.height * 0.4);
-  await expect(page.locator(".area")).toHaveClass(/zoomed/);
-  await expect
-    .poll(async () => difference(await colorAt(page, 0.15, 0.4), [200, 60, 50]))
-    .toBeLessThan(6);
+  const area = page.locator(".area");
+  const topLeft = async () => difference(await colorAt(page, 0.15, 0.4), [200, 60, 50]);
+  await expect.poll(topLeft).toBeLessThan(6);
+  const box = (await area.boundingBox())!;
+  const at = (x: number, y: number) => [box.x + box.width * x, box.y + box.height * y] as const;
+  await page.mouse.dblclick(...at(0.65, 0.4));
+  await expect(area).toHaveClass(/zoomed/);
+  await expect.poll(topLeft).toBeLessThan(6);
+  // Moves to the other corner of the photo, and goes back to the whole picture.
+  await page.mouse.move(...at(0.45, 0.9));
+  await page.mouse.down();
+  await page.mouse.move(...at(0.05, 0.1), { steps: 4 });
+  await page.mouse.up();
+  await expect.poll(topLeft).toBeGreaterThan(20);
+  await page.getByRole("button", { name: "Fit" }).click();
+  await expect.poll(topLeft).toBeLessThan(6);
+  await page.mouse.dblclick(...at(0.65, 0.4));
+  await expect(area).toHaveClass(/zoomed/);
+  await page.waitForTimeout(300);
+  expect(await topLeft()).toBeLessThan(6);
+});
+
+test("Stop counts from the click, also when the last photo is just finished", async ({ page }) => {
+  await openApp(page);
+  await addPhotos(page, "rotated.jpg");
+  let downloads = 0;
+  page.on("download", () => downloads++);
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await page.evaluate(() => {
+    // Presses Stop in the very moment in which the finished photo arrives.
+    const convert = OffscreenCanvas.prototype.convertToBlob;
+    OffscreenCanvas.prototype.convertToBlob = async function (options) {
+      const blob = await convert.call(this, options);
+      [...document.querySelectorAll<HTMLButtonElement>("dialog[open] button")]
+        .find((button) => button.textContent!.trim() === "Stop")!
+        .click();
+
+      return blob;
+    };
+  });
+  await page.getByRole("button", { name: "Save photo" }).click();
+  await expect(page.getByRole("dialog")).toBeHidden();
+  await page.waitForTimeout(500);
+  expect(downloads).toBe(0);
 });
 
 test("a batch of hundred photos only draws the thumbnails on screen", async ({ page }) => {
@@ -384,12 +497,20 @@ test("the licences of all parts come with the site", async ({ request }) => {
 
   for (const part of [
     "GNU GENERAL PUBLIC LICENSE",
-    "GNU LESSER GENERAL PUBLIC LICENSE",
     "CC BY-SA 4.0",
-    "LibRaw",
-    "Vue",
     "SIL OPEN FONT LICENSE",
-    "COMMON DEVELOPMENT AND DISTRIBUTION LICENSE",
+    "Yuxi (Evan) You",
+    // LibRaw and what it contains.
+    "LibRaw LLC",
+    "Jacek Gozdz",
+    "Roland Karlsson",
+    "Adobe Systems Incorporated",
+    // libheif and what it contains.
+    "libde265 HEVC decoder",
+    "Universite catholique de Louvain",
+    "Emscripten authors",
+    "Rich Felker",
+    "LLVM Exceptions",
   ]) {
     expect(text.toUpperCase()).toContain(part.toUpperCase());
   }

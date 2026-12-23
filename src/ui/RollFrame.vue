@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from "vue";
 import { dragging, settingsOf, type PhotoItem } from "../store";
-import { drawSmall } from "./engine-host";
+import { clearSmall, drawSmall } from "./engine-host";
 
 const { photo } = defineProps<{ photo: PhotoItem }>();
 const canvas = useTemplateRef<HTMLCanvasElement>("canvas");
@@ -24,8 +24,7 @@ watch(
 
     if (!visible.value) {
       // Frames outside the screen give their memory back. A batch can have hundreds of them.
-      target.width = 3;
-      target.height = 2;
+      clearSmall(target);
       shown = "";
 
       return;
@@ -47,6 +46,9 @@ watch(
       )
     ) {
       shown = wanted;
+    } else if (mine === turn) {
+      clearSmall(target);
+      shown = "";
     }
   },
   { flush: "post" },

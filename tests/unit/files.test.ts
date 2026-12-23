@@ -3,7 +3,7 @@ import { crc32 } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { addExif, readExif, type CameraInfo } from "../../src/io/exif";
 import { Batch, exportName } from "../../src/io/export";
-import { heifColorSpace } from "../../src/io/heif";
+import { heifColorSpace, UNSUPPORTED_COLORS } from "../../src/io/heif";
 import { ZipWriter } from "../../src/io/zip";
 
 function readFixture(name: string): ArrayBuffer {
@@ -97,6 +97,11 @@ describe("camera information", () => {
     expect(text).not.toContain("makernote");
   });
 
+  it("is never taken from another picture in the same file", () => {
+    expect(Buffer.from(readFixture("neighbour.heic")).toString("latin1")).toContain("Test Phone");
+    expect(readExif(readFixture("neighbour.heic"))).toBeUndefined();
+  });
+
   it("is skipped when a file has none or is damaged", () => {
     expect(readExif(readFixture("photo.webp"))).toBeUndefined();
     expect(readExif(readFixture("collection.heic"))).toBeUndefined();
@@ -119,37 +124,88 @@ describe("HEIC colours", () => {
     expect(color("photo.heic")).toBe("srgb");
   });
 
-  it("are read from a colour profile by its red", () => {
-    const box = (type: string, ...parts: Buffer[]) => {
-      const body = Buffer.concat(parts);
-      const head = Buffer.alloc(8);
-      head.writeUInt32BE(body.length + 8);
-      head.write(type, 4, "latin1");
+  const box = (type: string, ...parts: Buffer[]) => {
+    const body = Buffer.concat(parts);
+    const head = Buffer.alloc(8);
+    head.writeUInt32BE(body.length + 8);
+    head.write(type, 4, "latin1");
 
-      return Buffer.concat([head, body]);
-    };
-    const file = (red: number) => {
-      const profile = Buffer.alloc(164);
-      profile.writeUInt32BE(1, 128);
-      profile.write("rXYZ", 132, "latin1");
-      profile.writeUInt32BE(144, 136);
-      profile.writeInt32BE(Math.round(red * 65536), 152);
-      const picture = 7;
-      const { buffer, byteOffset, byteLength } = box(
-        "meta",
-        Buffer.alloc(4),
-        box("pitm", Buffer.from([0, 0, 0, 0, 0, picture])),
-        box(
-          "iprp",
-          box("ipco", box("ispe"), box("colr", Buffer.from("prof"), profile)),
-          box("ipma", Buffer.from([0, 0, 0, 0, 0, 0, 0, 1, 0, picture, 1, 2])),
-        ),
-      );
+    return Buffer.concat([head, body]);
+  };
+  const file = (...colors: Buffer[]) => {
+    const picture = 7;
+    const links = colors.map((_, i) => i + 2);
+    const { buffer, byteOffset, byteLength } = box(
+      "meta",
+      Buffer.alloc(4),
+      box("pitm", Buffer.from([0, 0, 0, 0, 0, picture])),
+      box(
+        "iprp",
+        box("ipco", box("ispe"), ...colors.map((color) => box("colr", color))),
+        box("ipma", Buffer.from([0, 0, 0, 0, 0, 0, 0, 1, 0, picture, links.length, ...links])),
+      ),
+    );
 
-      return new DataView(buffer, byteOffset, byteLength);
-    };
-    expect(heifColorSpace(file(0.5151))).toBe("display-p3");
-    expect(heifColorSpace(file(0.4361))).toBe("srgb");
+    return new DataView(buffer, byteOffset, byteLength);
+  };
+  const numbers = (primaries: number, curve: number) =>
+    Buffer.concat([Buffer.from("nclx"), Buffer.from([0, primaries, 0, curve, 0, 6, 128])]);
+  const fixed = (values: number[]) => {
+    const data = Buffer.alloc(values.length * 4);
+    values.forEach((value, i) => data.writeInt32BE(Math.round(value * 65536), i * 4));
+
+    return data;
+  };
+  /** A colour profile with one gamma value. */
+  const profile = (points: number[], gamma: number) => {
+    const tags = [
+      ...["rXYZ", "gXYZ", "bXYZ"].map((name, i) => ({
+        name,
+        data: Buffer.concat([Buffer.from("XYZ \0\0\0\0"), fixed(points.slice(i * 3, i * 3 + 3))]),
+      })),
+      { name: "rTRC", data: Buffer.concat([Buffer.from("para\0\0\0\0\0\0\0\0"), fixed([gamma])]) },
+    ];
+    const head = Buffer.alloc(132 + tags.length * 12);
+    head.write("RGB ", 16, "latin1");
+    head.writeUInt32BE(tags.length, 128);
+    let at = head.length;
+    tags.forEach(({ name, data }, i) => {
+      head.write(name, 132 + i * 12, "latin1");
+      head.writeUInt32BE(at, 136 + i * 12);
+      at += data.length;
+    });
+
+    return Buffer.concat([Buffer.from("prof"), head, ...tags.map((tag) => tag.data)]);
+  };
+  const P3 = [0.5151, 0.2412, -0.0011, 0.292, 0.6922, 0.0419, 0.1571, 0.0666, 0.7841];
+  const SRGB = [0.4361, 0.2225, 0.0139, 0.3851, 0.7169, 0.0971, 0.1431, 0.0606, 0.7141];
+  const ADOBE = [0.6097, 0.3111, 0.0195, 0.2053, 0.6257, 0.0609, 0.1492, 0.0632, 0.7446];
+
+  it("are known for the two colour spaces that a canvas has", () => {
+    expect(heifColorSpace(file())).toBe("srgb");
+    expect(heifColorSpace(file(numbers(1, 13)))).toBe("srgb");
+    expect(heifColorSpace(file(numbers(2, 2)))).toBe("srgb");
+    expect(heifColorSpace(file(numbers(12, 13)))).toBe("display-p3");
+    expect(heifColorSpace(file(profile(SRGB, 2.2)))).toBe("srgb");
+    expect(heifColorSpace(file(profile(P3, 2.2)))).toBe("display-p3");
+    // The profile is the more exact one of the two.
+    expect(heifColorSpace(file(numbers(1, 13), profile(P3, 2.2)))).toBe("display-p3");
+  });
+
+  it("are refused when they would come out wrong", () => {
+    for (const colors of [
+      [numbers(12, 16)],
+      [numbers(12, 18)],
+      [numbers(9, 14)],
+      [numbers(11, 13)],
+      [profile(ADOBE, 2.2)],
+      [profile(P3, 1)],
+      [profile(P3, 2.2), numbers(9, 16)],
+    ]) {
+      expect(() => heifColorSpace(file(...colors))).toThrow(UNSUPPORTED_COLORS);
+    }
+
+    expect(() => heifColorSpace(new DataView(readFixture("hdr.heic")))).toThrow(UNSUPPORTED_COLORS);
   });
 });
 

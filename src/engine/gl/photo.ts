@@ -58,13 +58,16 @@ function cut(
   bitmap: ImageBitmap,
   { x, y, width, height }: Rect,
   smaller: boolean,
+  scale: number,
 ): WebGLTexture {
   cutter ??= new OffscreenCanvas(1, 1).getContext("2d", {
     alpha: false,
     colorSpace: context.pictureSpace === "p3" ? "display-p3" : "srgb",
   })!;
-  cutter.canvas.width = width;
-  cutter.canvas.height = height;
+  cutter.canvas.width = Math.max(1, Math.round(width * scale));
+  cutter.canvas.height = Math.max(1, Math.round(height * scale));
+  cutter.imageSmoothingQuality = "high";
+  cutter.scale(cutter.canvas.width / width, cutter.canvas.height / height);
   cutter.drawImage(bitmap, -x, -y);
   const texture = context.picture(cutter.canvas, smaller);
   // Gives the memory back.
@@ -74,12 +77,16 @@ function cut(
   return texture;
 }
 
-/** `smaller` prepares the texture for being drawn at a reduced size. */
+/**
+ * `smaller` prepares the texture for being drawn at a reduced size. `scale` makes the texture itself smaller,
+ * which only works for bitmaps.
+ */
 export function photoPart(
   context: Context,
   pixels: Pixels,
   wanted: Rect,
   smaller = false,
+  scale = 1,
 ): PhotoTexture {
   // One extra pixel on each side, so smooth reading between pixels works at the borders.
   const x = Math.max(0, Math.floor(wanted.x) - 1);
@@ -88,7 +95,7 @@ export function photoPart(
   const height = Math.min(pixels.height, Math.ceil(wanted.y + wanted.height) + 1) - y;
   const texture =
     pixels.kind === "bitmap"
-      ? cut(context, pixels.bitmap, { x, y, width, height }, smaller)
+      ? cut(context, pixels.bitmap, { x, y, width, height }, smaller, scale)
       : context.pixels(pixels.data, pixels.width, x, y, width, height, smaller);
 
   return {

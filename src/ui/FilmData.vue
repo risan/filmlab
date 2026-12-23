@@ -22,6 +22,8 @@ watch(
   () => settings.value.film,
   async (id) => {
     failed.value = false;
+    // The curves of another film must not stay under the new name while this one is loading.
+    film.value = undefined;
 
     try {
       const data = await loadFilm(id);
@@ -31,7 +33,6 @@ watch(
       }
     } catch {
       if (settings.value.film === id) {
-        film.value = undefined;
         failed.value = true;
       }
     }

@@ -1,7 +1,7 @@
 import manifest from "./data/manifest.json";
 import type { CoreData, FilmData, FilmInfo, PaperData, PaperInfo } from "./types";
 
-/** Changes with the data files, so browsers never mix old files with a new app. */
+/** Folder of the data files. It changes with them, so an old open page can never read new files. */
 export const STOCK_VERSION = manifest.version;
 export const TC_SIZE = manifest.tcSize;
 export const GRAIN_SAMPLES = manifest.grainSamples;

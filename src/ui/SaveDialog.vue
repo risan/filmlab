@@ -25,7 +25,8 @@ const progress = ref<{ done: number; total: number }>();
 const problems = ref<string[]>([]);
 const ready = shallowRef<Ready>();
 const result = ref("");
-let stopped = false;
+/** Every batch has its own mark, so stopping one can never stop or revive another. */
+let batchRun = { stopped: false };
 
 /** On phones a shared picture can go straight into the photo library. */
 const prefersShare =
@@ -60,10 +61,21 @@ function open(): void {
   dialog.value!.showModal();
 }
 
-/** Runs for the button and for the Escape key. Finished photos are dropped to free their memory. */
+/** Must happen in the click itself. The close event comes later, and a photo could be finished in between. */
+function stop(): void {
+  batchRun.stopped = true;
+}
+
+function close(): void {
+  stop();
+  dialog.value!.close();
+}
+
+/** Finished photos are dropped to free their memory. */
 function closed(): void {
-  stopped = true;
-  forget();
+  if (!dialog.value!.open) {
+    forget();
+  }
 }
 
 async function save(): Promise<void> {
@@ -80,32 +92,35 @@ async function save(): Promise<void> {
     };
   });
   const batch = new Batch();
+  const run = { stopped: false };
+  batchRun = run;
   const files: NamedBlob[] = [];
-  stopped = false;
   forget();
 
   for (const [index, { source, settings, name }] of jobs.entries()) {
     progress.value = { done: index, total: jobs.length };
 
     try {
-      const blob = await exportPhoto(engine.value!, source, settings, choice);
+      const blob = await exportPhoto(engine.value!, source, settings, choice, () => !run.stopped);
 
-      if (!stopped) {
+      if (!run.stopped) {
         files.push({ name: jobs.length > 1 ? await batch.add(name, blob) : name, blob });
       }
     } catch (error) {
-      console.error(error);
-      problems.value.push(source.file.name);
+      if (!run.stopped) {
+        console.error(error);
+        problems.value.push(source.file.name);
+      }
     }
 
-    if (stopped) {
+    if (run.stopped) {
       break;
     }
   }
 
   progress.value = undefined;
 
-  if (stopped) {
+  if (run.stopped) {
     forget();
   } else if (files.length > 0) {
     deliver(files, jobs.length > 1 ? batch.finish() : files, choice);
@@ -152,7 +167,7 @@ defineExpose({ open });
 </script>
 
 <template>
-  <dialog ref="dialog" aria-labelledby="save-title" @close="closed">
+  <dialog ref="dialog" aria-labelledby="save-title" @cancel="stop" @close="closed">
     <h2 id="save-title">Save</h2>
     <form @submit.prevent="save">
       <fieldset :disabled="progress !== undefined">
@@ -204,7 +219,7 @@ defineExpose({ open });
       </p>
 
       <div class="actions">
-        <button type="button" class="button" @click="dialog!.close()">
+        <button type="button" class="button" @click="close">
           {{ progress ? "Stop" : "Close" }}
         </button>
         <template v-if="ready">

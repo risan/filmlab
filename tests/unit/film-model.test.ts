@@ -12,7 +12,14 @@ import {
 } from "../../src/engine/film-model";
 import { apply, decodeSrgb, encodeSrgb, oklabMatrices, RGB_TO_XYZ } from "../../src/engine/color";
 import { DEFAULTS, RANGES, type Settings } from "../../src/engine/settings";
-import { FILMS, filmInfo, PAPERS, parseCore, parseFilm } from "../../src/engine/stocks";
+import {
+  FILMS,
+  filmInfo,
+  PAPERS,
+  parseCore,
+  parseFilm,
+  STOCK_VERSION,
+} from "../../src/engine/stocks";
 import type { Tables, Vec3 } from "../../src/engine/types";
 
 interface ReferenceCase {
@@ -29,7 +36,7 @@ const reference = JSON.parse(readFileSync("tests/fixtures/reference.json", "utf8
 const core = parseCore(readBinary("core"));
 
 function readBinary(name: string): ArrayBuffer {
-  const file = readFileSync(`public/stocks/${name}.bin`);
+  const file = readFileSync(`public/stocks/${STOCK_VERSION}/${name}.bin`);
 
   return file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength) as ArrayBuffer;
 }

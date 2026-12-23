@@ -78,6 +78,31 @@ describe("storing presets", () => {
     vi.unstubAllGlobals();
   });
 
+  it("never keeps more presets than it can read again", async () => {
+    vi.stubGlobal("localStorage", { setItem() {} });
+    const { MAX_PRESETS, parsePresets, serializePresets } = await import("../../src/presets");
+    const full = Array.from({ length: MAX_PRESETS }, (_, i) => ({
+      name: `Preset ${i}`.padEnd(60, "語"),
+      settings: { ...DEFAULTS },
+    }));
+    const text = serializePresets(full);
+    expect(parsePresets(text)).toEqual(full);
+    store.setPresets([]);
+    store.savePreset("Summer");
+    await store.importPresets(new File([text], "x.json"));
+    expect(store.message.value).toContain("room for 1000");
+    expect(store.presets.value.map((preset) => preset.name)).toEqual(["Summer"]);
+    store.setPresets([]);
+    await store.importPresets(new File([text], "x.json"));
+    expect(store.presets.value).toHaveLength(MAX_PRESETS);
+    store.savePreset("Summer");
+    expect(store.presets.value).toHaveLength(MAX_PRESETS);
+    store.savePreset(full[0]!.name);
+    expect(store.message.value).toContain("Updated");
+    store.setPresets([]);
+    vi.unstubAllGlobals();
+  });
+
   it("keeps the presets when an import fails", async () => {
     store.savePreset("Summer");
     const before = store.presets.value;

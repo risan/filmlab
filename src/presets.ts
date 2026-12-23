@@ -39,8 +39,8 @@ export const BUILT_IN: Preset[] = [
 const FILE_KIND = "filmsim-presets";
 const FILE_VERSION = 1;
 const MAX_NAME = 60;
-const MAX_PRESETS = 1000;
-/** In bytes. A thousand presets need about 700 KB. */
+export const MAX_PRESETS = 1000;
+/** In bytes. A thousand presets with the longest names need less than 1.5 MB. */
 export const PRESET_FILE_LIMIT = 2_000_000;
 
 function cleanName(name: unknown): string {
@@ -65,14 +65,19 @@ export function parsePresets(text: string): Preset[] {
   }
 
   return data.presets.flatMap((entry: unknown) => {
-    // Without a film it is no look at all, and it must not replace a good preset with the defaults.
-    if (!isObject(entry) || !isObject(entry.settings) || typeof entry.settings.film !== "string") {
+    if (!isObject(entry) || !isObject(entry.settings)) {
       return [];
     }
 
     const name = cleanName(entry.name);
+    const { film } = entry.settings;
 
-    return name ? [{ name, settings: sanitizeSettings(entry.settings, FILM_IDS, PAPER_IDS) }] : [];
+    // Without a film we know, it would become the default film and could replace a good preset.
+    if (!name || typeof film !== "string" || !FILM_IDS.has(film)) {
+      return [];
+    }
+
+    return [{ name, settings: sanitizeSettings(entry.settings, FILM_IDS, PAPER_IDS) }];
   });
 }
 

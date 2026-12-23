@@ -31,13 +31,14 @@ serve<{ file: Blob }>(async ({ file }) => {
 
   try {
     images = decoder.decode(bytes);
-    // A file can hold several pictures, and the main one is not always the first.
-    const image = images.find((item) => item.is_primary()) ?? images[0];
+    // A file can hold several pictures. The decoder leaves out damaged ones, also when that is the main one.
+    const image = images.find((item) => item.is_primary());
 
     if (!image) {
       throw new Error("No picture found in this file");
     }
 
+    const colorSpace = heifColorSpace(new DataView(bytes.buffer));
     const width = image.get_width();
     const height = image.get_height();
     const pixels = await new Promise<HeifPixels>((resolve, reject) => {
@@ -52,7 +53,6 @@ serve<{ file: Blob }>(async ({ file }) => {
         },
       );
     });
-    const colorSpace = heifColorSpace(new DataView(bytes.buffer));
     const bitmap = await createImageBitmap(
       new ImageData(pixels.data, width, height, { colorSpace }),
     );

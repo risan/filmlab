@@ -111,12 +111,22 @@ export class Renderer {
   }
 
   upload(tables: Tables): TableTextures {
-    return {
-      tables,
-      exposure: this.context.halfTable(TC_SIZE, tables.exposure),
-      curves: this.context.table(CURVE_SIZE, 3, tables.curves),
-      lut: this.context.cube(tables.lutSize, tables.lut),
-    };
+    return this.context.create(
+      () => ({
+        tables,
+        exposure: this.context.halfTable(TC_SIZE, tables.exposure),
+        curves: this.context.table(CURVE_SIZE, 3, tables.curves),
+        lut: this.context.cube(tables.lutSize, tables.lut),
+      }),
+      (textures) => this.release(textures),
+    );
+  }
+
+  uploadPhoto(make: (context: Context) => PhotoTexture): PhotoTexture {
+    return this.context.create(
+      () => make(this.context),
+      (photo) => this.releasePhoto(photo),
+    );
   }
 
   release(textures: TableTextures | undefined): void {

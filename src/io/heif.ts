@@ -187,7 +187,7 @@ function place(
   return undefined;
 }
 
-/** Camera information of the main picture, as a TIFF block. */
+/** Camera information of the main picture, as a TIFF block. What belongs to other pictures is left alone. */
 export function heifExif(view: DataView): DataView | undefined {
   const file = openFile(view);
 
@@ -195,9 +195,8 @@ export function heifExif(view: DataView): DataView | undefined {
     return undefined;
   }
 
-  const items = exifItems(view, file.meta);
   const own = describing(view, file.meta, file.primary);
-  const item = items.find((id) => own.has(id)) ?? (items.length === 1 ? items[0] : undefined);
+  const item = exifItems(view, file.meta).find((id) => own.has(id));
   const found = item === undefined ? undefined : place(view, file.meta, item);
 
   if (!found) {
@@ -249,50 +248,114 @@ function properties(view: DataView, meta: Box, picture: number): Box[] {
   return found;
 }
 
-/** Position of the red primary in a colour profile. It is 0.436 for sRGB and 0.515 for Display P3. */
-function profileRed(view: DataView, start: number): number | undefined {
-  const count = view.getUint32(start + 128);
+/** The message of the error for photos whose colours cannot be shown right. */
+export const UNSUPPORTED_COLORS = "unsupported colours";
 
-  for (let i = 0; i < count; i++) {
-    const entry = start + 132 + i * 12;
+/** Positions of red, green and blue in colour profiles, which are always given for the same white (D50). */
+const PRIMARIES: Record<PredefinedColorSpace, number[]> = {
+  srgb: [0.4361, 0.2225, 0.0139, 0.3851, 0.7169, 0.0971, 0.1431, 0.0606, 0.7141],
+  "display-p3": [0.5151, 0.2412, -0.0011, 0.292, 0.6922, 0.0419, 0.1571, 0.0666, 0.7841],
+};
+/** Numbers from the video standard H.273. 2 means "not specified", which stands for sRGB. */
+const NCLX_PRIMARIES: Record<number, PredefinedColorSpace> = {
+  1: "srgb",
+  2: "srgb",
+  12: "display-p3",
+};
+/** The curves of BT.709, BT.601, sRGB and BT.2020. Viewers show all of them like sRGB. */
+const NCLX_CURVES = [1, 2, 6, 13, 14, 15];
 
-    if (text(view, entry, 4) === "rXYZ") {
-      return view.getInt32(start + view.getUint32(entry + 4) + 8) / 65536;
+/** Light that a profile gives for half of the largest value, from 0 to 1. */
+function middleOfCurve(view: DataView, start: number): number | undefined {
+  const type = text(view, start, 4);
+  const fixed = (index: number) => view.getInt32(start + 12 + index * 4) / 65536;
+
+  if (type === "para") {
+    const kind = view.getUint16(start + 8);
+    const gamma = fixed(0);
+
+    // The straight part near black does not reach the middle, so only the power matters.
+    return kind === 0 ? 0.5 ** gamma : (fixed(1) * 0.5 + fixed(2)) ** gamma;
+  }
+
+  if (type === "curv") {
+    const count = view.getUint32(start + 8);
+
+    if (count === 0) {
+      return 0.5;
     }
+
+    return count === 1
+      ? 0.5 ** (view.getUint16(start + 12) / 256)
+      : view.getUint16(start + 12 + Math.floor(count / 2) * 2) / 65535;
   }
 
   return undefined;
 }
 
-/**
- * Colour space of the main picture. Canvas pixels can only be marked as sRGB or Display P3, so any other
- * wide colour space is read as Display P3, the closer of the two.
- */
-export function heifColorSpace(view: DataView): PredefinedColorSpace {
-  try {
-    const file = openFile(view);
+/** Colour space of a profile, or undefined when it is none of the two that a canvas can hold. */
+function profileSpace(view: DataView, start: number): PredefinedColorSpace | undefined {
+  const tags = new Map<string, number>();
+  const count = view.getUint32(start + 128);
 
-    for (const box of file ? properties(view, file.meta, file.primary) : []) {
-      if (box.type !== "colr") {
-        continue;
-      }
-
-      const kind = text(view, box.start, 4);
-
-      if (kind === "nclx") {
-        const primaries = view.getUint16(box.start + 4);
-
-        // Numbers from the video standard H.273: 9 is Rec. 2020, 11 and 12 are DCI and Display P3.
-        return [9, 11, 12].includes(primaries) ? "display-p3" : "srgb";
-      }
-
-      return (profileRed(view, box.start + 4) ?? 0) > 0.48 ? "display-p3" : "srgb";
-    }
-  } catch (error) {
-    if (!(error instanceof RangeError)) {
-      throw error;
-    }
+  for (let i = 0; i < count; i++) {
+    const entry = start + 132 + i * 12;
+    tags.set(text(view, entry, 4), start + view.getUint32(entry + 4));
   }
 
-  return "srgb";
+  const points = ["rXYZ", "gXYZ", "bXYZ"].map((name) => tags.get(name));
+  const curve = tags.get("rTRC");
+
+  if (text(view, start + 16, 4) === "GRAY") {
+    return "srgb";
+  }
+
+  if (curve === undefined || points.includes(undefined)) {
+    return undefined;
+  }
+
+  const measured = points.flatMap((at) =>
+    [8, 12, 16].map((offset) => view.getInt32(at! + offset) / 65536),
+  );
+  const middle = middleOfCurve(view, curve);
+
+  // The sRGB curve gives 0.214. Anything far away is another kind of curve, for example for HDR.
+  if (middle === undefined || Math.abs(middle - 0.214) > 0.03) {
+    return undefined;
+  }
+
+  return (["srgb", "display-p3"] as const).find((space) =>
+    PRIMARIES[space].every((value, i) => Math.abs(value - measured[i]!) < 0.02),
+  );
+}
+
+/**
+ * Colour space of the main picture. The decoder returns the numbers of the file as they are, so photos in
+ * any other colour space, above all HDR, would get wrong colours. They are refused.
+ */
+export function heifColorSpace(view: DataView): PredefinedColorSpace {
+  const file = openFile(view);
+  const colors = file
+    ? properties(view, file.meta, file.primary).filter((box) => box.type === "colr")
+    : [];
+  const kind = (box: Box) => text(view, box.start, 4);
+  const profile = colors.find((box) => kind(box) !== "nclx");
+  const numbers = colors.find((box) => kind(box) === "nclx");
+  const plain = !numbers || NCLX_CURVES.includes(view.getUint16(numbers.start + 6));
+  let space: PredefinedColorSpace | undefined = "srgb";
+
+  // A profile is more exact than the numbers, but it often does not mention HDR.
+  if (!plain) {
+    space = undefined;
+  } else if (profile) {
+    space = profileSpace(view, profile.start + 4);
+  } else if (numbers) {
+    space = NCLX_PRIMARIES[view.getUint16(numbers.start + 4)];
+  }
+
+  if (!space) {
+    throw new Error(UNSUPPORTED_COLORS);
+  }
+
+  return space;
 }

@@ -294,21 +294,207 @@ test("a small export of a large photo needs little graphics memory", async ({ pa
   expect(distance(result.color, [161.8, 99.1, 71.4])).toBeLessThan(1.5);
 });
 
-test("a photo that the graphics card cannot draw is not saved", async ({ page }) => {
-  const message = await page.evaluate(async () => {
+test("a photo is never saved when anything did not fit into graphics memory", async ({ page }) => {
+  const result = await page.evaluate(async () => {
     const { harness } = window;
     const gl = harness.canvas.getContext("webgl2")!;
-    const store = gl.texStorage2D.bind(gl);
-    // An impossible size gives the same kind of error as a full graphics memory.
-    gl.texStorage2D = (target, levels, format) => store(target, levels, format, 1_000_000, 1);
     const file = await harness.paint(64, 64, [{ x: 0, y: 0, width: 64, height: 64, color: "red" }]);
+    let count = 0;
+    let broken = -1;
 
-    return harness.render(file, {}).then(
-      () => "saved",
-      (error: Error) => error.message,
-    );
+    // An impossible size gives the same kind of error as a full graphics memory.
+    for (const name of ["texStorage2D", "texStorage3D", "texImage2D", "texImage3D"] as const) {
+      const make = (gl[name] as (...values: unknown[]) => void).bind(gl);
+      Object.assign(gl, {
+        [name]: (...values: unknown[]) => {
+          if (count++ === broken) {
+            gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, 1_000_000, 1);
+          } else {
+            make(...values);
+          }
+        },
+      });
+    }
+
+    const save = () =>
+      harness.render(file, {}).then(
+        () => "saved",
+        (error: Error) => error.message,
+      );
+    const whole = await save();
+    const total = count;
+    const messages = [];
+
+    for (broken = 0; broken < total; broken++) {
+      count = 0;
+      messages.push(await save());
+    }
+
+    count = 0;
+
+    return { whole, total, messages, after: await save() };
   });
-  expect(message).toContain("could not draw this photo");
+  expect(result.whole).toBe("saved");
+  expect(result.total).toBeGreaterThan(5);
+
+  for (const message of result.messages) {
+    expect(message).toContain("could not draw this photo");
+  }
+
+  expect(result.after).toBe("saved");
+});
+
+test("no photo is decoded for a film that cannot be loaded", async ({ page }) => {
+  await page.route("**/kodak_ektar_100.bin", (route) => route.abort());
+  const decoded = await page.evaluate(async () => {
+    const { harness } = window;
+    const file = await harness.load("/tests/fixtures/rotated.jpg");
+    const open = window.createImageBitmap.bind(window) as (
+      ...values: unknown[]
+    ) => Promise<ImageBitmap>;
+    let calls = 0;
+    Object.assign(window, {
+      createImageBitmap: (...values: unknown[]) => {
+        calls++;
+
+        return open(...values);
+      },
+    });
+
+    for (let i = 0; i < 3; i++) {
+      await harness.render(file, { film: "kodak_ektar_100" }).catch(() => {});
+    }
+
+    return calls;
+  });
+  expect(decoded).toBe(0);
+});
+
+test("HEIC photos with HDR colours or a damaged main picture are refused", async ({ page }) => {
+  const messages = await page.evaluate(async () => {
+    const { harness } = window;
+    const damaged = new Uint8Array(
+      await (await harness.load("/tests/fixtures/collection.heic")).arrayBuffer(),
+    );
+    const names = new TextDecoder("latin1").decode(damaged);
+    // The kind of the second picture, which is the main one.
+    const second = names.indexOf("hvc1", names.indexOf("infe", names.indexOf("hvc1")));
+    damaged.set([0x78, 0x78, 0x78, 0x78], second);
+    const open = (file: File) =>
+      harness.render(file, {}).then(
+        () => "opened",
+        (error: Error) => error.message,
+      );
+
+    return {
+      hdr: await open(await harness.load("/tests/fixtures/hdr.heic")),
+      damaged: await open(new File([damaged], "damaged.heic")),
+    };
+  });
+  expect(messages.hdr).toBe("unsupported colours");
+  expect(messages.damaged).not.toBe("opened");
+});
+
+test("looking at a large photo never needs a very large texture", async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const { harness } = window;
+    const { engine, canvas } = harness;
+    const gl = canvas.getContext("webgl2")!;
+    const sizes: { width: number; height: number }[] = [];
+    let broken = false;
+    const upload = gl.texImage2D.bind(gl) as (...values: unknown[]) => void;
+    gl.texImage2D = ((...values: unknown[]) => {
+      const { width = 0, height = 0 } = values.at(-1) as { width?: number; height?: number };
+      sizes.push({ width, height });
+
+      if (broken) {
+        gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, 1_000_000, 1);
+      } else {
+        upload(...values);
+      }
+    }) as typeof gl.texImage2D;
+    const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+    const show = async (width: number, height: number, screen: [number, number], zoom: number) => {
+      const area = { x: 0, y: 0, width, height, color: "rgb(200 60 50)" };
+      const file = await harness.paint(width, height, [area]);
+      [canvas.width, canvas.height] = screen;
+      engine.stage = { ...engine.stage, compare: "off", zoom: 0 };
+      await engine.show({ id: crypto.randomUUID(), file, seed: 1 });
+      sizes.length = 0;
+      engine.stage = { ...engine.stage, zoom };
+
+      for (let i = 0; i < 200 && sizes.length === 0; i++) {
+        engine.invalidate();
+        await wait(25);
+      }
+
+      await harness.lookAtScreen();
+
+      return {
+        ...sizes[0]!,
+        color: harness.measure({ x: screen[0] / 2, y: screen[1] / 2, width: 20, height: 20 }).mean,
+      };
+    };
+    const { DEFAULTS } = await import("/src/engine/settings.ts" as string);
+    engine.update({ ...DEFAULTS, strength: 0 }, false);
+    await wait(500);
+    const between = await show(8064, 6048, [2200, 1650], 0.36);
+    const panorama = await show(16000, 2000, [3200, 1200], 0);
+    await show(6000, 4000, [1200, 800], 1);
+    // The overview must stay when the next sharp part does not fit.
+    broken = true;
+    engine.stage = { ...engine.stage, centerX: 0.1 };
+    await harness.lookAtScreen();
+    await wait(50);
+    await harness.lookAtScreen();
+    const fallback = harness.measure({ x: 600, y: 400, width: 20, height: 20 }).mean;
+
+    return { between, panorama, fallback, limit: gl.getParameter(gl.MAX_TEXTURE_SIZE) as number };
+  });
+
+  for (const { width, height, color } of [result.between, result.panorama]) {
+    // Sharper than the overview, which has 2560 pixels on the long side.
+    expect(width).toBeGreaterThan(3200);
+    expect(width * height).toBeLessThanOrEqual(16_100_000);
+    expect(Math.max(width, height)).toBeLessThanOrEqual(result.limit);
+    expect(distance(color, QUADRANTS[0]!)).toBeLessThan(2);
+  }
+
+  expect(distance(result.fallback, QUADRANTS[0]!)).toBeLessThan(2);
+});
+
+test("the photo before is gone as soon as another one is opened", async ({ page }) => {
+  const seen = await page.evaluate(async () => {
+    const { harness } = window;
+    const { engine, canvas } = harness;
+    const [red, green] = await Promise.all(
+      ["rgb(200 60 50)", "rgb(60 170 80)"].map((color) =>
+        harness.paint(64, 64, [{ x: 0, y: 0, width: 64, height: 64, color }]),
+      ),
+    );
+    [canvas.width, canvas.height] = [64, 64];
+    const { DEFAULTS } = await import("/src/engine/settings.ts" as string);
+    engine.stage = { ...engine.stage, compare: "off" };
+    engine.update({ ...DEFAULTS, strength: 0 }, false);
+    const look = async () => {
+      await harness.lookAtScreen();
+
+      return harness.measure({ x: 20, y: 20, width: 20, height: 20 }).mean;
+    };
+    await engine.show({ id: "red", file: red!, seed: 1 });
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    const before = await look();
+    // Decoding of the next one never ends.
+    const open = window.createImageBitmap;
+    window.createImageBitmap = () => new Promise(() => {});
+    void engine.show({ id: "green", file: green!, seed: 1 });
+    const during = await look();
+    window.createImageBitmap = open;
+
+    return { before, during };
+  });
+  expect(distance(seen.before, QUADRANTS[0]!)).toBeLessThan(2);
+  expect(distance(seen.during, [0, 0, 0])).toBeLessThan(2);
 });
 
 test("looking at details keeps working after leaving in the middle", async ({ page }) => {

@@ -4,6 +4,7 @@ import {
   NotNeededError,
   PREVIEW_SIZE,
   type DecodedPhoto,
+  type Thumbnail,
 } from "../io/decode";
 import { WorkerClient } from "../worker-client";
 import { tablesKey } from "./film-model";
@@ -54,13 +55,17 @@ export interface Layout {
   width: number;
   height: number;
   scale: number;
+  /** Point of the photo in the middle of the picture, from 0 to 1. */
+  centerX: number;
+  centerY: number;
 }
 
 interface OpenPhoto {
   photo: Photo;
   decoded: Omit<DecodedPhoto, "overview">;
   overview: PhotoTexture;
-  detail?: { part: PhotoTexture; key: string };
+  /** `scale` is the size of the texture compared with the same part of the photo. */
+  detail?: { part: PhotoTexture; key: string; scale: number };
 }
 
 /** The photo in full size, for looking at details. It has no pixels while it is being decoded. */
@@ -69,11 +74,26 @@ interface FullSize {
   pixels?: Pixels;
 }
 
+interface TableJob {
+  settings: Settings;
+  draft: boolean;
+}
+
+/** What the picture on screen shows. */
+export interface Look {
+  /** The film in the picture. It differs from the chosen one until that one is loaded. */
+  film?: string;
+  /** The chosen film could not be loaded. */
+  failed: boolean;
+}
+
 const DRAFT_SIZE = 17;
 const FINAL_SIZE = 33;
 const TILE = 1024;
 /** Keeps memory use reasonable on large, dense screens. */
 const MAX_CANVAS_PIXELS = 4_000_000;
+/** Largest part of a photo that is put on the graphics card for looking at details. */
+const MAX_DETAIL_PIXELS = 16_000_000;
 const THUMBNAIL_CACHE = 40;
 
 const nextTick = () => new Promise<void>((resolve) => setTimeout(resolve, 4));
@@ -89,8 +109,7 @@ export class Engine {
   };
   onError: (error: unknown) => void = () => {};
   onLayout: (layout: Layout) => void = () => {};
-  /** Says whether the picture shows the wanted look. It does not when the film data could not be loaded. */
-  onLook: (ready: boolean) => void = () => {};
+  onLook: (look: Look) => void = () => {};
 
   private renderer: Renderer;
   private preview: Pipeline;
@@ -104,9 +123,9 @@ export class Engine {
   private open?: OpenPhoto;
   private opening = 0;
   private textures?: TableTextures;
-  private wanted?: { settings: Settings; draft: boolean };
+  private wanted?: TableJob;
   private drawn?: Settings;
-  private building = false;
+  private building?: TableJob;
   private scheduled = false;
   private full?: FullSize;
   private lastPhoto?: Photo;
@@ -124,6 +143,7 @@ export class Engine {
     this.preview = new Pipeline(this.renderer);
     this.small = new Pipeline(this.renderer);
     this.textures = undefined;
+    this.building = undefined;
     this.open = undefined;
 
     if (this.lastPhoto) {
@@ -157,6 +177,8 @@ export class Engine {
 
   /** Opens a photo for editing. Returns false when another photo was opened in the meantime. */
   async show(photo: Photo): Promise<boolean> {
+    // The photo before must not stay on screen under a new name, and its memory is needed for this one.
+    this.close();
     this.lastPhoto = photo;
     const turn = ++this.opening;
     const wanted = () => turn === this.opening;
@@ -174,15 +196,21 @@ export class Engine {
 
     const { overview, ...decoded } = result;
 
-    if (!wanted()) {
-      closePixels(overview);
+    try {
+      // A lost graphics card comes back later, and then this photo is opened again.
+      if (!wanted() || this.renderer.context.gl.isContextLost()) {
+        return false;
+      }
 
-      return false;
+      this.open = {
+        photo,
+        decoded,
+        overview: this.renderer.uploadPhoto((context) => wholePhoto(context, overview)),
+      };
+    } finally {
+      closePixels(overview);
     }
 
-    this.close();
-    this.open = { photo, decoded, overview: wholePhoto(this.renderer.context, overview) };
-    closePixels(overview);
     this.invalidate();
 
     return true;
@@ -224,11 +252,21 @@ export class Engine {
   }
 
   private async sync(): Promise<void> {
-    if (this.building || !this.wanted) {
+    const job = this.wanted;
+
+    if (!job) {
       return;
     }
 
-    const { settings, draft } = this.wanted;
+    const { settings, draft } = job;
+
+    // While a slider moves, the newest values wait for the tables that are being made. A film that is
+    // still loading is different: nobody waits for it any more when another one was chosen.
+    if (this.building?.settings.film === settings.film) {
+      return;
+    }
+
+    this.building = undefined;
     const size = draft ? DRAFT_SIZE : FINAL_SIZE;
     const current = this.textures?.tables;
     // Sliders that do not touch the colour tables keep the good ones.
@@ -238,36 +276,50 @@ export class Engine {
         current.key === tablesKey(settings, size));
 
     if (fits) {
-      this.onLook(true);
-      this.drawn = settings;
-      this.invalidate();
+      this.present(settings);
 
       return;
     }
 
-    this.building = true;
+    this.building = job;
+    this.onLook({ film: this.drawn?.film, failed: false });
+    let failed = false;
 
     try {
       const tables = await this.buildTables(settings, size);
+
+      if (this.building !== job) {
+        return;
+      }
+
+      const textures = this.renderer.upload(tables);
       this.renderer.release(this.textures);
-      this.textures = this.renderer.upload(tables);
-      this.drawn = settings;
-      this.onLook(true);
-      this.invalidate();
+      this.textures = textures;
+      this.present(settings);
     } catch (error) {
-      if (this.wanted.settings === settings) {
-        this.wanted = undefined;
+      // Not worth a message when the card was lost: everything is made again when it comes back.
+      if (this.building !== job || this.renderer.context.gl.isContextLost()) {
+        return;
       }
 
       console.error(error);
-      this.onLook(false);
-    } finally {
-      this.building = false;
+      failed = true;
     }
 
-    if (this.wanted && (this.wanted.settings !== settings || this.wanted.draft !== draft)) {
+    this.building = undefined;
+
+    if (this.wanted !== job) {
       void this.sync();
+    } else if (failed) {
+      this.wanted = undefined;
+      this.onLook({ film: this.drawn?.film, failed: true });
     }
+  }
+
+  private present(settings: Settings): void {
+    this.drawn = settings;
+    this.onLook({ film: settings.film, failed: false });
+    this.invalidate();
   }
 
   private buildTables(settings: Settings, size: number): Promise<Tables> {
@@ -364,6 +416,8 @@ export class Engine {
       width: view.width,
       height: view.height,
       scale: view.frameWidth / open.decoded.fullWidth,
+      centerX: (view.x + view.width / 2) / view.frameWidth,
+      centerY: (view.y + view.height / 2) / view.frameHeight,
     });
   }
 
@@ -379,7 +433,10 @@ export class Engine {
 
   /** Gets the visible part of the photo in full size. The picture stays soft until it is there. */
   private loadDetail(open: OpenPhoto, view: View): void {
-    if (open.detail && covers(open.detail.part, view)) {
+    const { fullWidth } = open.decoded;
+    const sharp = Math.min(1, view.frameWidth / fullWidth);
+
+    if (open.detail && covers(open.detail.part, view) && open.detail.scale > sharp * 0.99) {
       return;
     }
 
@@ -396,25 +453,43 @@ export class Engine {
       return;
     }
 
-    const ratio = pixels.width / view.frameWidth;
+    const ratio = fullWidth / view.frameWidth;
     // Some extra on every side, so not every small move needs a new part.
     const padX = view.width * 0.25;
     const padY = view.height * 0.25;
-    const part = photoPart(
-      this.renderer.context,
+    const area = clip(
+      {
+        x: (view.x - padX) * ratio,
+        y: (view.y - padY) * ratio,
+        width: (view.width + padX * 2) * ratio,
+        height: (view.height + padY * 2) * ratio,
+      },
       pixels,
-      clip(
-        {
-          x: (view.x - padX) * ratio,
-          y: (view.y - padY) * ratio,
-          width: (view.width + padX * 2) * ratio,
-          height: (view.height + padY * 2) * ratio,
-        },
-        pixels,
-      ),
     );
-    this.renderer.releasePhoto(open.detail?.part);
-    open.detail = { part, key: `${part.left},${part.top},${part.width}` };
+    const { gl } = this.renderer.context;
+    const scale = Math.min(
+      1,
+      Math.sqrt(MAX_DETAIL_PIXELS / (area.width * area.height)),
+      (gl.getParameter(gl.MAX_TEXTURE_SIZE) - 4) / Math.max(area.width, area.height),
+    );
+
+    // RAW pixels cannot be made smaller here, so the overview stays until a smaller part is visible.
+    if (scale < 1 && pixels.kind === "raw") {
+      return;
+    }
+
+    try {
+      const part = this.renderer.uploadPhoto((context) =>
+        photoPart(context, pixels, area, ratio * scale > 1.33, scale),
+      );
+      this.renderer.releasePhoto(open.detail?.part);
+      open.detail = { part, scale, key: `${part.left},${part.top},${part.width},${scale}` };
+    } catch (error) {
+      // The overview still works. Without pixels, this photo is not tried again on every move.
+      console.error(error);
+      closePixels(pixels);
+      this.full.pixels = undefined;
+    }
   }
 
   private async loadFull(photo: Photo): Promise<void> {
@@ -449,7 +524,7 @@ export class Engine {
    */
   async drawThumbnail(
     target: HTMLCanvasElement,
-    source: ImageBitmap,
+    source: Thumbnail,
     settings: Settings,
     seed: number,
     wanted: () => boolean,
@@ -468,36 +543,54 @@ export class Engine {
     }
 
     const tables = await promise;
-    const { renderer } = this;
-    const { gl } = renderer.context;
-    const { width, height } = source;
 
-    if (!wanted() || gl.isContextLost() || width === 0) {
+    if (!wanted()) {
       return false;
     }
 
-    const photo = renderer.context.picture(source, true);
-    const overview: PhotoTexture = { texture: photo, left: 0, top: 0, width: 1, height: 1 };
-    const textures = renderer.upload(tables);
-    const shot: Shot = {
-      photo: overview,
-      overview,
-      look: { linear: false, space: renderer.context.pictureSpace, clip: 1 },
-      id: `small/${seed}/${width}x${height}/${key}/${Math.random()}`,
-      seed,
-    };
-    this.small.render(shot, textures, settings, {
-      frameWidth: width,
-      frameHeight: height,
-      x: 0,
-      y: 0,
-      width,
-      height,
-    });
+    const bitmap = await createImageBitmap(source.picture);
+    const { renderer } = this;
+    const { gl } = renderer.context;
+
+    if (!wanted() || gl.isContextLost()) {
+      bitmap.close();
+
+      return false;
+    }
+
+    const { width, height } = bitmap;
+    let overview: PhotoTexture | undefined;
+    let textures: TableTextures | undefined;
     const image = new ImageData(width, height);
-    gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, image.data);
-    renderer.release(textures);
-    renderer.releasePhoto(overview);
+
+    try {
+      overview = renderer.uploadPhoto((context) =>
+        wholePhoto(context, { kind: "bitmap", bitmap, width, height }),
+      );
+      textures = renderer.upload(tables);
+      const shot: Shot = {
+        photo: overview,
+        overview,
+        look: { linear: false, space: renderer.context.pictureSpace, clip: 1 },
+        id: `small/${seed}/${width}x${height}/${key}/${Math.random()}`,
+        seed,
+      };
+      this.small.render(shot, textures, settings, {
+        frameWidth: width,
+        frameHeight: height,
+        x: 0,
+        y: 0,
+        width,
+        height,
+      });
+      gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, image.data);
+      renderer.context.check();
+    } finally {
+      bitmap.close();
+      renderer.release(textures);
+      renderer.releasePhoto(overview);
+    }
+
     target.width = width;
     target.height = height;
     target.getContext("2d")!.putImageData(image, 0, 0);
@@ -516,22 +609,23 @@ export class Engine {
     depth: 8 | 16,
     begin: (width: number, height: number) => void,
     tile: (pixels: Uint8ClampedArray<ArrayBuffer> | Float32Array<ArrayBuffer>, area: Rect) => void,
+    wanted?: () => boolean,
   ): Promise<void> {
     const { renderer } = this;
     const { context } = renderer;
-    const [tables, decoded] = await Promise.all([
-      this.buildTables(settings, FINAL_SIZE),
-      decodeFull(photo.file, context.pictureSpace, longSide),
-    ]);
+    // First, because without the film there is no reason to decode a large photo.
+    const tables = await this.buildTables(settings, FINAL_SIZE);
+    const decoded = await decodeFull(photo.file, context.pictureSpace, longSide, { wanted });
     const { full: pixels, look, fullWidth, fullHeight } = decoded;
-    const pipeline = new Pipeline(renderer, depth === 8 ? "byte" : "half");
-    const textures = renderer.upload(tables);
-    const overview = wholePhoto(context, decoded.overview);
-    closePixels(decoded.overview);
-    // Forgets errors of earlier work, so every error seen below belongs to this photo.
-    context.takeError();
+    let pipeline: Pipeline | undefined;
+    let textures: TableTextures | undefined;
+    let overview: PhotoTexture | undefined;
 
     try {
+      pipeline = new Pipeline(renderer, depth === 8 ? "byte" : "half");
+      textures = renderer.upload(tables);
+      overview = renderer.uploadPhoto(() => wholePhoto(context, decoded.overview));
+      closePixels(decoded.overview);
       const scale = Math.min(1, longSide / Math.max(fullWidth, fullHeight));
       const frameWidth = Math.max(1, Math.round(fullWidth * scale));
       const frameHeight = Math.max(1, Math.round(fullHeight * scale));
@@ -568,7 +662,7 @@ export class Engine {
             width: view.width * stepX,
             height: view.height * stepY,
           };
-          const part = photoPart(context, pixels, source, stepX > 1.33);
+          const part = renderer.uploadPhoto(() => photoPart(context, pixels, source, stepX > 1.33));
           const shot: Shot = {
             photo: part,
             overview,
@@ -586,19 +680,24 @@ export class Engine {
         }
       }
     } finally {
-      pipeline.dispose();
+      pipeline?.dispose();
       renderer.release(textures);
       renderer.releasePhoto(overview);
+      closePixels(decoded.overview);
       closePixels(pixels);
     }
   }
 
-  /** Copies the last result to normal memory without making the page wait for the GPU. */
+  /**
+   * Copies the last result to normal memory without making the page wait for the GPU. The preview can draw
+   * during the wait, so errors are checked before it, and its own errors are forgotten after it.
+   */
   private async readBack(
     area: Rect,
     depth: 8 | 16,
   ): Promise<Uint8ClampedArray<ArrayBuffer> | Float32Array<ArrayBuffer>> {
-    const { gl } = this.renderer.context;
+    const { context } = this.renderer;
+    const { gl } = context;
     const count = area.width * area.height * 4;
     const pixels = depth === 8 ? new Uint8ClampedArray(count) : new Float32Array(count);
     const buffer = gl.createBuffer();
@@ -618,20 +717,24 @@ export class Engine {
       gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
       const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
       gl.flush();
+      context.check();
+      let status = fence ? gl.clientWaitSync(fence, 0, 0) : gl.WAIT_FAILED;
 
-      while (fence && gl.clientWaitSync(fence, 0, 0) === gl.TIMEOUT_EXPIRED) {
+      while (status === gl.TIMEOUT_EXPIRED) {
         await nextTick();
+        status = gl.clientWaitSync(fence!, 0, 0);
       }
 
       gl.deleteSync(fence);
+
+      if (status !== gl.ALREADY_SIGNALED && status !== gl.CONDITION_SATISFIED) {
+        throw new Error("The graphics card stopped working on this photo");
+      }
+
+      context.forgetErrors();
       gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buffer);
       gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, pixels);
-      const error = this.renderer.context.takeError();
-
-      // Without this check, a tile that did not fit into graphics memory would be saved as a black square.
-      if (error || gl.isContextLost()) {
-        throw new Error(`The graphics card could not draw this photo (${error})`);
-      }
+      context.check();
     } finally {
       gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
       gl.deleteBuffer(buffer);

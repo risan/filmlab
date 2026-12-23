@@ -331,8 +331,36 @@ void main() { color = vec4(texelFetch(uInput, ivec2(gl_FragCoord.xy), 0).rgb, 1.
     gl.drawBuffers(targets.map((_, slot) => gl.COLOR_ATTACHMENT0 + slot));
   }
 
-  /** Returns the first WebGL error since the last call, or zero, and clears all of them. */
-  takeError(): number {
+  /** Clears errors of earlier work, so `check` only sees what comes after. */
+  forgetErrors(): void {
+    this.takeError();
+  }
+
+  /** Fails when WebGL reported an error. It never throws by itself, and what did not fit stays black. */
+  check(): void {
+    const error = this.takeError();
+
+    if (error || this.gl.isContextLost()) {
+      throw new Error(`The graphics card could not draw this photo (${error})`);
+    }
+  }
+
+  /** Makes something that needs graphics memory. Fails, and frees the rest of it, when it does not fit. */
+  create<T>(make: () => T, release: (made: T) => void): T {
+    this.forgetErrors();
+    const made = make();
+
+    try {
+      this.check();
+    } catch (error) {
+      release(made);
+      throw error;
+    }
+
+    return made;
+  }
+
+  private takeError(): number {
     const { gl } = this;
     const first = gl.getError();
 

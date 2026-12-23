@@ -1,8 +1,9 @@
 import { computed, reactive, ref, shallowRef, toRaw, watch } from "vue";
 import { DEFAULTS, sanitizeSettings, type Settings } from "./engine/settings";
 import { FILM_IDS, PAPER_IDS } from "./engine/stocks";
-import { decodeThumbnail, isPhoto } from "./io/decode";
+import { decodeThumbnail, isPhoto, type Thumbnail } from "./io/decode";
 import {
+  MAX_PRESETS,
   mergePresets,
   parsePresets,
   PRESET_FILE_LIMIT,
@@ -15,7 +16,7 @@ export interface PhotoItem {
   file: File;
   seed: number;
   sample: boolean;
-  thumbnail?: ImageBitmap;
+  thumbnail?: Thumbnail;
   failed: boolean;
   /** Settings of its own. Photos without them follow the shared look. */
   own?: Settings;
@@ -164,6 +165,13 @@ watch(shared, () => writeStorage(LOOK_KEY, JSON.stringify(shared)));
 
 /** Changes the list, and says so only when it was really stored. */
 export function setPresets(list: Preset[], done = ""): void {
+  // A longer list could be stored, but not read again.
+  if (list.length > MAX_PRESETS) {
+    notify(`There is room for ${MAX_PRESETS} presets. Delete some first.`);
+
+    return;
+  }
+
   presets.value = list;
 
   if (!writeStorage(PRESETS_KEY, serializePresets(list))) {
@@ -229,8 +237,6 @@ function queueThumbnail(id: string): void {
 
       if (photo) {
         photo.thumbnail = thumbnail;
-      } else {
-        thumbnail.close();
       }
     } catch {
       const photo = find();
@@ -281,8 +287,7 @@ export function removePhoto(id: string): void {
     return;
   }
 
-  const [removed] = photos.value.splice(index, 1);
-  removed?.thumbnail?.close();
+  photos.value.splice(index, 1);
   past.value = past.value.filter((step) => step.photoId !== id);
 
   if (activeId.value === id) {
