@@ -201,7 +201,14 @@ export class Context {
     const { gl } = this;
     const texture = gl.createTexture();
     gl.bindTexture(target, texture);
-    fill();
+
+    try {
+      fill();
+    } catch (error) {
+      gl.deleteTexture(texture);
+      throw error;
+    }
+
     gl.texParameteri(target, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
 
     for (const axis of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T, gl.TEXTURE_WRAP_R]) {
@@ -234,12 +241,14 @@ export class Context {
     gl.pixelStorei(gl.UNPACK_ROW_LENGTH, rowLength);
     gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, x);
     gl.pixelStorei(gl.UNPACK_SKIP_ROWS, y);
-    const texture = this.texture(fill);
-    gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0);
-    gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, 0);
-    gl.pixelStorei(gl.UNPACK_SKIP_ROWS, 0);
 
-    return texture;
+    try {
+      return this.texture(fill);
+    } finally {
+      gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0);
+      gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, 0);
+      gl.pixelStorei(gl.UNPACK_SKIP_ROWS, 0);
+    }
   }
 
   /** Prepares the last texture for being drawn at a reduced size. */

@@ -22,12 +22,14 @@ export interface RawPhoto {
 
 type Job =
   | { file: Blob; want: "thumbnail" }
-  | { file: Blob; want: "photo"; limit: number; fullLimit?: number };
+  | { file: Blob; want: "photo"; limit: number; fullLimit?: number }
+  /** Every pixel, with the exposure that was found for the photo before. */
+  | { file: Blob; want: "details"; clip: number };
 
 const UNSUPPORTED = "This RAW file has an unsupported pixel format";
 const REC2020 = 8;
-/** The exposure of a RAW file is judged on a grid of about this many samples. */
-const METER_SAMPLES = 20_000;
+/** The exposure is judged on a picture of this size, so it does not depend on the size of the development. */
+const METER_SIZE = 160;
 
 let ready: Promise<unknown> | undefined;
 const float = new Float32Array(1);
@@ -86,14 +88,14 @@ function embeddedPreview(raw: LibRaw): Blob | undefined {
 async function previewBrightness(preview: Blob): Promise<number | undefined> {
   try {
     const bitmap = await createImageBitmap(preview, {
-      resizeWidth: 160,
-      resizeHeight: 160,
+      resizeWidth: METER_SIZE,
+      resizeHeight: METER_SIZE,
       resizeQuality: "medium",
     });
-    const context = new OffscreenCanvas(160, 160).getContext("2d")!;
+    const context = new OffscreenCanvas(METER_SIZE, METER_SIZE).getContext("2d")!;
     context.drawImage(bitmap, 0, 0);
     bitmap.close();
-    const { data } = context.getImageData(0, 0, 160, 160);
+    const { data } = context.getImageData(0, 0, METER_SIZE, METER_SIZE);
     const values: number[] = [];
 
     for (let i = 0; i < data.length; i += 4) {
@@ -113,12 +115,12 @@ async function previewBrightness(preview: Blob): Promise<number | undefined> {
 }
 
 /** RAW files are often darker than the camera's picture. Returns the factor that matches the two. */
-async function exposureGain(pixels: Uint16Array, preview: Blob | undefined): Promise<number> {
-  const step = Math.max(1, Math.floor(pixels.length / 3 / METER_SAMPLES)) * 3;
+async function exposureGain(photo: RawPixels, preview: Blob | undefined): Promise<number> {
+  const { data } = reduce(photo, METER_SIZE);
   const values: number[] = [];
 
-  for (let i = 0; i < pixels.length; i += step) {
-    values.push((0.2627 * pixels[i]! + 0.678 * pixels[i + 1]! + 0.0593 * pixels[i + 2]!) / 65535);
+  for (let i = 0; i < data.length; i += 3) {
+    values.push((0.2627 * data[i]! + 0.678 * data[i + 1]! + 0.0593 * data[i + 2]!) / 65535);
   }
 
   const wanted = (preview && (await previewBrightness(preview))) || MIDDLE_GRAY * 0.7;
@@ -126,43 +128,79 @@ async function exposureGain(pixels: Uint16Array, preview: Blob | undefined): Pro
   return Math.min(64, Math.max(0.25, wanted / Math.max(median(values), 1e-4)));
 }
 
-/** Averages blocks of pixels, so the preview uses little memory. */
-function shrink(
-  pixels: Uint16Array<ArrayBuffer>,
-  width: number,
-  height: number,
-  factor: number,
-): RawPixels {
-  const w = Math.floor(width / factor);
-  const h = Math.floor(height / factor);
-  const data = new Uint16Array(w * h * 3);
+/** For each of `from` pixels: the first of `to` larger pixels it falls on, and its share that lies there. */
+function shares(from: number, to: number): { first: number; share: number }[] {
+  return Array.from({ length: from }, (_, i) => {
+    const start = (i * to) / from;
+    const first = Math.floor(start);
 
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      for (let k = 0; k < 3; k++) {
-        let sum = 0;
+    return { first, share: Math.min(1, ((first + 1 - start) * from) / to) };
+  });
+}
 
-        for (let v = 0; v < factor; v++) {
-          for (let u = 0; u < factor; u++) {
-            sum += pixels[((y * factor + v) * width + x * factor + u) * 3 + k]!;
-          }
-        }
+/** Averages pixels, so the long side is `limit` at most. */
+function reduce(photo: RawPixels, limit: number): RawPixels {
+  const { data, width, height } = photo;
+  const scale = limit / Math.max(width, height);
 
-        data[(y * w + x) * 3 + k] = sum / (factor * factor);
+  if (scale >= 1) {
+    return photo;
+  }
+
+  const w = Math.max(1, Math.round(width * scale));
+  const h = Math.max(1, Math.round(height * scale));
+  const area = (width / w) * (height / h);
+  const columns = shares(width, w);
+  const rows = shares(height, h);
+  const result = new Uint16Array(w * h * 3);
+  const row = new Float32Array((w + 1) * 3);
+  let sums = new Float32Array(row.length);
+  let next = new Float32Array(row.length);
+
+  for (let y = 0; y < height; y++) {
+    row.fill(0);
+
+    for (let x = 0, i = y * width * 3; x < width; x++) {
+      const { first, share } = columns[x]!;
+
+      for (let k = first * 3; k < first * 3 + 3; k++, i++) {
+        row[k]! += data[i]! * share;
+        row[k + 3]! += data[i]! * (1 - share);
       }
+    }
+
+    const { first, share } = rows[y]!;
+
+    for (let i = 0; i < row.length; i++) {
+      sums[i]! += row[i]! * share;
+      next[i]! += row[i]! * (1 - share);
+    }
+
+    if (y === height - 1 || rows[y + 1]!.first > first) {
+      for (let i = 0; i < w * 3; i++) {
+        result[first * w * 3 + i] = sums[i]! / area + 0.5;
+      }
+
+      [sums, next] = [next, sums];
+      next.fill(0);
     }
   }
 
-  return { data, width: w, height: h };
+  return { data: result, width: w, height: h };
 }
 
-async function develop(raw: LibRaw, limit: number, fullLimit?: number): Promise<RawPhoto> {
-  const preview = embeddedPreview(raw);
-  const sensorWidth = raw.getIWidth();
-  const half = Math.max(sensorWidth, raw.getIHeight()) / 2;
+interface Developed {
+  photo: RawPixels;
+  fullWidth: number;
+  fullHeight: number;
+}
+
+/** Develops to 16-bit numbers, with a long side of `atLeast` when the photo has that many pixels. */
+function develop(raw: LibRaw, atLeast: number): Developed {
+  const sensor = [raw.getIWidth(), raw.getIHeight()] as const;
   raw.unpack();
   // At half size, four sensor pixels make one. That skips the slow work of guessing the missing colours.
-  raw.setHalfSize(half >= (fullLimit ?? limit * 0.75) ? 1 : 0);
+  raw.setHalfSize(Math.max(...sensor) / 2 >= atLeast ? 1 : 0);
   raw.setOutputColor(REC2020);
   raw.setOutputBps(16);
   raw.setGamma(0, 1);
@@ -177,35 +215,52 @@ async function develop(raw: LibRaw, limit: number, fullLimit?: number): Promise<
   }
 
   // Files that already hold all colours for every pixel stay at full size.
-  const size = raw.getIWidth() < sensorWidth ? 2 : 1;
-  const pixels = new Uint16Array(data.buffer as ArrayBuffer, data.byteOffset, width * height * 3);
-  const gain = await exposureGain(pixels, preview);
-  const longSide = Math.max(width, height);
-  const reduced = (factor: number): RawPixels =>
-    factor > 1 ? shrink(pixels, width, height, factor) : { data: pixels, width, height };
-  const overview = reduced(Math.round(longSide / limit));
-  let full = fullLimit ? reduced(Math.floor(longSide / fullLimit)) : undefined;
+  const isHalf = raw.getIWidth() < sensor[0];
+  // Photos can lie on their side in the file.
+  const [long, short] = [Math.max(...sensor), Math.min(...sensor)];
+  const full = (side: number, exact: number) =>
+    // Half of an odd number was rounded. Some cameras need a stretch that the sensor size does not include.
+    isHalf ? (Math.abs(side * 2 - exact) <= 1 ? exact : side * 2) : side;
+
+  return {
+    photo: {
+      data: new Uint16Array(data.buffer as ArrayBuffer, data.byteOffset, width * height * 3),
+      width,
+      height,
+    },
+    fullWidth: full(width, width >= height ? long : short),
+    fullHeight: full(height, width >= height ? short : long),
+  };
+}
+
+/** Turns 16-bit numbers into half floats, in the same memory. */
+function toLight(photo: RawPixels, gain: number): void {
+  const halves = Uint16Array.from({ length: 65536 }, (_, i) => toHalf((i / 65535) * gain));
+
+  for (let i = 0; i < photo.data.length; i++) {
+    photo.data[i] = halves[photo.data[i]!]!;
+  }
+}
+
+async function openPhoto(raw: LibRaw, limit: number, fullLimit?: number): Promise<RawPhoto> {
+  const preview = embeddedPreview(raw);
+  const { photo, ...size } = develop(raw, fullLimit ?? limit * 0.75);
+  const overview = reduce(photo, limit);
+  let full = fullLimit ? reduce(photo, fullLimit) : undefined;
 
   // The two are sent away separately, so they cannot share memory.
   if (full?.data === overview.data) {
     full = { ...full, data: full.data.slice() };
   }
 
-  const halves = Uint16Array.from({ length: 65536 }, (_, i) => toHalf((i / 65535) * gain));
+  const clip = await exposureGain(overview, preview);
+  toLight(overview, clip);
 
-  for (const part of full ? [overview.data, full.data] : [overview.data]) {
-    for (let i = 0; i < part.length; i++) {
-      part[i] = halves[part[i]!]!;
-    }
+  if (full) {
+    toLight(full, clip);
   }
 
-  return {
-    overview,
-    full,
-    fullWidth: width * size,
-    fullHeight: height * size,
-    clip: gain,
-  };
+  return { overview, full, ...size, clip };
 }
 
 /** For files without a built-in preview: a quick development at half size. */
@@ -256,7 +311,14 @@ serve<Job>(async (job) => {
       return { result: bitmap, transfer: [bitmap] };
     }
 
-    const photo = await develop(raw, job.limit, job.fullLimit);
+    if (job.want === "details") {
+      const { photo } = develop(raw, Infinity);
+      toLight(photo, job.clip);
+
+      return { result: photo, transfer: [photo.data.buffer] };
+    }
+
+    const photo = await openPhoto(raw, job.limit, job.fullLimit);
     const transfer = [photo.overview.data.buffer, ...(photo.full ? [photo.full.data.buffer] : [])];
 
     return { result: photo, transfer };

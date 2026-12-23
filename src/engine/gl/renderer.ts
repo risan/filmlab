@@ -46,8 +46,10 @@ export type SplitMode = { kind: "single"; split: number } | { kind: "beside" };
 const HALATION_MAP_LIMIT = 1024;
 /** A bell curve reaches this many sigmas. The rest is too weak to see. */
 const REACH = 3;
-/** Pictures are made this many times smaller at most. */
-const LARGEST_STEP = 16;
+/** Pictures are made this much smaller at most. */
+const SMALLEST_SCALE = 1 / 16;
+/** Blurs that are narrower than this, in pixels, are left out. */
+const NARROWEST = 0.1;
 /** Pixels of the halation map per sigma of its blur. With fewer, small lamps lose their glow. */
 const HALATION_DETAIL = 2;
 
@@ -216,12 +218,19 @@ export class Renderer {
 }
 
 type Size = Pick<View, "width" | "height">;
+type Frame = Pick<View, "frameWidth" | "frameHeight">;
 
-/** A picture in the corner of a texture. Strongly blurred ones are kept at a smaller size. */
+/**
+ * A picture in the corner of a texture. Strongly blurred ones are kept at a smaller size. Their pixels always
+ * lie on the same grid over the whole photo, so a picture stays the same when another part of it is drawn.
+ */
 interface Picture extends Size {
   target: Target;
   /** 1 for full size, 0.5 for half and so on. */
   scale: number;
+  /** Place of the first pixel in the whole photo, counted in pixels of this scale. */
+  x: number;
+  y: number;
 }
 
 /** Runs the steps of the film simulation and keeps the results, so a change only repeats what it affects. */
@@ -302,9 +311,7 @@ export class Pipeline {
     capacity: Size,
   ): Target {
     const film = filmInfo(settings.film);
-    const pixel =
-      (FORMATS[settings.format]!.width * 1000) / Math.max(view.frameWidth, view.frameHeight);
-    const physical: Physical = { film, pixel };
+    const physical: Physical = { film, pixel: pixelSize(settings, view) };
 
     if (this.output?.width !== capacity.width || this.output.height !== capacity.height) {
       this.allocate(capacity);
@@ -363,6 +370,7 @@ export class Pipeline {
       settings.grainSize,
       settings.grainColor,
       settings.strength,
+      shot.seed,
     ].join("|");
 
     if (outputKey !== this.outputKey) {
@@ -394,7 +402,7 @@ export class Pipeline {
     gl.viewport(0, 0, view.width, view.height);
     const program = programs.finish.use();
     this.renderer.setPhoto(program, shot.photo, shot.look, view.frameWidth, view.frameHeight);
-    setPicture(program, "uInhibition", inhibition);
+    setPicture(program, "uInhibition", inhibition, view);
     program
       .texture("uCurves", textures.curves)
       .texture("uLogExposure", exposure.texture)
@@ -423,14 +431,13 @@ export class Pipeline {
   ): Target {
     const [target, ...free] = this.targets as [Target, Target, Target, Target];
     this.renderer.expose(target, view, shot, shot.photo, textures, settings);
-    // Negative softness sharpens against the normal amount of spread.
-    const scale = (settings.softness < 0 ? 1 : settings.softness / 100) / pixel;
+    const { narrow, wide } = emulsionBlur(settings, pixel);
 
     return this.spread(
-      { target, width: view.width, height: view.height, scale: 1 },
+      { ...view, target, scale: 1 },
       free,
-      EMULSION.narrow.map((value) => value * scale) as Vec3,
-      EMULSION.wide.map((value) => value * scale) as Vec3,
+      narrow,
+      wide,
       EMULSION.wideShare,
       Math.max(0, -settings.softness / 100),
     );
@@ -449,17 +456,13 @@ export class Pipeline {
     const { gl } = context;
     const narrow = this.blur(light, free[0], free[1], narrowSigmas);
     const [first, second] = free.filter((target) => target !== narrow.target) as [Target, Target];
-    // Blurring twice adds up, so the wide curve only needs what the narrow one does not have yet.
-    const more = wideSigmas.map((sigma, k) =>
-      Math.sqrt(sigma ** 2 - narrowSigmas[k]! ** 2),
-    ) as Vec3;
-    const wide = this.blur(narrow, first, second, more);
+    const wide = this.blur(narrow, first, second, missingBlur(narrowSigmas, wideSigmas));
     const output = free.find((target) => target !== narrow.target && target !== wide.target)!;
     context.attach([output]);
     gl.viewport(0, 0, light.width, light.height);
     const program = programs.spread.use().texture("uInput", light.target.texture);
-    setPicture(program, "uNarrow", narrow);
-    setPicture(program, "uWide", wide);
+    setPicture(program, "uNarrow", narrow, light);
+    setPicture(program, "uWide", wide, light);
     program
       .float("uWideShare", ...wideShare)
       .float("uSharpen", sharpen)
@@ -472,31 +475,35 @@ export class Pipeline {
   private blur(input: Picture, free: Target, next: Target, sigmas: Vec3): Picture {
     const { context, programs } = this.renderer;
     const { gl } = context;
-    const widest = Math.max(...sigmas);
+    const { scale, radius } = blurPlan(sigmas, input.scale);
     let result = input;
-    const draw = (program: Program, width: number, height: number, scale: number) => {
+    const draw = (program: Program, area: Omit<Picture, "target">) => {
       context.attach([free]);
-      gl.viewport(0, 0, width, height);
+      gl.viewport(0, 0, area.width, area.height);
       program.draw();
-      result = { target: free, width, height, scale };
+      result = { ...area, target: free };
       [free, next] = [next, free];
     };
 
-    if (widest < 0.1) {
+    if (radius === 0) {
       return input;
     }
 
-    while (widest * result.scale * REACH > BLUR_RADIUS && result.scale > 1 / LARGEST_STEP) {
-      const { target, width, height, scale } = result;
-      const program = programs.halve
-        .use()
-        .texture("uInput", target.texture)
-        .float("uSize", width, height);
-      draw(program, Math.ceil(width / 2), Math.ceil(height / 2), scale / 2);
+    while (result.scale > scale) {
+      const { x, y, width, height } = result;
+      const left = Math.floor(x / 2);
+      const top = Math.floor(y / 2);
+      const program = programs.halve.use();
+      setPicture(program, "uInput", result, { x: left, y: top, scale: result.scale / 2 });
+      draw(program, {
+        x: left,
+        y: top,
+        width: Math.ceil((x + width) / 2) - left,
+        height: Math.ceil((y + height) / 2) - top,
+        scale: result.scale / 2,
+      });
     }
 
-    const { width, height, scale } = result;
-    const radius = Math.min(BLUR_RADIUS, Math.ceil(widest * scale * REACH));
     const kernel = blurKernel(sigmas.map((sigma) => sigma * scale) as Vec3, radius);
 
     for (const direction of [
@@ -506,11 +513,11 @@ export class Pipeline {
       const program = programs.blur
         .use()
         .texture("uInput", result.target.texture)
-        .int("uSize", width, height)
+        .int("uSize", result.width, result.height)
         .int("uDirection", ...direction)
         .int("uRadius", radius)
         .vectors("uKernel", kernel);
-      draw(program, width, height, scale);
+      draw(program, result);
     }
 
     return result;
@@ -558,12 +565,7 @@ export class Pipeline {
 
     return {
       exposure,
-      inhibition: this.blur(
-        { target, width: view.width, height: view.height, scale: 1 },
-        free,
-        target,
-        [sigma, sigma, sigma],
-      ),
+      inhibition: this.blur({ ...view, target, scale: 1 }, free, target, [sigma, sigma, sigma]),
     };
   }
 
@@ -607,15 +609,14 @@ export class Pipeline {
     this.renderer.expose(large, whole, shot, shot.overview, textures, settings);
     context.attach([small]);
     context.gl.viewport(0, 0, size.width, size.height);
-    programs.halve
-      .use()
-      .texture("uInput", large.texture)
-      .float("uSize", double.width, double.height)
-      .draw();
+    const start = { x: 0, y: 0 };
+    const halve = programs.halve.use();
+    setPicture(halve, "uInput", { ...start, ...double, target: large, scale: 2 }, start);
+    halve.draw();
     const { narrow, wide, wideShare } = BOUNCE;
     const same = (value: number): Vec3 => [value, value, value];
     const map = this.spread(
-      { ...size, scale: 1, target: small },
+      { ...start, ...size, scale: 1, target: small },
       free,
       same(narrow * sigma * long),
       same(wide * sigma * long),
@@ -634,20 +635,78 @@ export class Pipeline {
   }
 }
 
-function setPicture(program: Program, name: string, picture: Picture): void {
+/** Lets a shader read a picture while it draws something that starts at `x` and `y`. */
+function setPicture(
+  program: Program,
+  name: string,
+  picture: Picture,
+  { x, y, scale = 1 }: Pick<Picture, "x" | "y"> & { scale?: number },
+): void {
+  const step = picture.scale / scale;
   program
     .texture(name, picture.target.texture)
     .float(`${name}Size`, picture.width, picture.height)
-    .float(`${name}Scale`, picture.scale);
+    .float(`${name}Map`, step, x * step - picture.x, y * step - picture.y);
 }
 
-/** Pixels around a tile that influence it. Tiles then start where pictures can be halved in the same way. */
-export function tileMargin(settings: Settings, frameWidth: number, frameHeight: number): number {
-  const pixel = (FORMATS[settings.format]!.width * 1000) / Math.max(frameWidth, frameHeight);
-  const softness = settings.softness < 0 ? 1 : settings.softness / 100;
-  const sigmas = Math.max(...EMULSION.wide) * softness + settings.couplerRadius;
+/** Blurring twice adds up. This is what a narrow curve still needs to become the wide one. */
+function missingBlur(narrow: Vec3, wide: Vec3): Vec3 {
+  return wide.map((sigma, k) => Math.sqrt(sigma ** 2 - narrow[k]! ** 2)) as Vec3;
+}
 
-  return Math.ceil(((sigmas / pixel) * REACH) / LARGEST_STEP) * LARGEST_STEP;
+/** The scale at which a picture is blurred, and how many pixels of that scale the blur reaches. */
+function blurPlan(sigmas: Vec3, scale: number): { scale: number; radius: number } {
+  const widest = Math.max(...sigmas);
+
+  if (widest < NARROWEST) {
+    return { scale, radius: 0 };
+  }
+
+  while (widest * scale * REACH > BLUR_RADIUS && scale > SMALLEST_SCALE) {
+    scale /= 2;
+  }
+
+  return { scale, radius: Math.min(BLUR_RADIUS, Math.ceil(widest * scale * REACH)) };
+}
+
+/** How far away a pixel can be and still count, after one or more blurs in a row. */
+function blurReach(blurs: Vec3[]): number {
+  let scale = 1;
+  let reach = 0;
+
+  for (const sigmas of blurs) {
+    const plan = blurPlan(sigmas, scale);
+    scale = plan.scale;
+    reach += plan.radius / scale;
+  }
+
+  // Each pixel of a smaller picture stands for several, and reading between two of them adds one more.
+  return scale < 1 ? reach + 2 / scale : reach;
+}
+
+/** Light spread in the emulsion as sigmas in pixels: the narrow and the wide curve. */
+function emulsionBlur(settings: Settings, pixel: number): { narrow: Vec3; wide: Vec3 } {
+  // Negative softness sharpens against the normal amount of spread.
+  const scale = (settings.softness < 0 ? 1 : settings.softness / 100) / pixel;
+
+  return {
+    narrow: EMULSION.narrow.map((value) => value * scale) as Vec3,
+    wide: EMULSION.wide.map((value) => value * scale) as Vec3,
+  };
+}
+
+/** Size of one pixel on the film, in micrometres. */
+function pixelSize(settings: Settings, { frameWidth, frameHeight }: Frame): number {
+  return (FORMATS[settings.format]!.width * 1000) / Math.max(frameWidth, frameHeight);
+}
+
+/** Pixels around a tile that influence it. */
+export function tileMargin(settings: Settings, frame: Frame): number {
+  const pixel = pixelSize(settings, frame);
+  const { narrow, wide } = emulsionBlur(settings, pixel);
+  const sigma = settings.couplerRadius / pixel;
+
+  return blurReach([narrow, missingBlur(narrow, wide)]) + blurReach([[sigma, sigma, sigma]]);
 }
 
 export function halationAmounts(film: FilmInfo, settings: Settings): Vec3 {

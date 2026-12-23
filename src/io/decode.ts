@@ -1,6 +1,6 @@
 import type { PhotoLook, Pixels } from "../engine/gl/photo";
 import { WorkerClient } from "../worker-client";
-import type { RawPhoto } from "./raw.worker";
+import type { RawPhoto, RawPixels } from "./raw.worker";
 
 /** Longest side of the picture that is kept while editing. */
 export const PREVIEW_SIZE = 2560;
@@ -159,6 +159,18 @@ function shrink(source: ImageBitmap | VideoFrame, size: Size): Promise<ImageBitm
   });
 }
 
+/** Closes the original in any case. A large one must not wait for the browser to clean its memory. */
+async function replaceBySmaller(
+  source: ImageBitmap | VideoFrame,
+  size: Size,
+): Promise<ImageBitmap> {
+  try {
+    return await shrink(source, size);
+  } finally {
+    source.close();
+  }
+}
+
 let decodesSmaller = "ImageDecoder" in globalThis;
 
 /**
@@ -166,7 +178,7 @@ let decodesSmaller = "ImageDecoder" in globalThis;
  * Returns nothing when that is no help, or when the browser cannot do it.
  */
 async function decodeSmaller(file: Blob, limit: number): Promise<Decoded | undefined> {
-  if (!decodesSmaller || file.type !== "image/jpeg") {
+  if (!decodesSmaller || limit === Infinity || file.type !== "image/jpeg") {
     return undefined;
   }
 
@@ -193,10 +205,14 @@ async function decodeReduced(file: Blob, limit: number): Promise<Decoded | undef
     const { image } = await decoder.decode();
     // Safari accepts the wanted size, but ignores it.
     decodesSmaller = image.displayWidth < photo.width;
-    const bitmap = decodesSmaller ? await shrink(image, within(photo, limit)) : undefined;
-    image.close();
 
-    return bitmap && { bitmap, photo };
+    if (!decodesSmaller) {
+      image.close();
+
+      return undefined;
+    }
+
+    return { bitmap: await replaceBySmaller(image, within(photo, limit)), photo };
   } finally {
     decoder.close();
   }
@@ -232,10 +248,7 @@ async function decodeBitmap(file: Blob, limit = Infinity): Promise<Decoded> {
     return { bitmap, photo };
   }
 
-  const reduced = await shrink(bitmap, within(photo, limit));
-  bitmap.close();
-
-  return { bitmap: reduced, photo };
+  return { bitmap: await replaceBySmaller(bitmap, within(photo, limit)), photo };
 }
 
 /** Kept as a small JPEG file. Hundreds of opened pictures would need far more memory. */
@@ -250,18 +263,29 @@ const thumbnails = new WeakMap<File, Promise<Thumbnail>>();
 
 async function toThumbnail(bitmap: ImageBitmap): Promise<Thumbnail> {
   const { width, height } = within(bitmap, THUMBNAIL_SIZE);
-  const small = await shrink(bitmap, { width, height });
   const context = new OffscreenCanvas(width, height).getContext("2d", {
     colorSpace: "display-p3",
   })!;
-  context.drawImage(small, 0, 0);
-  small.close();
+
+  if (bitmap.width > width) {
+    const small = await shrink(bitmap, { width, height });
+    context.drawImage(small, 0, 0);
+    small.close();
+  } else {
+    context.drawImage(bitmap, 0, 0);
+  }
 
   return {
     picture: await context.canvas.convertToBlob({ type: "image/jpeg", quality: 0.92 }),
     width,
     height,
   };
+}
+
+/** Keeps a thumbnail for later. After a problem, the next one that needs it can try again. */
+function keepThumbnail(file: File, thumbnail: Promise<Thumbnail>): void {
+  thumbnails.set(file, thumbnail);
+  thumbnail.catch(() => thumbnails.delete(file));
 }
 
 /** Small picture for the roll. RAW files carry a finished JPEG that is much faster to read. */
@@ -280,10 +304,15 @@ export function decodeThumbnail(file: File, wanted: () => boolean): Promise<Thum
       source instanceof ImageBitmap
         ? { bitmap: source }
         : await decodeBitmap(source, THUMBNAIL_SIZE);
-    const thumbnail = await toThumbnail(bitmap);
-    bitmap.close();
 
-    return thumbnail;
+    try {
+      const thumbnail = toThumbnail(bitmap);
+      keepThumbnail(file, thumbnail);
+
+      return await thumbnail;
+    } finally {
+      bitmap.close();
+    }
   });
 }
 
@@ -299,27 +328,22 @@ export function decodeOverview(file: File, space: PictureSpace, turn: Turn): Pro
   return inTurn({ urgent: true, ...turn }, () => decode(file, space));
 }
 
-/** Only the pixels in full size, for looking at details. */
-export function decodeDetails(file: File, turn: Turn): Promise<Pixels> {
+/** Only the pixels in full size, for looking at details of a photo that is already open. */
+export function decodeDetails(file: File, look: PhotoLook, turn: Turn): Promise<Pixels> {
   return inTurn({ urgent: true, ...turn }, async () => {
     if (!isRaw(file)) {
       return asPixels((await decodeBitmap(file)).bitmap);
     }
 
-    const { full } = await raw.request<RawPhoto>({
-      file,
-      want: "photo",
-      limit: PREVIEW_SIZE,
-      fullLimit: Infinity,
-    });
+    const pixels = await raw.request<RawPixels>({ file, want: "details", clip: look.clip });
 
-    return { kind: "raw", ...full! };
+    return { kind: "raw", ...pixels };
   });
 }
 
 /**
- * The photo in full size as well. With a limit, "full" is reduced to about that size, and never to less:
- * a small export of a large photo then needs little graphics memory.
+ * The photo in full size as well. With a limit, "full" is reduced to that size: a small export of a large
+ * photo then needs little graphics memory.
  */
 export function decodeFull(
   file: File,
@@ -352,10 +376,7 @@ async function decode(
     };
   }
 
-  const { bitmap, photo } = await decodeBitmap(
-    file,
-    fullLimit === undefined ? PREVIEW_SIZE : Math.max(PREVIEW_SIZE, fullLimit),
-  );
+  const { bitmap, photo } = await decodeBitmap(file, Math.max(PREVIEW_SIZE, fullLimit ?? 0));
   const result = {
     look: { linear: false, space, clip: 1 },
     fullWidth: photo.width,
@@ -364,24 +385,26 @@ async function decode(
 
   if (fullLimit === undefined) {
     if (!thumbnails.has(file)) {
-      const thumbnail = toThumbnail(bitmap);
-      thumbnail.catch(() => thumbnails.delete(file));
-      thumbnails.set(file, thumbnail);
+      keepThumbnail(file, toThumbnail(bitmap));
     }
 
     return { ...result, overview: asPixels(bitmap) };
   }
 
-  // Reading the file again needs far less memory than making a large picture smaller.
-  const smaller = await decodeSmaller(file, PREVIEW_SIZE);
-  const overview = asPixels(smaller?.bitmap ?? (await shrink(bitmap, within(photo, PREVIEW_SIZE))));
+  try {
+    if (Math.max(bitmap.width, bitmap.height) <= PREVIEW_SIZE) {
+      const full = await shrink(bitmap, within(photo, fullLimit));
 
-  if (Math.max(bitmap.width, bitmap.height) <= fullLimit) {
-    return { ...result, overview, full: asPixels(bitmap) };
+      return { ...result, overview: asPixels(bitmap), full: asPixels(full) };
+    }
+
+    // Reading the file again needs far less memory than making a large picture smaller.
+    const smaller = await decodeSmaller(file, PREVIEW_SIZE);
+    const overview = smaller?.bitmap ?? (await shrink(bitmap, within(photo, PREVIEW_SIZE)));
+
+    return { ...result, overview: asPixels(overview), full: asPixels(bitmap) };
+  } catch (error) {
+    bitmap.close();
+    throw error;
   }
-
-  const full = asPixels(await shrink(bitmap, within(photo, fullLimit)));
-  bitmap.close();
-
-  return { ...result, overview, full };
 }

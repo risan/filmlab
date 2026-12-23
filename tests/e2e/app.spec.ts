@@ -13,13 +13,17 @@ async function setSlider(page: Page, name: string, value: string): Promise<void>
   await expect(slider(page, name)).toHaveValue(value);
 }
 
-async function sizeOf(page: Page, picture: Buffer): Promise<number[]> {
+/** Size of a saved picture, and the colour near its top left corner. */
+async function look(page: Page, picture: Buffer): Promise<{ size: number[]; corner: number[] }> {
   return page.evaluate(async (base64) => {
     const bitmap = await createImageBitmap(
       new Blob([Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))]),
     );
+    const { width, height } = bitmap;
+    const context = new OffscreenCanvas(1, 1).getContext("2d")!;
+    context.drawImage(bitmap, -width * 0.12, -height * 0.17);
 
-    return [bitmap.width, bitmap.height];
+    return { size: [width, height], corner: [...context.getImageData(0, 0, 1, 1).data] };
   }, picture.toString("base64"));
 }
 
@@ -68,6 +72,13 @@ test("compares by slider, side by side, and by holding a button", async ({ page 
   }
 
   await expect(handle).toHaveAttribute("aria-valuenow", "0");
+  await handle.dblclick();
+  await expect(handle).toHaveAttribute("aria-valuenow", "50");
+
+  for (let i = 0; i < 10; i++) {
+    await handle.press("ArrowLeft");
+  }
+
   await expect
     .poll(async () => difference(await colorAt(page, 0.3, 0.3), original))
     .toBeGreaterThan(12);
@@ -143,12 +154,15 @@ test("saves one photo in full size, with its location only when the user wants i
   };
   const values = (entries: { tag: number; data: Uint8Array }[]) =>
     entries.map(({ tag, data }) => [tag, ...data]);
-  const photo = addExif(new Blob([original]), info, 1200, 1600);
+  const photo = Buffer.from(await addExif(new Blob([original]), info, 1200, 1600).arrayBuffer());
+  // Lies on its side in the file, like the original: the value of tag 0x0112 is 6 in place of 1.
+  const upright = Buffer.from("01120003000000010001", "hex");
+  photo[photo.indexOf(upright) + 9] = 6;
   await openApp(page);
   await page.getByTestId("photo-files").setInputFiles({
     name: "holiday.jpg",
     mimeType: "image/jpeg",
-    buffer: Buffer.from(await photo.arrayBuffer()),
+    buffer: photo,
   });
   await page.getByRole("button", { name: "Save", exact: true }).click();
   const remove = page.getByLabel("Remove the GPS location");
@@ -159,7 +173,9 @@ test("saves one photo in full size, with its location only when the user wants i
     const { name, data } = await save(page, "Save photo");
     expect(name).toBe("holiday Portra 400.jpg");
     await expect(page.getByText("Saved to your downloads.")).toBeVisible();
-    expect(await sizeOf(page, data)).toEqual([1200, 1600]);
+    const { size, corner } = await look(page, data);
+    expect(size).toEqual([1600, 1200]);
+    expect(corner[0], "the red quarter is at the top left").toBeGreaterThan(corner[1]! + 80);
     // Looks at the whole file, because the reader stops at the first block it finds.
     expect(data.includes(latitude)).toBe(!removed);
     const saved = readExif(Uint8Array.from(data).buffer)!;

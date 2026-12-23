@@ -14,6 +14,7 @@ import {
   closePixels,
   photoPart,
   wholePhoto,
+  type PhotoLook,
   type PhotoTexture,
   type Pixels,
   type Rect,
@@ -242,6 +243,8 @@ export class Engine {
   clear(): void {
     this.opening++;
     this.lastPhoto = undefined;
+    this.renderer.releasePhoto(this.smallPhoto?.photo);
+    this.smallPhoto = undefined;
     this.close();
   }
 
@@ -492,7 +495,7 @@ export class Engine {
 
     if (this.full?.id !== open.photo.id) {
       this.dropFull();
-      void this.loadFull(open.photo);
+      void this.loadFull(open.photo, look);
 
       return;
     }
@@ -517,13 +520,13 @@ export class Engine {
     }
   }
 
-  private async loadFull(photo: Photo): Promise<void> {
+  private async loadFull(photo: Photo, look: PhotoLook): Promise<void> {
     const full: FullSize = { id: photo.id };
     this.full = full;
     const wanted = () => this.full === full;
 
     try {
-      const pixels = await decodeDetails(photo.file, { wanted });
+      const pixels = await decodeDetails(photo.file, look, { wanted });
 
       if (wanted()) {
         full.pixels = pixels;
@@ -665,7 +668,7 @@ export class Engine {
       const frameHeight = Math.max(1, Math.round(fullHeight * scale));
       const stepX = pixels.width / frameWidth;
       const stepY = pixels.height / frameHeight;
-      const margin = tileMargin(settings, frameWidth, frameHeight);
+      const margin = tileMargin(settings, { frameWidth, frameHeight });
       const capacity = {
         width: Math.min(frameWidth, TILE + margin * 2),
         height: Math.min(frameHeight, TILE + margin * 2),

@@ -61,12 +61,14 @@ function uploadDrawn(
   drawing.imageSmoothingQuality = "high";
   drawing.scale(size.width / width, size.height / height);
   drawing.drawImage(bitmap, -x, -y);
-  const texture = context.picture(canvas, { x: 0, y: 0, ...size }, smaller);
-  // Gives the memory back.
-  canvas.width = 1;
-  canvas.height = 1;
 
-  return texture;
+  try {
+    return context.picture(canvas, { x: 0, y: 0, ...size }, smaller);
+  } finally {
+    // Gives the memory back.
+    canvas.width = 1;
+    canvas.height = 1;
+  }
 }
 
 /**

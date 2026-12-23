@@ -106,10 +106,13 @@ void main() {
   color = vec4(sum, 1.0);
 }`;
 
-/** Reads a picture that may be smaller than the one being drawn. Its size is the part of the texture in use. */
+/**
+ * Reads a picture that may be smaller than the one being drawn. Its size is the part of the texture in use. The
+ * map holds the scale from this drawing to the picture, and where the drawing starts in it.
+ */
 const SCALED = `
-vec3 scaledAt(sampler2D image, vec2 size, float scale) {
-  return texture(image, min(gl_FragCoord.xy * scale, size - 0.5) / vec2(textureSize(image, 0))).rgb;
+vec3 scaledAt(sampler2D image, vec2 size, vec3 map) {
+  return texture(image, min(gl_FragCoord.xy * map.x + map.yz, size - 0.5) / vec2(textureSize(image, 0))).rgb;
 }
 `;
 
@@ -124,11 +127,12 @@ void main() {
 /** Averages 2x2 pixels by sampling between them. */
 export const HALVE = `${HEADER}${SCALED}
 uniform sampler2D uInput;
-uniform vec2 uSize;
+uniform vec2 uInputSize;
+uniform vec3 uInputMap;
 out vec4 color;
 
 void main() {
-  color = vec4(scaledAt(uInput, uSize, 2.0), 1.0);
+  color = vec4(scaledAt(uInput, uInputSize, uInputMap), 1.0);
 }`;
 
 /** Puts the two bell curves of spread light together. */
@@ -136,18 +140,18 @@ export const SPREAD = `${HEADER}${SCALED}
 uniform sampler2D uInput;
 uniform sampler2D uNarrow;
 uniform vec2 uNarrowSize;
-uniform float uNarrowScale;
+uniform vec3 uNarrowMap;
 uniform sampler2D uWide;
 uniform vec2 uWideSize;
-uniform float uWideScale;
+uniform vec3 uWideMap;
 uniform vec3 uWideShare;
 uniform float uSharpen;
 out vec4 color;
 
 void main() {
   vec3 light = mix(
-    scaledAt(uNarrow, uNarrowSize, uNarrowScale),
-    scaledAt(uWide, uWideSize, uWideScale),
+    scaledAt(uNarrow, uNarrowSize, uNarrowMap),
+    scaledAt(uWide, uWideSize, uWideMap),
     uWideShare
   );
 
@@ -206,7 +210,7 @@ export const FINISH = `${HEADER}${PHOTO}${CURVES}${SCALED}
 uniform sampler2D uLogExposure;
 uniform sampler2D uInhibition;
 uniform vec2 uInhibitionSize;
-uniform float uInhibitionScale;
+uniform vec3 uInhibitionMap;
 uniform sampler3D uLut;
 uniform vec2 uOrigin;
 uniform vec3 uDensityMax;
@@ -264,7 +268,7 @@ vec3 grainAt(vec2 pixel) {
 void main() {
   ivec2 p = ivec2(gl_FragCoord.xy);
   vec2 pixel = gl_FragCoord.xy + uOrigin;
-  vec3 inhibition = scaledAt(uInhibition, uInhibitionSize, uInhibitionScale);
+  vec3 inhibition = scaledAt(uInhibition, uInhibitionSize, uInhibitionMap);
   vec3 density = densityAt(texelFetch(uLogExposure, p, 0).rgb - inhibition, 1.0);
 
   if (uGrain > 0.0) {

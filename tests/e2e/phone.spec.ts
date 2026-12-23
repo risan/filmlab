@@ -32,14 +32,14 @@ test("two fingers zoom into the photo", async ({ page }) => {
   const box = (await area.boundingBox())!;
   const middle = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
   const touch = await page.context().newCDPSession(page);
-  const fingers = (type: "touchStart" | "touchMove" | "touchEnd", gap: number) =>
+  const fingers = (type: "touchStart" | "touchMove" | "touchEnd", gap: number, still = -gap) =>
     touch.send("Input.dispatchTouchEvent", {
       type,
       touchPoints:
         type === "touchEnd"
           ? []
           : [
-              { x: middle.x - gap, y: middle.y, id: 0 },
+              { x: middle.x + still, y: middle.y, id: 0 },
               { x: middle.x + gap, y: middle.y, id: 1 },
             ],
     });
@@ -52,6 +52,16 @@ test("two fingers zoom into the photo", async ({ page }) => {
 
   await fingers("touchEnd", 0);
   await expect(area).toHaveClass(/zoomed/);
+
+  // Back again, with one finger on the handle and one on the photo.
+  for (let i = 0; i < 3; i++) {
+    await fingers("touchStart", 120, 0);
+    await fingers("touchMove", 60, 0);
+    await fingers("touchMove", 30, 0);
+    await fingers("touchEnd", 0);
+  }
+
+  await expect(area).not.toHaveClass(/zoomed/);
 });
 
 test("shows the photo and the controls on a phone held sideways", async ({ page }) => {

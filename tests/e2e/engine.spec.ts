@@ -179,6 +179,104 @@ test("tiles join without a visible edge", async ({ page }) => {
   expect(glow[0], "the glow is red").toBeGreaterThan(glow[2] + 20);
 });
 
+test("every part of a photo looks the same, wherever the drawing starts", async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const { harness } = window;
+    const { Pipeline, tileMargin } = await import("/src/engine/gl/renderer.ts" as string);
+    const { wholePhoto } = await import("/src/engine/gl/photo.ts" as string);
+    const { DEFAULTS } = await import("/src/engine/settings.ts" as string);
+    // Everything that spreads is as wide as it can be, so pictures are halved more than once.
+    const settings = {
+      ...DEFAULTS,
+      film: "cinestill_800t",
+      format: "super16",
+      softness: 400,
+      couplerRadius: 60,
+      grain: 0,
+    };
+    const file = await harness.paint(1601, 64, [
+      { x: 0, y: 0, width: 1601, height: 64, color: "rgb(20 20 20)" },
+      ...[403, 411, 640, 777, 1000].map((x) => ({
+        x,
+        y: 0,
+        width: 5,
+        height: 64,
+        color: "white",
+      })),
+    ]);
+    const { renderer, buildTables } = harness.engine as unknown as {
+      renderer: {
+        upload: (tables: unknown) => unknown;
+        uploadPhoto: (make: (context: unknown) => unknown) => unknown;
+        context: { pictureSpace: string; gl: WebGL2RenderingContext };
+      };
+      buildTables: (settings: object, size: number) => Promise<unknown>;
+    };
+    const textures = renderer.upload(await buildTables.call(harness.engine, settings, 17));
+    const bitmap = await createImageBitmap(file);
+    const photo = renderer.uploadPhoto((context) =>
+      wholePhoto(context, { kind: "bitmap", bitmap, width: 1601, height: 64 }),
+    );
+    const look = { linear: false, space: renderer.context.pictureSpace, clip: 1 };
+    const { gl } = renderer.context;
+    const frame = { frameWidth: 1601, frameHeight: 64 };
+    const row = (x: number, width: number) => {
+      const pipeline = new Pipeline(renderer, "half");
+      const shot = { photo, overview: photo, look, id: "photo", seed: 1 };
+      pipeline.render(shot, textures, settings, { ...frame, x, y: 0, width, height: 64 });
+      const pixels = new Float32Array(width * 4);
+      gl.readPixels(0, 32, width, 1, gl.RGBA, gl.FLOAT, pixels);
+      pipeline.dispose();
+
+      return pixels;
+    };
+    const margin = tileMargin(settings, frame) as number;
+    const whole = row(0, 1601);
+    const furthest = [0, 1, 2, 3].map((shift) => {
+      // The first two lamps lie outside the area that is compared. Their light still reaches into it.
+      const start = 412 + shift;
+      const left = start - margin;
+      const part = row(left, 500 + margin * 2);
+      let most = 0;
+
+      for (let i = 0; i < 500 * 4; i++) {
+        most = Math.max(most, Math.abs(part[margin * 4 + i]! - whole[start * 4 + i]!));
+      }
+
+      return most * 255;
+    });
+
+    return { margin, furthest };
+  });
+  expect(result.margin).toBeGreaterThan(60);
+
+  for (const difference of result.furthest) {
+    expect(difference).toBeLessThan(0.5);
+  }
+});
+
+test("small pictures keep their own grain, and leave no memory behind", async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const { harness } = window;
+    const { DEFAULTS } = await import("/src/engine/settings.ts" as string);
+    const area = { x: 0, y: 0, width: 240, height: 160, color: "rgb(118 118 118)" };
+    const source = { picture: await harness.paint(240, 160, [area]), width: 240, height: 160 };
+    const memory = harness.watchMemory();
+    const draw = async (seed: number) => {
+      const target = document.createElement("canvas");
+      await harness.engine.drawThumbnail(target, source, DEFAULTS, seed, () => true);
+
+      return target.getContext("2d")!.getImageData(0, 0, 240, 160).data.join();
+    };
+    const [first, second, again] = [await draw(1), await draw(2), await draw(1)];
+    const before = memory.textures;
+    harness.engine.clear();
+
+    return { differs: first !== second, same: first === again, freed: before - memory.textures };
+  });
+  expect(result).toEqual({ differs: true, same: true, freed: 1 });
+});
+
 test("grain follows the film and the slider, and keeps the brightness", async ({ page }) => {
   const result = await page.evaluate(async () => {
     const { harness } = window;
@@ -227,47 +325,133 @@ test("16-bit TIFF files have the right size and values", async ({ page }) => {
   ).toBeLessThan(1.5);
 });
 
-test("large photos are reduced while they are read, and keep their real size", async ({ page }) => {
+for (const reads of ["reduced", "whole"] as const) {
+  test(`large photos keep their real size in browsers that read them ${reads}`, async ({
+    page,
+    browserName,
+  }) => {
+    test.skip(reads === "reduced" && browserName === "webkit", "Safari ignores the wanted size");
+
+    if (reads === "whole") {
+      await page.addInitScript(() => Reflect.deleteProperty(window, "ImageDecoder"));
+      await page.reload();
+      await page.waitForFunction(() => window.harness);
+    }
+
+    const result = await page.evaluate(async () => {
+      const { harness } = window;
+      const io = await import("/src/io/decode.ts" as string);
+      const jpeg = await harness.paint(6000, 4000, [
+        { x: 0, y: 0, width: 6000, height: 4000, color: "rgb(200 60 50)" },
+      ]);
+      const open = window.createImageBitmap.bind(window) as (
+        ...values: unknown[]
+      ) => Promise<ImageBitmap>;
+      let whole = 0;
+      Object.assign(window, {
+        createImageBitmap: (...values: unknown[]) => {
+          whole += values[0] === jpeg ? 1 : 0;
+
+          return open(...values);
+        },
+      });
+      const { overview, fullWidth, fullHeight } = await io.decodeOverview(jpeg, "srgb", {});
+      // Comes from the photo that is already there.
+      const thumbnail = await io.decodeThumbnail(jpeg, () => true);
+      const saved = await io.decodeFull(jpeg, "srgb", 1080);
+
+      return {
+        whole,
+        photo: [fullWidth, fullHeight],
+        overview: [overview.width, overview.height],
+        thumbnail: [thumbnail.width, thumbnail.height],
+        saved: [saved.full.width, saved.full.height],
+      };
+    });
+    expect(result).toEqual({
+      whole: reads === "whole" ? 2 : 0,
+      photo: [6000, 4000],
+      overview: [2560, 1707],
+      thumbnail: [256, 171],
+      saved: [1080, 720],
+    });
+  });
+}
+
+test("a RAW photo has the same size and brightness at every step", async ({ page }) => {
   const result = await page.evaluate(async () => {
     const { harness } = window;
     const io = await import("/src/io/decode.ts" as string);
-    const jpeg = await harness.paint(6000, 4000, [
-      { x: 0, y: 0, width: 6000, height: 4000, color: "rgb(200 60 50)" },
-    ]);
+    const stripes = await harness.raw(4001, 603, true);
+    const opened = await io.decodeOverview(stripes, "srgb", {});
+    const saved = await io.decodeFull(stripes, "srgb", Infinity);
+    const details = await io.decodeDetails(stripes, opened.look, {});
+    const small = await io.decodeOverview(await harness.raw(3800, 600), "srgb", {});
+    const size = ({ width, height }: { width: number; height: number }) => [width, height];
+
+    return {
+      photo: [opened.fullWidth, opened.fullHeight],
+      overview: size(opened.overview),
+      saved: size(saved.full),
+      details: size(details),
+      small: size(small.overview),
+      exposure: saved.look.clip / opened.look.clip,
+      sameDetails: details.data.every(
+        (value: number, i: number) => Math.abs(value - saved.full.data[i]) < 30,
+      ),
+    };
+  });
+  // This photo was developed at half size, with one pixel for four on the sensor. The small one was not.
+  expect(result).toMatchObject({ photo: [4001, 603], overview: [2001, 302], small: [2560, 404] });
+  expect(result).toMatchObject({ saved: [4001, 603], details: [4001, 603], sameDetails: true });
+  expect(Math.abs(result.exposure - 1)).toBeLessThan(0.02);
+});
+
+test("decoded pictures are closed when a later step fails", async ({ page }) => {
+  const left = await page.evaluate(async () => {
+    const { harness } = window;
+    const io = await import("/src/io/decode.ts" as string);
+    const make = () =>
+      harness.paint(3000, 40, [{ x: 0, y: 0, width: 3000, height: 40, color: "red" }]);
     const open = window.createImageBitmap.bind(window) as (
       ...values: unknown[]
     ) => Promise<ImageBitmap>;
-    let whole = 0;
+    const pictures: ImageBitmap[] = [];
+    let steps = 0;
     Object.assign(window, {
-      createImageBitmap: (...values: unknown[]) => {
-        whole += values[0] instanceof Blob ? 1 : 0;
+      createImageBitmap: async (...values: unknown[]) => {
+        if (steps-- === 0) {
+          throw new Error("no memory");
+        }
 
-        return open(...values);
+        const picture = await open(...values);
+        pictures.push(picture);
+
+        return picture;
       },
     });
-    const thumbnail = await io.decodeThumbnail(jpeg, () => true);
-    const look = async (file: File) => {
-      const { overview, fullWidth, fullHeight } = await io.decodeOverview(file, "srgb", {});
+    const jobs = [
+      (file: File) => io.decodeOverview(file, "srgb", {}),
+      (file: File) => io.decodeThumbnail(file, () => true),
+      (file: File) => io.decodeFull(file, "srgb", 1080),
+      (file: File) => io.decodeFull(file, "srgb", Infinity),
+    ];
+    const result = [];
 
-      return [overview.width, overview.height, fullWidth, fullHeight] as number[];
-    };
+    for (const job of jobs) {
+      const file = await make();
+      pictures.length = 0;
+      steps = 1;
+      const failed = await job(file).then(
+        () => false,
+        () => true,
+      );
+      result.push({ failed, open: pictures.filter((picture) => picture.width > 0).length });
+    }
 
-    return {
-      thumbnail: [thumbnail.width, thumbnail.height],
-      jpeg: await look(jpeg),
-      raw: await look(await harness.raw(6000, 4000)),
-      whole,
-    };
+    return result;
   });
-  expect(result).toMatchObject({
-    thumbnail: [256, 171],
-    jpeg: [2560, 1707, 6000, 4000],
-    whole: 0,
-  });
-  const [width, , fullWidth, fullHeight] = result.raw;
-  expect(width).toBeGreaterThan(1900);
-  expect(width).toBeLessThan(3300);
-  expect([fullWidth, fullHeight]).toEqual([6000, 4000]);
+  expect(left).toEqual(Array.from({ length: 4 }, () => ({ failed: true, open: 0 })));
 });
 
 test("a small export of a large photo needs little graphics memory", async ({ page }) => {
@@ -277,8 +461,7 @@ test("a small export of a large photo needs little graphics memory", async ({ pa
     const sizes: number[] = [];
     const upload = gl.texImage2D.bind(gl) as (...values: unknown[]) => void;
     gl.texImage2D = ((...values: unknown[]) => {
-      const source = values.at(-1) as { width?: number; height?: number } | null;
-      sizes.push(Math.max(source?.width ?? 0, source?.height ?? 0));
+      sizes.push(...(values.slice(3, 5) as number[]));
       upload(...values);
     }) as typeof gl.texImage2D;
     const photo = await harness.paint(
@@ -296,7 +479,7 @@ test("a small export of a large photo needs little graphics memory", async ({ pa
     };
   });
   expect(result.size).toEqual({ width: 1080, height: 810 });
-  expect(result.largest).toBeLessThanOrEqual(2560);
+  expect(result.largest).toBe(2560);
   // Making the photo smaller must not lose its wide colours.
   expect(distance(result.color, WIDE)).toBeLessThan(1.5);
 });
@@ -397,7 +580,7 @@ test("a large RAW photo is only developed in full when its details can be shown"
     let developed = 0;
     const send = Worker.prototype.postMessage;
     Worker.prototype.postMessage = function (...values: unknown[]) {
-      developed += (values[0] as { fullLimit?: number }).fullLimit ? 1 : 0;
+      developed += (values[0] as { want?: string }).want === "details" ? 1 : 0;
       Reflect.apply(send, this, values);
     };
     [canvas.width, canvas.height] = [1600, 1100];
@@ -478,7 +661,7 @@ test("looking at a large photo never needs a very large texture", async ({ page 
     let broken = false;
     const upload = gl.texImage2D.bind(gl) as (...values: unknown[]) => void;
     gl.texImage2D = ((...values: unknown[]) => {
-      const { width = 0, height = 0 } = values.at(-1) as { width?: number; height?: number };
+      const [width, height] = values.slice(3, 5) as [number, number];
       sizes.push({ width, height });
 
       if (broken) {

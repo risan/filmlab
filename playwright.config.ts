@@ -26,17 +26,16 @@ export default defineConfig({
     },
     { name: "phone", testMatch: "phone.spec.ts", use: { ...devices["Pixel 7"], baseURL: APP } },
   ],
+  // Always own servers: one that is already running can belong to another copy of the project.
   webServer: [
     {
       command: "npx vite --port 5198 --strictPort --host ::1",
       url: `${HARNESS}/tests/e2e/harness.html`,
-      reuseExistingServer: true,
     },
     {
       // Builds first, so the tests never run against an old site.
       command: "npx vite build && npx vite preview --port 4198 --strictPort --host ::1",
       url: APP,
-      reuseExistingServer: true,
     },
   ],
 });
