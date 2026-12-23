@@ -166,7 +166,7 @@ export class Renderer {
     settings: Settings,
   ): void {
     const film = filmInfo(settings.film);
-    const gain = layerExposure(film, settings, textures.tables.grayOffsetEv).map((ev) => 2 ** ev);
+    const gain = layerExposure(settings, textures.tables.grayOffsetEv).map((ev) => 2 ** ev);
     this.context.attach([target]);
     this.context.gl.viewport(0, 0, view.width, view.height);
     const program = this.programs.expose.use();
@@ -329,7 +329,7 @@ export class Pipeline {
       settings.flatten,
       settings.lights,
       settings.format,
-      ...layerExposure(film, settings, textures.tables.grayOffsetEv),
+      ...layerExposure(settings, textures.tables.grayOffsetEv),
     ].join("|");
     const lightKey = [
       exposureKey,
@@ -405,7 +405,8 @@ export class Pipeline {
     const paper = paperFor(film, settings);
     const sharpening = paper === null || paper === LAB_SCAN ? SCAN_SHARPENING : 1;
     const grain = ((settings.grain / 100) * sharpening) / pixel;
-    const ownShare = film.mono ? 0 : settings.grainColor / 100;
+    // Fine grain stays at every position of the slider: the blotches take at most two thirds.
+    const ownShare = settings.grainColor / (settings.grainColor + 50);
     context.attach([output]);
     gl.viewport(0, 0, view.width, view.height);
     const program = programs.finish.use();
@@ -427,6 +428,7 @@ export class Pipeline {
       .float("uBlotchCell", blotch)
       .seed("uSeed", shot.seed)
       .float("uStrength", settings.strength / 100)
+      .int("uMono", film.mono ? 1 : 0)
       .float("uDither", this.outputFormat === "byte" ? 1 : 0)
       .draw();
   }
@@ -723,7 +725,7 @@ export function halationAmounts(film: FilmInfo, settings: Settings): Vec3 {
   const [red, green, blue] = filmTraits(film).halation.amount;
   const strength = settings.halation / 100;
   // Red light travels deepest. A warmer glow means less green in it, a neutral glow means more.
-  const warmth = film.mono ? 1 : 2 ** (-settings.halationWarmth / 50);
+  const warmth = 2 ** (-settings.halationWarmth / 50);
 
   return [red * strength, green * strength * warmth, blue * strength * warmth];
 }

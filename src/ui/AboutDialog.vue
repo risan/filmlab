@@ -44,7 +44,7 @@ defineExpose({ open: () => dialog.value!.showModal() });
       >
       (data CC BY-SA 4.0). Changes: rewritten for the browser, a lab scan, five more films, new
       grain and dye coupler values.
-      <a href="/stocks/LICENSE.txt" target="_blank">Who made which film</a>. Film Lab is free
+      <a href="/film-data-license.txt" target="_blank">Who made which film</a>. Film Lab is free
       software under GPL-3.0, and its film data is CC BY-SA 4.0. RAW decoding by LibRaw, HEIC
       decoding by libheif. The sample photos are in the public domain (CC0).
       <a href="/licenses.txt" target="_blank">All licences</a

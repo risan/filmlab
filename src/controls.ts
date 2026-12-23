@@ -1,15 +1,5 @@
-import { paperFor } from "./engine/film-model";
+import { unusedControls } from "./engine/film-model";
 import type { NumericKey, Settings } from "./engine/settings";
-import { filmInfo, LAB_SCAN } from "./engine/stocks";
-import type { FilmInfo } from "./engine/types";
-
-/** What the photo is made with: the film, and the paper it is printed on, LAB_SCAN, or null for slides. */
-type Fits = (film: FilmInfo, paper: string | null) => boolean;
-
-const inColor: Fits = (film) => !film.mono;
-const negative: Fits = (_film, paper) => paper !== null;
-const colorNegative: Fits = (film, paper) => paper !== null && !film.mono;
-const onPaper: Fits = (_film, paper) => paper !== null && paper !== LAB_SCAN;
 
 /** How a slider is presented. Ranges and defaults live with the engine's settings. */
 export interface Control {
@@ -17,8 +7,6 @@ export interface Control {
   label: string;
   hint?: string;
   unit?: string;
-  /** Controls that would do nothing for the current film are not shown. */
-  fits?: Fits;
 }
 
 export interface ControlGroup {
@@ -29,11 +17,11 @@ export interface ControlGroup {
   paper?: boolean;
 }
 
+/** Controls that would do nothing for the current film are not shown. */
 export function shownControls(controls: Control[], settings: Settings): Control[] {
-  const film = filmInfo(settings.film);
-  const paper = paperFor(film, settings);
+  const unused = unusedControls(settings);
 
-  return controls.filter(({ fits }) => !fits || fits(film, paper));
+  return controls.filter(({ key }) => !unused.has(key));
 }
 
 export const BASIC: Control[] = [
@@ -42,7 +30,7 @@ export const BASIC: Control[] = [
   { key: "contrast", label: "Contrast" },
   { key: "highlights", label: "Highlights" },
   { key: "shadows", label: "Shadows" },
-  { key: "saturation", label: "Saturation", fits: inColor },
+  { key: "saturation", label: "Saturation" },
   { key: "warmth", label: "Warmth" },
   { key: "grain", label: "Grain", unit: "%" },
 ];
@@ -83,9 +71,9 @@ export const PRO: ControlGroup[] = [
         unit: "%",
         hint: "Longer development gives more contrast and colour.",
       },
-      { key: "redSpeed", label: "Red layer speed", unit: "EV", fits: inColor },
-      { key: "greenSpeed", label: "Green layer speed", unit: "EV", fits: inColor },
-      { key: "blueSpeed", label: "Blue layer speed", unit: "EV", fits: inColor },
+      { key: "redSpeed", label: "Red layer speed", unit: "EV" },
+      { key: "greenSpeed", label: "Green layer speed", unit: "EV" },
+      { key: "blueSpeed", label: "Blue layer speed", unit: "EV" },
     ],
   },
   {
@@ -93,8 +81,8 @@ export const PRO: ControlGroup[] = [
     about:
       "Developed areas hold back their neighbours. This gives film its clean colours and crisp edges.",
     controls: [
-      { key: "couplers", label: "Amount", unit: "%", fits: inColor },
-      { key: "couplerRadius", label: "Reach", unit: "µm", fits: inColor },
+      { key: "couplers", label: "Amount", unit: "%" },
+      { key: "couplerRadius", label: "Reach", unit: "µm" },
     ],
   },
   {
@@ -102,15 +90,14 @@ export const PRO: ControlGroup[] = [
     about: "A lab scans the negative, or prints it on photo paper with an enlarger.",
     paper: true,
     controls: [
-      { key: "shadowContrast", label: "Shadow contrast", fits: negative },
-      { key: "highlightContrast", label: "Highlight contrast", fits: negative },
-      { key: "filterCyan", label: "Cyan filter", unit: "CC", fits: colorNegative },
-      { key: "filterMagenta", label: "Magenta filter", unit: "CC", fits: colorNegative },
-      { key: "filterYellow", label: "Yellow filter", unit: "CC", fits: colorNegative },
+      { key: "shadowContrast", label: "Shadow contrast" },
+      { key: "highlightContrast", label: "Highlight contrast" },
+      { key: "filterCyan", label: "Cyan filter", unit: "CC" },
+      { key: "filterMagenta", label: "Magenta filter", unit: "CC" },
+      { key: "filterYellow", label: "Yellow filter", unit: "CC" },
       {
         key: "preflash",
         label: "Preflash",
-        fits: onPaper,
         hint: "A short even flash on the paper. Softens the highlights.",
       },
     ],
@@ -124,7 +111,6 @@ export const PRO: ControlGroup[] = [
         key: "grainColor",
         label: "Colour",
         unit: "%",
-        fits: inColor,
         hint: "At zero, grain is only light and dark.",
       },
     ],
@@ -139,7 +125,6 @@ export const PRO: ControlGroup[] = [
       {
         key: "halationWarmth",
         label: "Glow colour",
-        fits: inColor,
         hint: "Left is yellower, right is redder.",
       },
       {

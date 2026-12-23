@@ -1,4 +1,4 @@
-The film and paper data in this folder is licensed under CC BY-SA 4.0:
+The film and paper data of Film Lab, in the folder stocks, is licensed under CC BY-SA 4.0:
 https://creativecommons.org/licenses/by-sa/4.0/
 
 It is derived from these profiles, all under the same licence:

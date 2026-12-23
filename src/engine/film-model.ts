@@ -20,8 +20,8 @@ import {
   xyToXyz,
   type SourceSpace,
 } from "./color";
-import type { Settings } from "./settings";
-import { EXPOSURE_STEPS, GRAIN_SAMPLES, LAB_SCAN, PAPERS, WAVELENGTHS } from "./stocks";
+import { AUTO_PAPER, type NumericKey, type Settings } from "./settings";
+import { EXPOSURE_STEPS, filmInfo, GRAIN_SAMPLES, LAB_SCAN, PAPERS, WAVELENGTHS } from "./stocks";
 import type {
   CoreData,
   FilmData,
@@ -125,6 +125,58 @@ export function paperFor(film: FilmInfo, settings: Settings): string | null {
   return fits ? settings.paper : usualPaper(film);
 }
 
+const COLOR_CONTROLS = [
+  "saturation",
+  "redSpeed",
+  "greenSpeed",
+  "blueSpeed",
+  "couplers",
+  "couplerRadius",
+  "grainColor",
+  "halationWarmth",
+] as const satisfies NumericKey[];
+const FILTERS = ["filterCyan", "filterMagenta", "filterYellow"] as const satisfies NumericKey[];
+
+/** Controls without a meaning for this film and what is made of it. */
+export function unusedControls(settings: Settings): Set<NumericKey> {
+  const film = filmInfo(settings.film);
+  const paper = paperFor(film, settings);
+  const unused = new Set<NumericKey>();
+
+  if (film.mono) {
+    [...COLOR_CONTROLS, ...FILTERS].forEach((key) => unused.add(key));
+  }
+
+  if (paper === null || paper === LAB_SCAN) {
+    unused.add("preflash");
+  }
+
+  if (paper === null) {
+    (["shadowContrast", "highlightContrast", ...FILTERS] as const).forEach((key) =>
+      unused.add(key),
+    );
+  }
+
+  return unused;
+}
+
+/**
+ * The settings as the film sees them. What was set for another film and has no meaning now is at zero, so it
+ * changes nothing and costs nothing.
+ */
+export function usedSettings(settings: Settings): Settings {
+  const used = {
+    ...settings,
+    paper: paperFor(filmInfo(settings.film), settings) ?? AUTO_PAPER,
+  };
+
+  for (const key of unusedControls(settings)) {
+    used[key] = 0;
+  }
+
+  return used;
+}
+
 /** Linear source RGB to XYZ, balanced so that white stays white on every film. */
 export function sceneMatrix(space: SourceSpace, settings: Settings): Mat3 {
   const white = xyToXyz(sceneWhite(settings.warmth, settings.tint));
@@ -133,12 +185,8 @@ export function sceneMatrix(space: SourceSpace, settings: Settings): Mat3 {
 }
 
 /** Exposure of each layer in stops, before the film's own response. */
-export function layerExposure(film: FilmInfo, settings: Settings, grayOffsetEv: number): Vec3 {
+export function layerExposure(settings: Settings, grayOffsetEv: number): Vec3 {
   const base = settings.filmExposure + grayOffsetEv;
-
-  if (film.mono) {
-    return [base, base, base];
-  }
 
   return [base + settings.redSpeed, base + settings.greenSpeed, base + settings.blueSpeed];
 }
@@ -753,27 +801,32 @@ function scanLut(film: FilmData, curves: FilmCurves, settings: Settings, size: n
 
     return density * (shadows + (highlights - shadows) * t * t * (3 - 2 * t));
   };
-  const clear = lightThrough(film, lights, [0, 0, 0]);
-  const start = solve(SCANNER.gray, -1, 1, scanValue);
-  const darkest = scanValue(start + toned(Math.log10(gray[1] / clear[1])));
-  const levels = scanLevels(settings, darkest, SCANNER.white);
-  const range = levels.white - levels.black;
-  // Stretching the levels must not move the gray card.
-  const middle = solve(levels.black + SCANNER.gray * range, -1, 1, scanValue);
-  const filters = film.info.mono
-    ? [0, 0, 0]
-    : [settings.filterCyan, settings.filterMagenta, settings.filterYellow];
+  const separate = (light: Vec3) =>
+    apply(SCANNER.matrix, light.map((value, k) => Math.log10(gray[k]! / value)) as Vec3);
+  const clear = separate(lightThrough(film, lights, [0, 0, 0]));
+  // Each colour has its own darkest value. It goes down to black while the gray card stays where it is.
+  const channels = clear.map((density) => {
+    const levelsAt = (middle: number) =>
+      scanLevels(settings, scanValue(middle + toned(density)), SCANNER.white);
+    const middle = solve(SCANNER.gray, -1, 1, (value) => {
+      const { black, white: top } = levelsAt(value);
+
+      return (scanValue(value) - black) / (top - black);
+    });
+
+    return { middle, ...levelsAt(middle) };
+  });
+  const filters = [settings.filterCyan, settings.filterMagenta, settings.filterYellow];
   const white = xyToXyz(D65_XY);
   const write = displayWriter(white, { black: 0, white: 1 }, settings);
   const lut = new Float32Array(size ** 3 * 4);
   const target = new Float64Array(3);
   lightThroughAll(film, lights, size, (index, ...light) => {
-    const density = light.map((value, k) => Math.log10(gray[k]! / value)) as Vec3;
-    const separated = apply(SCANNER.matrix, density);
-    const rgb = separated.map((value, k) => {
+    const rgb = separate(light).map((value, k) => {
+      const { middle, black, white: top } = channels[k]!;
       const screen = scanValue(middle + toned(value + filters[k]! / 100));
 
-      return decodeSrgb(Math.min(1, Math.max(0, (screen - levels.black) / range)));
+      return decodeSrgb(Math.min(1, Math.max(0, (screen - black) / (top - black))));
     }) as Vec3;
     target.set(apply(RGB_TO_XYZ.srgb, rgb));
     write(target, lut, index);

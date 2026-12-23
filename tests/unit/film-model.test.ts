@@ -86,6 +86,24 @@ describe("film model behaviour", () => {
     }
   });
 
+  it("reaches full black in lab scans at every exposure, and leaves gray where it is", () => {
+    for (const film of ["kodak_portra_400", "kodak_ektar_100", "kodak_tri_x_400"]) {
+      for (const [filmExposure, contrast] of [
+        [-3, 0],
+        [-2, -100],
+        [-2, 100],
+        [0, 0],
+        [5, -100],
+        [5, 100],
+      ] as const) {
+        const change = { film, filmExposure, contrast, paper: LAB_SCAN, levels: 100 };
+        const [black, gray] = simulate(grays(0, 0.184), change);
+        expect(Math.max(...black!)).toBeLessThan(0.01);
+        expect(Math.max(...gray!.map((value) => Math.abs(value - 0.5)))).toBeLessThan(0.03);
+      }
+    }
+  });
+
   it("removes all colour at zero saturation", () => {
     const colors: Vec3[] = [
       [0.7, 0.2, 0.03],

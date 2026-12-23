@@ -224,6 +224,7 @@ uniform float uBlotch; // strength of the coarse grain that each layer has of it
 uniform float uBlotchCell; // width of one blotch, in pixels
 uniform uint uSeed;
 uniform float uStrength;
+uniform bool uMono; // black and white film
 uniform float uDither;
 out vec4 color;
 
@@ -240,6 +241,8 @@ uvec3 scramble(uvec3 v) {
 
   return v;
 }
+
+const vec3 LIGHTNESS = vec3(0.2126, 0.7152, 0.0722);
 
 // A uniform random number has a variance of 1/12.
 const float NOISE_SCALE = 3.46410162;
@@ -287,19 +290,26 @@ void main() {
   vec3 density = densityAt(texelFetch(uLogExposure, p, 0).rgb - inhibition, 1.0);
 
   if (uGrain + uBlotch > 0.0) {
-    vec3 noise = vec3(uGrain * grainAt(pixel));
+    vec3 strength = curveAt(density / uDensityMax, 2.0);
+    // Equal in all layers, so that it only makes the picture lighter and darker.
+    vec3 noise = vec3(uGrain * dot(strength, LIGHTNESS) * grainAt(pixel));
 
     if (uBlotch > 0.0) {
-      noise += uBlotch * blotchAt(pixel);
+      noise += uBlotch * strength * blotchAt(pixel);
     }
 
-    density += curveAt(density / uDensityMax, 2.0) * noise;
+    density += noise;
   }
 
   vec3 position = clamp(density / (uDensityMax * uDensityScale), 0.0, 1.0);
   vec3 film = texture(uLut, (position * (uLutSize - 1.0) + 0.5) / uLutSize).rgb;
   vec3 result = uStrength < 1.0 ? mix(originalAt(pixel), film, uStrength) : film;
-  color = vec4(result + uDither * (random(ivec2(pixel), uSeed + 7u) - 0.5) / 255.0, 1.0);
+
+  if (uMono) {
+    result = vec3(dot(result, LIGHTNESS));
+  }
+
+  color = vec4(result + uDither * (random(ivec2(pixel), uSeed + 7u).x - 0.5) / 255.0, 1.0);
 }`;
 
 /** Draws the finished picture on screen, next to or behind the original. */

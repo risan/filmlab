@@ -1,4 +1,4 @@
-import { DEFAULTS, sanitizeSettings, type Settings } from "./engine/settings";
+import { DEFAULTS, fromFirstVersion, sanitizeSettings, type Settings } from "./engine/settings";
 import { FILM_IDS, PAPER_IDS } from "./engine/stocks";
 
 export interface Preset {
@@ -39,7 +39,7 @@ export const BUILT_IN: Preset[] = [
 ];
 
 const FILE_KIND = "filmlab-presets";
-const FILE_VERSION = 1;
+const FILE_VERSION = 2;
 const MAX_NAME = 60;
 export const MAX_PRESETS = 1000;
 /** In bytes. A thousand presets with the longest names need less than 1.5 MB. */
@@ -59,12 +59,14 @@ export function parsePresets(text: string): Preset[] {
   if (
     !isObject(data) ||
     data.kind !== FILE_KIND ||
-    data.version !== FILE_VERSION ||
+    (data.version !== 1 && data.version !== FILE_VERSION) ||
     !Array.isArray(data.presets) ||
     data.presets.length > MAX_PRESETS
   ) {
     throw new TypeError("This is not a preset file");
   }
+
+  const isFirst = data.version === 1;
 
   return data.presets.flatMap((entry: unknown) => {
     if (!isObject(entry) || !isObject(entry.settings)) {
@@ -79,7 +81,9 @@ export function parsePresets(text: string): Preset[] {
       return [];
     }
 
-    return [{ name, settings: sanitizeSettings(entry.settings, FILM_IDS, PAPER_IDS) }];
+    const settings = sanitizeSettings(entry.settings, FILM_IDS, PAPER_IDS);
+
+    return [{ name, settings: isFirst ? fromFirstVersion(settings) : settings }];
   });
 }
 

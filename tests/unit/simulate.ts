@@ -10,6 +10,7 @@ import {
   sampleCurve,
   type FilmCurves,
   sceneMatrix,
+  usedSettings,
 } from "../../src/engine/film-model";
 import { DEFAULTS, type Settings } from "../../src/engine/settings";
 import { FILMS, parseCore, parseFilm, STOCK_VERSION, TC_SIZE } from "../../src/engine/stocks";
@@ -100,13 +101,13 @@ function lookup(tables: Tables, density: Vec3): Vec3 {
 }
 
 export function simulate(colors: Vec3[], change: Partial<Settings>, size = SMALL): Vec3[] {
-  const settings = { ...DEFAULTS, ...change };
+  const settings = usedSettings({ ...DEFAULTS, ...change });
   const film = films.get(settings.film)!;
   const matrix = couplerMatrix(film, settings);
   const curves = filmCurves(film, matrix, filmGamma(film.info, settings));
   const tables = buildTables(film, core, settings, size);
   const toXyz = sceneMatrix("srgb", settings);
-  const ev = layerExposure(film.info, settings, tables.grayOffsetEv);
+  const ev = layerExposure(settings, tables.grayOffsetEv);
 
   return colors.map((color) => {
     const exposure = exposeLayers(film, apply(toXyz, color)).map(

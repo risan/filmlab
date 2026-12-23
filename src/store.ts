@@ -1,5 +1,5 @@
 import { computed, reactive, ref, shallowRef, toRaw, watch } from "vue";
-import { DEFAULTS, sanitizeSettings, type Settings } from "./engine/settings";
+import { DEFAULTS, fromFirstVersion, sanitizeSettings, type Settings } from "./engine/settings";
 import { FILM_IDS, PAPER_IDS } from "./engine/stocks";
 import { decodeThumbnail, isPhoto, type Thumbnail } from "./io/decode";
 import {
@@ -22,8 +22,8 @@ export interface PhotoItem {
   own?: Settings;
 }
 
-/** The number changes when old slider positions would give another look. */
 const LOOK_KEY = "filmlab.look2";
+const FIRST_LOOK_KEY = "filmlab.look";
 const PRESETS_KEY = "filmlab.presets";
 const HISTORY_LIMIT = 100;
 
@@ -48,8 +48,12 @@ function writeStorage(key: string, value: string): boolean {
 }
 
 function savedLook(): Settings {
+  const read = (text: string | null) =>
+    sanitizeSettings(JSON.parse(text ?? "null"), FILM_IDS, PAPER_IDS);
+  const saved = readStorage(LOOK_KEY);
+
   try {
-    return sanitizeSettings(JSON.parse(readStorage(LOOK_KEY) ?? "null"), FILM_IDS, PAPER_IDS);
+    return saved ? read(saved) : fromFirstVersion(read(readStorage(FIRST_LOOK_KEY)));
   } catch {
     return { ...DEFAULTS };
   }

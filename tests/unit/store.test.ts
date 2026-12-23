@@ -63,6 +63,35 @@ describe("looks and undo", () => {
   });
 });
 
+describe("the look from last time", () => {
+  const start = async (saved: Record<string, object>) => {
+    vi.resetModules();
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => (key in saved ? JSON.stringify(saved[key]) : null),
+      setItem() {},
+    });
+    const { shared: look } = await import("../../src/store");
+    vi.unstubAllGlobals();
+
+    return { ...look };
+  };
+
+  it("comes from the first version when there is no newer one", async () => {
+    const first = {
+      ...DEFAULTS,
+      film: "fujifilm_velvia_50",
+      contrast: 20,
+      levels: 100,
+      grainColor: 30,
+    };
+    const second = { ...DEFAULTS, film: "kodak_gold_200", levels: 100 };
+    // Its old default for the levels is not a choice that somebody made.
+    expect(await start({ "filmlab.look": first })).toEqual({ ...first, levels: DEFAULTS.levels });
+    expect(await start({ "filmlab.look": first, "filmlab.look2": second })).toEqual(second);
+    expect(await start({})).toEqual(DEFAULTS);
+  });
+});
+
 describe("storing presets", () => {
   it("says so when the browser does not store them", () => {
     vi.stubGlobal("localStorage", {

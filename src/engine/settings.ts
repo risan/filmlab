@@ -140,6 +140,22 @@ export const RANGES: Record<NumericKey, Range> = {
   levels: { min: 0, max: 100, step: 1 },
 };
 
+/** Sliders that start lower than in the first version of Film Lab, where these positions looked weaker. */
+const FIRST_DEFAULTS = { levels: 100, grainColor: 100 };
+
+/** Settings saved by the first version. What nobody had changed follows the defaults of today. */
+export function fromFirstVersion(settings: Settings): Settings {
+  const result = { ...settings };
+
+  for (const key of ["levels", "grainColor"] as const) {
+    if (settings[key] === FIRST_DEFAULTS[key]) {
+      result[key] = DEFAULTS[key];
+    }
+  }
+
+  return result;
+}
+
 /** Reads settings from an untrusted source such as an imported file or old saved data. */
 export function sanitizeSettings(
   input: unknown,
