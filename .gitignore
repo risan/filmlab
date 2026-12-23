@@ -1,0 +1,11 @@
+dist/
+node_modules/
+playwright-report/
+test-results/
+.wrangler/
+*.log
+.env*
+.DS_Store
+.idea/
+.claude/worktrees/
+__pycache__/
