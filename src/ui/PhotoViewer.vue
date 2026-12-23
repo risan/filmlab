@@ -1,0 +1,578 @@
+<script setup lang="ts">
+import {
+  computed,
+  onBeforeUnmount,
+  onMounted,
+  reactive,
+  ref,
+  shallowRef,
+  toRaw,
+  useTemplateRef,
+  watch,
+} from "vue";
+import { Engine, type CompareMode, type Layout } from "../engine/engine";
+import { UnsupportedError } from "../engine/gl/context";
+import { filmCard } from "../films";
+import { active, dragging, notify, photos, settings } from "../store";
+import { engine, engineError, setEngine } from "./engine-host";
+
+const canvas = useTemplateRef<HTMLCanvasElement>("canvas");
+const area = useTemplateRef<HTMLDivElement>("area");
+const compare = ref<CompareMode>("slider");
+const split = ref(0.5);
+const holding = ref(false);
+const zoom = ref(0);
+const center = reactive({ x: 0.5, y: 0.5 });
+const loading = ref(false);
+const failed = ref("");
+const layout = shallowRef<Layout>();
+/** Canvas pixels per CSS pixel. */
+const density = ref(1);
+const pointers = new Map<number, { x: number; y: number }>();
+const darkMode = window.matchMedia("(prefers-color-scheme: dark)");
+let observer: ResizeObserver | undefined;
+
+const MODES: { id: CompareMode; label: string }[] = [
+  { id: "slider", label: "Slider" },
+  { id: "beside", label: "Side by side" },
+  { id: "off", label: "Result only" },
+];
+const MAX_ZOOM = 4;
+
+const frame = computed(() => {
+  const l = layout.value;
+
+  return (
+    l && {
+      left: `${l.left / density.value}px`,
+      top: `${l.top / density.value}px`,
+      width: `${l.width / density.value}px`,
+      height: `${l.height / density.value}px`,
+    }
+  );
+});
+
+/** Side by side, each half of the canvas holds one centred picture. */
+const besideLeft = computed(() =>
+  layout.value ? (canvas.value!.width / 2 - layout.value.width) / 2 / density.value : 0,
+);
+
+onMounted(() => {
+  try {
+    const created = new Engine(canvas.value!);
+    created.onLayout = (next) => {
+      layout.value = next;
+    };
+    created.onError = (error) => {
+      console.error(error);
+      notify("Something went wrong while drawing. Try again, or reload the page.");
+    };
+    setEngine(created);
+    matchBackground();
+    darkMode.addEventListener("change", matchBackground);
+  } catch (error) {
+    console.error(error);
+    engineError.value =
+      error instanceof UnsupportedError
+        ? "Filmsim needs WebGL2, which this browser does not offer. Update your browser, or turn on hardware acceleration in its settings."
+        : "The graphics card could not be started. Reload the page to try again.";
+
+    return;
+  }
+
+  observer = new ResizeObserver(() => resize());
+  observer.observe(area.value!);
+  resize();
+  engine.value!.update(toRaw(settings.value), false);
+});
+
+onBeforeUnmount(() => {
+  observer?.disconnect();
+  darkMode.removeEventListener("change", matchBackground);
+});
+
+/** The canvas is opaque, which is faster, so it paints the page colour around the photo itself. */
+function matchBackground(): void {
+  const hex = getComputedStyle(document.documentElement)
+    .getPropertyValue("--table")
+    .trim()
+    .slice(1);
+  const channel = (at: number) => Number.parseInt(hex.slice(at, at + 2), 16) / 255;
+  engine.value!.background = [channel(0), channel(2), channel(4)];
+  engine.value!.invalidate();
+}
+
+function resize(): void {
+  const { clientWidth, clientHeight } = area.value!;
+
+  if (clientWidth === 0 || clientHeight === 0) {
+    return;
+  }
+
+  const size = Engine.canvasSize(clientWidth, clientHeight, window.devicePixelRatio);
+  density.value = size.width / clientWidth;
+  engine.value?.resize(size.width, size.height);
+}
+
+watch([settings, dragging], () => engine.value?.update(toRaw(settings.value), dragging.value), {
+  deep: true,
+});
+
+watch([compare, split, holding, zoom, center], () => {
+  if (engine.value) {
+    engine.value.stage = {
+      compare: compare.value,
+      split: split.value,
+      original: holding.value,
+      zoom: zoom.value,
+      centerX: center.x,
+      centerY: center.y,
+    };
+    engine.value.invalidate();
+  }
+});
+
+watch(
+  [() => active.value?.id, engine],
+  async () => {
+    const photo = active.value;
+    zoom.value = 0;
+    center.x = 0.5;
+    center.y = 0.5;
+    failed.value = "";
+
+    if (!engine.value) {
+      return;
+    }
+
+    if (!photo) {
+      engine.value.clear();
+      layout.value = undefined;
+
+      return;
+    }
+
+    loading.value = true;
+
+    try {
+      if (await engine.value.show({ id: photo.id, file: toRaw(photo.file), seed: photo.seed })) {
+        loading.value = false;
+      }
+    } catch (error) {
+      console.error(error);
+
+      if (active.value?.id === photo.id) {
+        engine.value.clear();
+        layout.value = undefined;
+        loading.value = false;
+        failed.value = `${photo.file.name} could not be opened. The file may be damaged, or its format is not supported.`;
+      }
+    }
+  },
+  { immediate: true },
+);
+
+function moveSplit(event: PointerEvent): void {
+  const box = layout.value;
+
+  if (box) {
+    const x = (event.clientX - area.value!.getBoundingClientRect().left) * density.value;
+    split.value = Math.min(1, Math.max(0, (x - box.left) / box.width));
+  }
+}
+
+function zoomTo(next: number, clientX?: number, clientY?: number): void {
+  const box = layout.value;
+
+  if (!box || !engine.value) {
+    return;
+  }
+
+  const fit = fitScale();
+  const target = next <= fit * 1.02 ? 0 : Math.min(MAX_ZOOM, next);
+
+  // Keep the point under the pointer in place.
+  if (clientX !== undefined && clientY !== undefined && target > 0) {
+    const rect = area.value!.getBoundingClientRect();
+    const px = (clientX - rect.left) * density.value - box.left - box.width / 2;
+    const py = (clientY - rect.top) * density.value - box.top - box.height / 2;
+    const { width, height } = photoSize();
+    const pointX = center.x + px / (width * box.scale);
+    const pointY = center.y + py / (height * box.scale);
+    move(pointX - px / (width * target), pointY - py / (height * target), target);
+  }
+
+  zoom.value = target;
+}
+
+function photoSize(): { width: number; height: number } {
+  return engine.value?.photoSize ?? { width: 1, height: 1 };
+}
+
+function fitScale(): number {
+  const { width, height } = photoSize();
+  const { width: canvasWidth, height: canvasHeight } = canvas.value!;
+
+  return Math.min(
+    (compare.value === "beside" ? canvasWidth / 2 : canvasWidth) / width,
+    canvasHeight / height,
+  );
+}
+
+/** Moves the visible part, but never past the edge of the photo. */
+function move(x: number, y: number, scale: number): void {
+  const { width, height } = photoSize();
+  const areaWidth = compare.value === "beside" ? canvas.value!.width / 2 : canvas.value!.width;
+  const halfX = Math.min(0.5, areaWidth / 2 / (width * scale));
+  const halfY = Math.min(0.5, canvas.value!.height / 2 / (height * scale));
+  center.x = Math.min(1 - halfX, Math.max(halfX, x));
+  center.y = Math.min(1 - halfY, Math.max(halfY, y));
+}
+
+function wheel(event: WheelEvent): void {
+  if (layout.value) {
+    zoomTo(layout.value.scale * Math.exp(-event.deltaY * 0.002), event.clientX, event.clientY);
+  }
+}
+
+function press(event: PointerEvent): void {
+  pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+  area.value!.setPointerCapture(event.pointerId);
+
+  if (!zoom.value && compare.value === "slider" && pointers.size === 1) {
+    moveSplit(event);
+  }
+}
+
+function drag(event: PointerEvent): void {
+  const last = pointers.get(event.pointerId);
+
+  if (!last || !layout.value) {
+    return;
+  }
+
+  const others = [...pointers].filter(([id]) => id !== event.pointerId).map(([, point]) => point);
+  pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+
+  if (others.length > 0) {
+    const other = others[0]!;
+    const before = Math.hypot(last.x - other.x, last.y - other.y);
+    const after = Math.hypot(event.clientX - other.x, event.clientY - other.y);
+    zoomTo(
+      (layout.value.scale * after) / Math.max(1, before),
+      (event.clientX + other.x) / 2,
+      (event.clientY + other.y) / 2,
+    );
+  } else if (zoom.value) {
+    const { width, height } = photoSize();
+    move(
+      center.x - ((event.clientX - last.x) * density.value) / (width * zoom.value),
+      center.y - ((event.clientY - last.y) * density.value) / (height * zoom.value),
+      zoom.value,
+    );
+  } else if (compare.value === "slider") {
+    moveSplit(event);
+  }
+}
+
+function release(event: PointerEvent): void {
+  pointers.delete(event.pointerId);
+}
+
+function dragHandle(event: PointerEvent): void {
+  const handle = event.currentTarget as HTMLElement;
+
+  if (event.type === "pointerdown") {
+    handle.setPointerCapture(event.pointerId);
+  }
+
+  if (handle.hasPointerCapture(event.pointerId)) {
+    moveSplit(event);
+  }
+}
+
+function nudge(step: number): void {
+  split.value = Math.min(1, Math.max(0, split.value + step));
+}
+
+function toggleZoom(event: MouseEvent): void {
+  if (zoom.value) {
+    zoom.value = 0;
+  } else {
+    zoomTo(1, event.clientX, event.clientY);
+  }
+}
+
+defineExpose({ holding });
+</script>
+
+<template>
+  <div class="viewer">
+    <div
+      ref="area"
+      class="area"
+      :class="{ zoomed: zoom > 0 }"
+      @pointerdown="press"
+      @pointermove="drag"
+      @pointerup="release"
+      @pointercancel="release"
+      @wheel.prevent="wheel"
+      @dblclick="toggleZoom"
+    >
+      <canvas
+        ref="canvas"
+        :aria-label="active ? `${active.file.name} on ${filmCard(settings.film).name}` : 'No photo'"
+        role="img"
+      ></canvas>
+
+      <div v-if="frame && active && !failed" class="frame" :style="frame">
+        <template v-if="compare === 'slider' && !holding">
+          <span v-if="split > 0.2" class="tag left">Original</span>
+          <span v-if="split < 0.8" class="tag right">{{ filmCard(settings.film).name }}</span>
+          <div
+            class="handle"
+            role="slider"
+            tabindex="0"
+            aria-label="Compare original and film"
+            aria-valuemin="0"
+            aria-valuemax="100"
+            :aria-valuenow="Math.round(split * 100)"
+            :style="{ left: `${split * 100}%` }"
+            @pointerdown.stop="dragHandle"
+            @pointermove.stop="dragHandle"
+            @dblclick.stop="split = 0.5"
+            @keydown.left.prevent="nudge(-0.05)"
+            @keydown.right.prevent="nudge(0.05)"
+          >
+            <span class="grip"
+              ><svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M9 6 3.500 12 9 18M15 6l5.500 6L15 18" /></svg
+            ></span>
+          </div>
+        </template>
+        <span v-if="holding" class="tag left">Original</span>
+      </div>
+      <template v-if="compare === 'beside' && layout && active && !failed && !holding">
+        <span class="tag" :style="{ left: `${besideLeft + 10}px` }">Original</span>
+        <span class="tag" :style="{ left: `calc(50% + ${besideLeft + 10}px)` }">{{
+          filmCard(settings.film).name
+        }}</span>
+      </template>
+
+      <p v-if="engineError || failed" class="notice" role="alert">{{ engineError || failed }}</p>
+      <p v-else-if="loading" class="loading" role="status">Opening photo…</p>
+      <p v-else-if="photos.length === 0" class="notice">
+        Drop photos here, or choose “Add photos”.
+      </p>
+    </div>
+
+    <div class="bar">
+      <div class="segments" role="group" aria-label="Compare">
+        <button
+          v-for="mode in MODES"
+          :key="mode.id"
+          type="button"
+          :aria-pressed="compare === mode.id"
+          @click="compare = mode.id"
+        >
+          {{ mode.label }}
+        </button>
+      </div>
+      <button
+        type="button"
+        class="button hold"
+        aria-label="Hold for original"
+        :disabled="!active"
+        @pointerdown="holding = true"
+        @pointerup="holding = false"
+        @pointerleave="holding = false"
+        @pointercancel="holding = false"
+        @keydown.space.prevent="holding = true"
+        @keyup.space.prevent="holding = false"
+        @blur="holding = false"
+        @contextmenu.prevent
+      >
+        <span class="wide-only">Hold for&nbsp;</span>original
+      </button>
+      <div class="segments zoom" role="group" aria-label="Zoom">
+        <button type="button" :aria-pressed="zoom === 0" :disabled="!active" @click="zoom = 0">
+          Fit
+        </button>
+        <button type="button" :aria-pressed="zoom === 1" :disabled="!active" @click="zoomTo(1)">
+          100%
+        </button>
+      </div>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.viewer {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+}
+
+.area {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  margin: 20px 20px 0;
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+}
+
+.area.zoomed {
+  cursor: grab;
+}
+
+canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.frame {
+  position: absolute;
+  pointer-events: none;
+}
+
+.tag {
+  position: absolute;
+  bottom: 10px;
+  padding: 3px 8px;
+  border-radius: 4px;
+  background: rgb(0 0 0 / 0.6);
+  color: #fff;
+  font-size: 13px;
+  pointer-events: none;
+}
+
+.tag.left {
+  left: 10px;
+}
+
+.tag.right {
+  right: 10px;
+}
+
+.handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 44px;
+  margin-left: -22px;
+  cursor: ew-resize;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.handle::before {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 21px;
+  width: 2px;
+  background: #fff;
+  box-shadow: 0 0 4px rgb(0 0 0 / 0.5);
+  content: "";
+}
+
+.grip {
+  position: absolute;
+  top: 50%;
+  left: 4px;
+  display: grid;
+  width: 36px;
+  height: 36px;
+  margin-top: -18px;
+  place-items: center;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 5px rgb(0 0 0 / 0.4);
+}
+
+.grip svg {
+  width: 22px;
+  fill: none;
+  stroke: #161616;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 2;
+}
+
+.notice,
+.loading {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  max-width: 420px;
+  margin: auto;
+  text-align: center;
+  pointer-events: none;
+}
+
+.loading {
+  height: max-content;
+  width: max-content;
+  padding: 8px 14px;
+  border-radius: var(--radius);
+  background: rgb(0 0 0 / 0.65);
+  color: #fff;
+}
+
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 14px 20px;
+}
+
+.hold {
+  gap: 0;
+  touch-action: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+@media (max-width: 899px) {
+  .area {
+    margin: 8px 8px 0;
+  }
+
+  .bar {
+    flex-wrap: nowrap;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 8px;
+    font-size: 13px;
+  }
+
+  .bar .segments button {
+    padding: 0 8px;
+  }
+
+  .hold {
+    padding: 0 8px;
+    font-size: 13px;
+    text-transform: capitalize;
+  }
+
+  .wide-only {
+    display: none;
+  }
+}
+
+/* Narrow phones zoom with two fingers or a double tap. */
+@media (max-width: 409px) {
+  .zoom {
+    display: none;
+  }
+}
+</style>

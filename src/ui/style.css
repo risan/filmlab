@@ -1,0 +1,170 @@
+:root {
+  color-scheme: light dark;
+  --table: #d6d6d6;
+  --panel: #f4f4f4;
+  --raised: #ffffff;
+  --line: #d0d0d0;
+  --track: #bdbdbd;
+  --ink: #161616;
+  --muted: #5c5c5c;
+  --button: #161616;
+  --button-ink: #ffffff;
+  --strip: #121212;
+  --edge-print: #eba23a;
+  --layer-red: #c8372d;
+  --layer-green: #1a8754;
+  --layer-blue: #2f62c9;
+  --radius: 8px;
+  font-family: "Archivo Variable", system-ui, sans-serif;
+  font-size: 15px;
+  line-height: 1.4;
+  color: var(--ink);
+  background: var(--table);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --table: #2b2b2b;
+    --panel: #1d1d1d;
+    --raised: #2a2a2a;
+    --line: #3a3a3a;
+    --track: #555555;
+    --ink: #ececec;
+    --muted: #a3a3a3;
+    --button: #ececec;
+    --button-ink: #161616;
+    --strip: #0c0c0c;
+    --layer-red: #d9483d;
+    --layer-green: #35b27c;
+    --layer-blue: #5b8def;
+  }
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+  overscroll-behavior: none;
+}
+
+h1,
+h2,
+h3,
+p {
+  margin: 0;
+}
+
+button,
+input,
+select {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+  border: 0;
+  background: none;
+  padding: 0;
+}
+
+button:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+
+:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 38px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--raised);
+  font-weight: 550;
+  white-space: nowrap;
+}
+
+.button.primary {
+  border-color: var(--button);
+  background: var(--button);
+  color: var(--button-ink);
+}
+
+.segments {
+  display: inline-flex;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--raised);
+  padding: 2px;
+}
+
+.segments button {
+  min-height: 32px;
+  padding: 0 12px;
+  border-radius: 6px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.segments button[aria-pressed="true"],
+.segments button[aria-selected="true"] {
+  background: var(--ink);
+  color: var(--panel);
+}
+
+.field {
+  width: 100%;
+  min-height: 38px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--raised);
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+dialog {
+  width: min(460px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  overflow: auto;
+  padding: 24px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  color: var(--ink);
+}
+
+dialog::backdrop {
+  background: rgb(0 0 0 / 0.45);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .button,
+  .segments button {
+    transition:
+      background-color 0.12s,
+      color 0.12s;
+  }
+}

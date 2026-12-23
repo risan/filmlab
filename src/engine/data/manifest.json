@@ -1,0 +1,1075 @@
+{
+  "tcSize": 128,
+  "grainSamples": 64,
+  "papers": [
+    {
+      "id": "kodak_portra_endura",
+      "name": "Kodak Professional Portra Endura",
+      "light": "D50"
+    },
+    {
+      "id": "kodak_endura_premier",
+      "name": "Kodak Professional Endura Premier",
+      "light": "D50"
+    },
+    {
+      "id": "kodak_supra_endura",
+      "name": "Kodak Professional Supra Endura",
+      "light": "D50"
+    },
+    {
+      "id": "kodak_ultra_endura",
+      "name": "Kodak Professional Ultra Endura",
+      "light": "D50"
+    },
+    {
+      "id": "kodak_ektacolor_edge",
+      "name": "Kodak Ektacolor Edge",
+      "light": "D50"
+    },
+    {
+      "id": "fujifilm_crystal_archive_typeii",
+      "name": "Fujifilm Crystal Archive Type II",
+      "light": "D50"
+    },
+    {
+      "id": "kodak_2383",
+      "name": "Kodak Vision 2383",
+      "light": "K75P"
+    },
+    {
+      "id": "kodak_2393",
+      "name": "Kodak Vision Premier 2393",
+      "light": "K75P"
+    }
+  ],
+  "films": [
+    {
+      "id": "kodak_portra_400",
+      "name": "Kodak Portra 400",
+      "type": "negative",
+      "use": "still",
+      "antihalation": "strong",
+      "paper": "kodak_portra_endura",
+      "granularity": 4.0,
+      "grainArea": 0.05923,
+      "referenceXy": [
+        0.332432,
+        0.347444
+      ],
+      "filters": {
+        "kodak_portra_endura": [
+          0.0,
+          51.568,
+          52.534
+        ],
+        "kodak_endura_premier": [
+          0.0,
+          55.1591,
+          55.8832
+        ],
+        "kodak_supra_endura": [
+          0.0,
+          50.7301,
+          55.5651
+        ],
+        "kodak_ultra_endura": [
+          0.0,
+          49.8761,
+          49.4886
+        ],
+        "kodak_ektacolor_edge": [
+          0.0,
+          52.9635,
+          55.7682
+        ],
+        "fujifilm_crystal_archive_typeii": [
+          0.0,
+          68.4075,
+          76.8
+        ],
+        "kodak_2383": [
+          0.0,
+          57.8087,
+          63.6111
+        ],
+        "kodak_2393": [
+          0.0,
+          65.1566,
+          75.5337
+        ]
+      }
+    },
+    {
+      "id": "kodak_gold_200",
+      "name": "Kodak Gold 200",
+      "type": "negative",
+      "use": "still",
+      "antihalation": "weak",
+      "paper": "kodak_portra_endura",
+      "granularity": 4.99,
+      "grainArea": 0.10335,
+      "referenceXy": [
+        0.332432,
+        0.347444
+      ],
+      "filters": {
+        "kodak_portra_endura": [
+          0.0,
+          58.6611,
+          55.5519
+        ],
+        "kodak_endura_premier": [
+          0.0,
+          62.0066,
+          58.5068
+        ],
+        "kodak_supra_endura": [
+          0.0,
+          57.7149,
+          58.5841
+        ],
+        "kodak_ultra_endura": [
+          0.0,
+          56.8328,
+          52.1139
+        ],
+        "kodak_ektacolor_edge": [
+          0.0,
+          60.0709,
+          57.99
+        ],
+        "fujifilm_crystal_archive_typeii": [
+          0.0,
+          74.4201,
+          82.4197
+        ],
+        "kodak_2383": [
+          0.0,
+          63.9623,
+          64.0349
+        ],
+        "kodak_2393": [
+          0.0,
+          71.9419,
+          75.251
+        ]
+      }
+    },
+    {
+      "id": "fujifilm_c200",
+      "name": "Fujifilm C200",
+      "type": "negative",
+      "use": "still",
+      "antihalation": "weak",
+      "paper": "fujifilm_crystal_archive_typeii",
+      "granularity": 4.0,
+      "grainArea": 0.03454,
+      "referenceXy": [
+        0.332432,
+        0.347444
+      ],
+      "filters": {
+        "kodak_portra_endura": [
+          0.0,
+          69.7076,
+          83.852
+        ],
+        "kodak_endura_premier": [
+          0.0,
+          79.1173,
+          92.7479
+        ],
+        "kodak_supra_endura": [
+          0.0,
+          68.8906,
+          86.9054
+        ],
+        "kodak_ultra_endura": [
+          0.0,
+          73.8362,
+          86.3987
+        ],
+        "kodak_ektacolor_edge": [
+          0.0,
+          73.7289,
+          88.8134
+        ],
+        "fujifilm_crystal_archive_typeii": [
+          0.0,
+          85.9138,
+          108.3202
+        ],
+        "kodak_2383": [
+          0.0,
+          78.6058,
+          100.1224
+        ],
+        "kodak_2393": [
+          0.0,
+          88.8081,
+          113.3123
+        ]
+      }
+    },
+    {
+      "id": "fujifilm_velvia_50",
+      "name": "Fujifilm Velvia 50",
+      "type": "positive",
+      "use": "still",
+      "antihalation": "strong",
+      "paper": null,
+      "granularity": 9.0,
+      "grainArea": 0.10147,
+      "referenceXy": [
+        0.332432,
+        0.347444
+      ],
+      "filters": {}
+    },
+    {
+      "id": "fujifilm_provia_100f",
+      "name": "Fujifilm Provia 100F",
+      "type": "positive",
+      "use": "still",
+      "antihalation": "strong",
+      "paper": null,
+      "granularity": 8.0,
+      "grainArea": 0.06828,
+      "referenceXy": [
+        0.332432,
+        0.347444
+      ],
+      "filters": {}
+    },
+    {
+      "id": "kodak_ektar_100",
+      "name": "Kodak Ektar 100",
+      "type": "negative",
+      "use": "still",
+      "antihalation": "strong",
+      "paper": "kodak_portra_endura",
+      "granularity": 2.06,
+      "grainArea": 0.01576,
+      "referenceXy": [
+        0.332432,
+        0.347444
+      ],
+      "filters": {
+        "kodak_portra_endura": [
+          0.0,
+          74.4444,
+          60.7421
+        ],
+        "kodak_endura_premier": [
+          0.0,
+          76.4718,
+          62.0077
+        ],
+        "kodak_supra_endura": [
+          0.0,
+          73.525,
+          63.7807
+        ],
+        "kodak_ultra_endura": [
+          0.0,
+          71.2174,
+          55.5844
+        ],
+        "kodak_ektacolor_edge": [
+          0.0,
+          75.384,
+          62.3414
+        ],
+        "fujifilm_crystal_archive_typeii": [
+          0.0,
+          88.5261,
+          85.8953
+        ],
+        "kodak_2383": [
+          0.0,
+          79.4711,
+          69.9481
+        ],
+        "kodak_2393": [
+          0.0,
+          91.0977,
+          84.7112
+        ]
+      }
+    },
+    {
+      "id": "cinestill_800t",
+      "name": "CineStill 800T",
+      "type": "negative",
+      "use": "cine",
+      "antihalation": "no",
+      "paper": "kodak_portra_endura",
+      "granularity": 5.7,
+      "grainArea": 0.10502,
+      "referenceXy": [
+        0.450733,
+        0.40805
+      ],
+      "filters": {
+        "kodak_portra_endura": [
+          0.0,
+          29.2977,
+          35.3955
+        ],
+        "kodak_endura_premier": [
+          0.0,
+          42.8574,
+          49.2567
+        ],
+        "kodak_supra_endura": [
+          0.0,
+          28.4074,
+          38.4355
+        ],
+        "kodak_ultra_endura": [
+          0.0,
+          37.5967,
+          42.809
+        ],
+        "kodak_ektacolor_edge": [
+          0.0,
+          33.6175,
+          41.7492
+        ],
+        "fujifilm_crystal_archive_typeii": [
+          0.0,
+          41.1323,
+          55.3045
+        ],
+        "kodak_2383": [
+          0.0,
+          44.6135,
+          56.7641
+        ],
+        "kodak_2393": [
+          0.0,
+          53.9497,
+          70.0917
+        ]
+      }
+    },
+    {
+      "id": "fujifilm_xtra_400",
+      "name": "Fujifilm X-Tra 400",
+      "type": "negative",
+      "use": "still",
+      "antihalation": "weak",
+      "paper": "fujifilm_crystal_archive_typeii",
+      "granularity": 4.0,
+      "grainArea": 0.02897,
+      "referenceXy": [
+        0.332432,
+        0.347444
+      ],
+      "filters": {
+        "kodak_portra_endura": [
+          0.0,
+          70.96,
+          85.4122
+        ],
+        "kodak_endura_premier": [
+          0.0,
+          81.8076,
+          95.6164
+        ],
+        "kodak_supra_endura": [
+          0.0,
+          70.1385,
+          88.4665
+        ],
+        "kodak_ultra_endura": [
+          0.0,
+          76.5335,
+          89.2815
+        ],
+        "kodak_ektacolor_edge": [
+          0.0,
+          75.4398,
+          90.6338
+        ],
+        "fujifilm_crystal_archive_typeii": [
+          0.0,
+          85.8505,
+          109.0956
+        ],
+        "kodak_2383": [
+          0.0,
+          81.5349,
+          102.6715
+        ],
+        "kodak_2393": [
+          0.0,
+          92.107,
+          116.0274
+        ]
+      }
+    },
+    {
+      "id": "fujifilm_pro_400h",
+      "name": "Fujifilm Pro 400H",
+      "type": "negative",
+      "use": "still",
+      "antihalation": "strong",
+      "paper": "fujifilm_crystal_archive_typeii",
+      "granularity": 4.0,
+      "grainArea": 0.07547,
+      "referenceXy": [
+        0.332432,
+        0.347444
+      ],
+      "filters": {
+        "kodak_portra_endura": [
+          0.0,
+          33.5383,
+          24.6347
+        ],
+        "kodak_endura_premier": [
+          0.0,
+          42.4614,
+          33.6591
+        ],
+        "kodak_supra_endura": [
+          0.0,
+          32.4916,
+          27.6635
+        ],
+        "kodak_ultra_endura": [
+          0.0,
+          37.4732,
+          27.2546
+        ],
+        "kodak_ektacolor_edge": [
+          0.0,
+          36.8507,
+          29.3216
+        ],
+        "fujifilm_crystal_archive_typeii": [
+          0.0,
+          48.1537,
+          50.7353
+        ],
+        "kodak_2383": [
+          0.0,
+          42.5732,
+          39.9441
+        ],
+        "kodak_2393": [
+          0.0,
+          51.7486,
+          52.7048
+        ]
+      }
+    },
+    {
+      "id": "kodak_portra_160",
+      "name": "Kodak Portra 160",
+      "type": "negative",
+      "use": "still",
+      "antihalation": "strong",
+      "paper": "kodak_portra_endura",
+      "granularity": 3.01,
+      "grainArea": 0.03686,
+      "referenceXy": [
+        0.332432,
+        0.347444
+      ],
+      "filters": {
+        "kodak_portra_endura": [
+          0.0,
+          59.9674,
+          53.2133
+        ],
+        "kodak_endura_premier": [
+          0.0,
+          62.4175,
+          55.317
+        ],
+        "kodak_supra_endura": [
+          0.0,
+          59.0592,
+          56.2398
+        ],
+        "kodak_ultra_endura": [
+          0.0,
+          57.154,
+          48.8638
+        ],
+        "kodak_ektacolor_edge": [
+          0.0,
+          60.9045,
+          55.8526
+        ],
+        "fujifilm_crystal_archive_typeii": [
+          0.0,
+          75.4683,
+          77.6878
+        ],
+        "kodak_2383": [
+          0.0,
+          65.2483,
+          64.0954
+        ],
+        "kodak_2393": [
+          0.0,
+          72.3638,
+          75.7503
+        ]
+      }
+    },
+    {
+      "id": "kodak_portra_800",
+      "name": "Kodak Portra 800",
+      "type": "negative",
+      "use": "still",
+      "antihalation": "strong",
+      "paper": "kodak_portra_endura",
+      "granularity": 5.66,
+      "grainArea": 0.1185,
+      "referenceXy": [
+        0.332432,
+        0.347444
+      ],
+      "filters": {
+        "kodak_portra_endura": [
+          0.0,
+          65.888,
+          66.0834
+        ],
+        "kodak_endura_premier": [
+          0.0,
+          68.1464,
+          67.7665
+        ],
+        "kodak_supra_endura": [
+          0.0,
+          65.0322,
+          69.1185
+        ],
+        "kodak_ultra_endura": [
+          0.0,
+          62.8205,
+          61.3352
+        ],
+        "kodak_ektacolor_edge": [
+          0.0,
+          66.855,
+          68.1639
+        ],
+        "fujifilm_crystal_archive_typeii": [
+          0.0,
+          81.6272,
+          91.0683
+        ],
+        "kodak_2383": [
+          0.0,
+          70.8948,
+          74.4032
+        ],
+        "kodak_2393": [
+          0.0,
+          77.934,
+          85.0059
+        ]
+      }
+    },
+    {
+      "id": "kodak_portra_800_push1",
+      "name": "Kodak Portra 800 (Push 1)",
+      "type": "negative",
+      "use": "still",
+      "antihalation": "strong",
+      "paper": "kodak_portra_endura",
+      "granularity": 6.51,
+      "grainArea": 0.11425,
+      "referenceXy": [
+        0.332432,
+        0.347444
+      ],
+      "filters": {
+        "kodak_portra_endura": [
+          0.0,
+          66.0606,
+          68.0395
+        ],
+        "kodak_endura_premier": [
+          0.0,
+          68.356,
+          69.7718
+        ],
+        "kodak_supra_endura": [
+          0.0,
+          65.2159,
+          71.0751
+        ],
+        "kodak_ultra_endura": [
+          0.0,
+          63.0171,
+          63.3418
+        ],
+        "kodak_ektacolor_edge": [
+          0.0,
+          67.0338,
+          70.1738
+        ],
+        "fujifilm_crystal_archive_typeii": [
+          0.0,
+          81.8848,
+          92.8316
+        ],
+        "kodak_2383": [
+          0.0,
+          71.1687,
+          76.5377
+        ],
+        "kodak_2393": [
+          0.0,
+          78.2043,
+          87.1883
+        ]
+      }
+    },
+    {
+      "id": "kodak_portra_800_push2",
+      "name": "Kodak Portra 800 (Push 2)",
+      "type": "negative",
+      "use": "still",
+      "antihalation": "strong",
+      "paper": "kodak_portra_endura",
+      "granularity": 7.35,
+      "grainArea": 0.12117,
+      "referenceXy": [
+        0.332432,
+        0.347444
+      ],
+      "filters": {
+        "kodak_portra_endura": [
+          0.0,
+          66.2804,
+          69.5911
+        ],
+        "kodak_endura_premier": [
+          0.0,
+          68.5962,
+          71.3518
+        ],
+        "kodak_supra_endura": [
+          0.0,
+          65.4446,
+          72.6272
+        ],
+        "kodak_ultra_endura": [
+          0.0,
+          63.2476,
+          64.9235
+        ],
+        "kodak_ektacolor_edge": [
+          0.0,
+          67.2594,
+          71.7661
+        ],
+        "fujifilm_crystal_archive_typeii": [
+          0.0,
+          82.171,
+          94.2312
+        ],
+        "kodak_2383": [
+          0.0,
+          71.4337,
+          78.2134
+        ],
+        "kodak_2393": [
+          0.0,
+          78.4658,
+          88.8955
+        ]
+      }
+    },
+    {
+      "id": "kodak_ultramax_400",
+      "name": "Kodak Ultramax 400",
+      "type": "negative",
+      "use": "still",
+      "antihalation": "weak",
+      "paper": "kodak_portra_endura",
+      "granularity": 5.31,
+      "grainArea": 0.11067,
+      "referenceXy": [
+        0.332432,
+        0.347444
+      ],
+      "filters": {
+        "kodak_portra_endura": [
+          0.0,
+          58.6626,
+          59.1705
+        ],
+        "kodak_endura_premier": [
+          0.0,
+          62.3892,
+          62.3951
+        ],
+        "kodak_supra_endura": [
+          0.0,
+          57.7771,
+          62.2017
+        ],
+        "kodak_ultra_endura": [
+          0.0,
+          57.1445,
+          55.9982
+        ],
+        "kodak_ektacolor_edge": [
+          0.0,
+          60.1502,
+          61.8012
+        ],
+        "fujifilm_crystal_archive_typeii": [
+          0.0,
+          74.9456,
+          85.0987
+        ],
+        "kodak_2383": [
+          0.0,
+          65.1023,
+          68.735
+        ],
+        "kodak_2393": [
+          0.0,
+          72.9796,
+          80.2593
+        ]
+      }
+    },
+    {
+      "id": "kodak_ektachrome_100",
+      "name": "Kodak Ektachrome 100",
+      "type": "positive",
+      "use": "still",
+      "antihalation": "strong",
+      "paper": null,
+      "granularity": 8.0,
+      "grainArea": 0.05431,
+      "referenceXy": [
+        0.332432,
+        0.347444
+      ],
+      "filters": {}
+    },
+    {
+      "id": "kodak_kodachrome_64",
+      "name": "Kodak Kodachrome 64",
+      "type": "positive",
+      "use": "still",
+      "antihalation": "weak",
+      "paper": null,
+      "granularity": 10.0,
+      "grainArea": 0.08338,
+      "referenceXy": [
+        0.332432,
+        0.347444
+      ],
+      "filters": {}
+    },
+    {
+      "id": "fujifilm_velvia_100",
+      "name": "Fujifilm Velvia 100",
+      "type": "positive",
+      "use": "still",
+      "antihalation": "strong",
+      "paper": null,
+      "granularity": 8.0,
+      "grainArea": 0.0613,
+      "referenceXy": [
+        0.332432,
+        0.347444
+      ],
+      "filters": {}
+    },
+    {
+      "id": "kodak_vision3_50d",
+      "name": "Kodak Vision3 50D",
+      "type": "negative",
+      "use": "cine",
+      "antihalation": "strong",
+      "paper": "kodak_2383",
+      "granularity": 2.6,
+      "grainArea": 0.02701,
+      "referenceXy": [
+        0.332432,
+        0.347444
+      ],
+      "filters": {
+        "kodak_portra_endura": [
+          0.0,
+          35.7904,
+          37.1855
+        ],
+        "kodak_endura_premier": [
+          0.0,
+          48.851,
+          50.428
+        ],
+        "kodak_supra_endura": [
+          0.0,
+          34.8551,
+          40.2228
+        ],
+        "kodak_ultra_endura": [
+          0.0,
+          43.64,
+          43.9934
+        ],
+        "kodak_ektacolor_edge": [
+          0.0,
+          40.0464,
+          43.1108
+        ],
+        "fujifilm_crystal_archive_typeii": [
+          0.0,
+          47.5609,
+          58.3406
+        ],
+        "kodak_2383": [
+          0.0,
+          50.57,
+          57.6186
+        ],
+        "kodak_2393": [
+          0.0,
+          60.1526,
+          70.856
+        ]
+      }
+    },
+    {
+      "id": "kodak_vision3_250d",
+      "name": "Kodak Vision3 250D",
+      "type": "negative",
+      "use": "cine",
+      "antihalation": "strong",
+      "paper": "kodak_2383",
+      "granularity": 3.8,
+      "grainArea": 0.03999,
+      "referenceXy": [
+        0.332432,
+        0.347444
+      ],
+      "filters": {
+        "kodak_portra_endura": [
+          0.0,
+          35.9271,
+          33.4045
+        ],
+        "kodak_endura_premier": [
+          0.0,
+          49.2607,
+          47.0154
+        ],
+        "kodak_supra_endura": [
+          0.0,
+          34.9887,
+          36.4434
+        ],
+        "kodak_ultra_endura": [
+          0.0,
+          44.0375,
+          40.5678
+        ],
+        "kodak_ektacolor_edge": [
+          0.0,
+          40.2614,
+          39.5898
+        ],
+        "fujifilm_crystal_archive_typeii": [
+          0.0,
+          47.4433,
+          54.1981
+        ],
+        "kodak_2383": [
+          0.0,
+          50.7547,
+          54.4769
+        ],
+        "kodak_2393": [
+          0.0,
+          60.2935,
+          67.7813
+        ]
+      }
+    },
+    {
+      "id": "kodak_vision3_200t",
+      "name": "Kodak Vision3 200T",
+      "type": "negative",
+      "use": "cine",
+      "antihalation": "strong",
+      "paper": "kodak_2383",
+      "granularity": 3.6,
+      "grainArea": 0.05167,
+      "referenceXy": [
+        0.450733,
+        0.40805
+      ],
+      "filters": {
+        "kodak_portra_endura": [
+          0.0,
+          29.9148,
+          33.2371
+        ],
+        "kodak_endura_premier": [
+          0.0,
+          43.2646,
+          46.9225
+        ],
+        "kodak_supra_endura": [
+          0.0,
+          29.0061,
+          36.2747
+        ],
+        "kodak_ultra_endura": [
+          0.0,
+          38.0126,
+          40.4705
+        ],
+        "kodak_ektacolor_edge": [
+          0.0,
+          34.1627,
+          39.5726
+        ],
+        "fujifilm_crystal_archive_typeii": [
+          0.0,
+          41.7227,
+          53.3319
+        ],
+        "kodak_2383": [
+          0.0,
+          45.0276,
+          54.7792
+        ],
+        "kodak_2393": [
+          0.0,
+          54.3239,
+          68.2145
+        ]
+      }
+    },
+    {
+      "id": "kodak_vision3_500t",
+      "name": "Kodak Vision3 500T",
+      "type": "negative",
+      "use": "cine",
+      "antihalation": "strong",
+      "paper": "kodak_2383",
+      "granularity": 5.0,
+      "grainArea": 0.08081,
+      "referenceXy": [
+        0.450733,
+        0.40805
+      ],
+      "filters": {
+        "kodak_portra_endura": [
+          0.0,
+          29.2977,
+          35.3955
+        ],
+        "kodak_endura_premier": [
+          0.0,
+          42.8574,
+          49.2567
+        ],
+        "kodak_supra_endura": [
+          0.0,
+          28.4074,
+          38.4355
+        ],
+        "kodak_ultra_endura": [
+          0.0,
+          37.5967,
+          42.809
+        ],
+        "kodak_ektacolor_edge": [
+          0.0,
+          33.6175,
+          41.7492
+        ],
+        "fujifilm_crystal_archive_typeii": [
+          0.0,
+          41.1323,
+          55.3045
+        ],
+        "kodak_2383": [
+          0.0,
+          44.6135,
+          56.7641
+        ],
+        "kodak_2393": [
+          0.0,
+          53.9497,
+          70.0917
+        ]
+      }
+    },
+    {
+      "id": "kodak_verita_200d",
+      "name": "Kodak Verita 200D",
+      "type": "negative",
+      "use": "cine",
+      "antihalation": "strong",
+      "paper": "kodak_2383",
+      "granularity": 3.8,
+      "grainArea": 0.05786,
+      "referenceXy": [
+        0.332432,
+        0.347444
+      ],
+      "filters": {
+        "kodak_portra_endura": [
+          0.0,
+          63.3103,
+          67.159
+        ],
+        "kodak_endura_premier": [
+          0.0,
+          64.8001,
+          68.217
+        ],
+        "kodak_supra_endura": [
+          0.0,
+          62.5239,
+          70.1999
+        ],
+        "kodak_ultra_endura": [
+          0.0,
+          59.4196,
+          61.8041
+        ],
+        "kodak_ektacolor_edge": [
+          0.0,
+          63.9561,
+          69.555
+        ],
+        "fujifilm_crystal_archive_typeii": [
+          0.0,
+          79.7945,
+          90.5007
+        ],
+        "kodak_2383": [
+          0.0,
+          67.0596,
+          75.5849
+        ],
+        "kodak_2393": [
+          0.0,
+          72.9536,
+          85.8304
+        ]
+      }
+    }
+  ]
+}

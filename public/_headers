@@ -1,0 +1,19 @@
+# Applied by Cloudflare Workers static assets.
+#
+# connect-src has no other origin, so the browser itself blocks any attempt to send a photo away.
+# 'wasm-unsafe-eval' lets the RAW and HEIC decoders (WebAssembly) start; it does not allow eval().
+/*
+  Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+  Referrer-Policy: no-referrer
+  X-Content-Type-Options: nosniff
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()
+
+# File names here change with their content, so they can be kept forever.
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+
+/stocks/*
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+
+/samples/*
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800

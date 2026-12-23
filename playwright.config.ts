@@ -1,0 +1,40 @@
+import { defineConfig, devices } from "@playwright/test";
+
+// On WSL, an unused IPv4 port hangs instead of refusing the connection, so the servers use IPv6.
+const HARNESS = "http://[::1]:5198";
+const APP = "http://[::1]:4198";
+// Software rendering works on every machine, also on servers without a graphics card.
+const args = ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"];
+
+export default defineConfig({
+  testDir: "tests/e2e",
+  workers: 1,
+  timeout: 60_000,
+  reporter: [["list"]],
+  use: { launchOptions: { args }, trace: "retain-on-failure" },
+  projects: [
+    {
+      name: "engine",
+      testMatch: "engine.spec.ts",
+      use: { ...devices["Desktop Chrome"], baseURL: HARNESS },
+    },
+    {
+      name: "desktop",
+      testMatch: "app.spec.ts",
+      use: { ...devices["Desktop Chrome"], baseURL: APP },
+    },
+    { name: "phone", testMatch: "phone.spec.ts", use: { ...devices["Pixel 7"], baseURL: APP } },
+  ],
+  webServer: [
+    {
+      command: "npx vite --port 5198 --strictPort --host ::1",
+      url: `${HARNESS}/tests/e2e/harness.html`,
+      reuseExistingServer: true,
+    },
+    {
+      command: "npx vite preview --port 4198 --strictPort --host ::1",
+      url: APP,
+      reuseExistingServer: true,
+    },
+  ],
+});
