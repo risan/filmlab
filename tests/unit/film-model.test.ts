@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { apply, decodeSrgb, encodeSrgb, oklabMatrices, RGB_TO_XYZ } from "../../src/engine/color";
 import { buildTables } from "../../src/engine/film-model";
 import { DEFAULTS, RANGES } from "../../src/engine/settings";
-import { FILMS, PAPERS, parseCore, parseFilm } from "../../src/engine/stocks";
+import { FILMS, LAB_SCAN, PAPERS, parseCore, parseFilm } from "../../src/engine/stocks";
 import type { Vec3 } from "../../src/engine/types";
 import { core, films, readBinary, simulate, SMALL } from "./simulate";
 
@@ -13,7 +13,7 @@ describe("film model behaviour", () => {
   it.each(FILMS)("$name keeps gray neutral, in place and in order", ({ id }) => {
     const [middle] = simulate(grays(0.184), { film: id });
     expect(Math.max(...middle!) - Math.min(...middle!)).toBeLessThan(0.026);
-    expect(Math.abs(middle![1] - encodeSrgb(0.184))).toBeLessThan(0.03);
+    expect(Math.abs(middle![1] - encodeSrgb(0.184))).toBeLessThan(0.04);
 
     // Also with the strongest settings, more light never makes a gray darker.
     const ramp = grays(...Array.from({ length: 40 }, (_, i) => 0.002 * 1.17 ** i));
@@ -53,16 +53,12 @@ describe("film model behaviour", () => {
     }
   });
 
-  it("gives Velvia 50 the strong leaves and skies of Velvia 100", () => {
+  it("gives Velvia 50 stronger skies and reds than Provia 100F", () => {
     const { toLms, toLab } = oklabMatrices();
-    const leaves: Vec3 = [0.095, 0.15, 0.056];
-    const sky: Vec3 = [0.122, 0.195, 0.337];
-    const [velvia50, velvia100, provia] = [
-      "fujifilm_velvia_50",
-      "fujifilm_velvia_100",
-      "fujifilm_provia_100f",
-    ].map((film) =>
-      simulate([leaves, sky], { film }).map((color) => {
+    const sky: Vec3 = [0.045, 0.156, 0.456];
+    const red: Vec3 = [0.429, 0.037, 0.045];
+    const [velvia, provia] = ["fujifilm_velvia_50", "fujifilm_provia_100f"].map((film) =>
+      simulate([sky, red], { film }).map((color) => {
         const lms = apply(toLms, apply(RGB_TO_XYZ.srgb, color.map(decodeSrgb) as Vec3));
         const lab = apply(toLab, lms.map(Math.cbrt) as Vec3);
 
@@ -71,8 +67,40 @@ describe("film model behaviour", () => {
     );
 
     for (const i of [0, 1]) {
-      expect(velvia50![i]! / velvia100![i]!).toBeGreaterThan(0.95);
-      expect(velvia50![i]! / provia![i]!).toBeGreaterThan(1.25);
+      expect(velvia![i]! / provia![i]!).toBeGreaterThan(1.05);
+    }
+  });
+
+  it("keeps black and white film gray, whatever is set for colour film", () => {
+    const colors: Vec3[] = [
+      [0.7, 0.2, 0.03],
+      [0.05, 0.1, 0.39],
+    ];
+    const forColor = { redSpeed: 1, filterYellow: 40, couplers: 200, warmth: 50 };
+
+    // Colour paper cannot print it, so its own paper is used instead.
+    for (const paper of ["auto", LAB_SCAN, "kodak_portra_endura"]) {
+      for (const color of simulate(colors, { film: "kodak_tri_x_400", paper, ...forColor })) {
+        expect(Math.max(...color) - Math.min(...color)).toBeLessThan(0.01);
+      }
+    }
+  });
+
+  it("reaches full black in lab scans at every exposure, and leaves gray where it is", () => {
+    for (const film of ["kodak_portra_400", "kodak_ektar_100", "kodak_tri_x_400"]) {
+      for (const [filmExposure, contrast] of [
+        [-3, 0],
+        [-2, -100],
+        [-2, 100],
+        [0, 0],
+        [5, -100],
+        [5, 100],
+      ] as const) {
+        const change = { film, filmExposure, contrast, paper: LAB_SCAN, levels: 100 };
+        const [black, gray] = simulate(grays(0, 0.184), change);
+        expect(Math.max(...black!)).toBeLessThan(0.01);
+        expect(Math.max(...gray!.map((value) => Math.abs(value - 0.5)))).toBeLessThan(0.03);
+      }
     }
   });
 

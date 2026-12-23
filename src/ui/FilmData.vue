@@ -58,10 +58,14 @@ const exposures = curveSamples.map(
   (i) => LOG_EXPOSURE_MIN + ((LOG_EXPOSURE_MAX - LOG_EXPOSURE_MIN) * i) / (CURVE_SIZE - 1),
 );
 
+/** Black and white film has one layer. The engine holds it as three equal ones. */
 const layers = (
   values: (layer: number) => (number | null)[],
   names = LAYERS.map((layer) => layer.name),
-): Series[] => LAYERS.map((layer, k) => ({ ...layer, name: names[k]!, values: values(k) }));
+): Series[] =>
+  film.value?.info.mono
+    ? [{ name: "Film", color: "var(--ink)", values: values(0) }]
+    : LAYERS.map((layer, k) => ({ ...layer, name: names[k]!, values: values(k) }));
 
 const response = computed(() => {
   if (!film.value) {
@@ -98,7 +102,7 @@ const dyes = computed(() => {
   <div v-else-if="film" class="charts">
     <CurveChart
       title="Characteristic curves"
-      :about="`How dark each layer of ${filmCard(film.info.id).name} gets with more light. Zero is middle gray.`"
+      :about="`How dark ${film.info.mono ? '' : 'each layer of '}${filmCard(film.info.id).name} gets with more light. Zero is middle gray.`"
       :x="exposures"
       :series="response"
       x-label="Log exposure"
@@ -107,7 +111,7 @@ const dyes = computed(() => {
     />
     <CurveChart
       title="Spectral sensitivity"
-      about="Which colours of light each layer reacts to, on a log scale."
+      :about="`Which colours of light ${film.info.mono ? 'the film' : 'each layer'} reacts to, on a log scale. Zero is the strongest reaction.`"
       :x="wavelengths"
       :series="sensitivity"
       x-label="Wavelength (nm)"
@@ -115,6 +119,7 @@ const dyes = computed(() => {
       :x-ticks="[400, 500, 600, 700]"
     />
     <CurveChart
+      v-if="!film.info.mono"
       title="Dyes"
       about="Which light each dye in the developed film absorbs."
       :x="wavelengths"

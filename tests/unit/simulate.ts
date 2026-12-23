@@ -3,16 +3,18 @@ import { apply } from "../../src/engine/color";
 import {
   buildTables,
   couplerMatrix,
-  developLayers,
-  exposeLayers,
+  densityMaximum,
   filmCurves,
   filmGamma,
   layerExposure,
+  sampleCurve,
+  type FilmCurves,
   sceneMatrix,
+  usedSettings,
 } from "../../src/engine/film-model";
 import { DEFAULTS, type Settings } from "../../src/engine/settings";
-import { FILMS, parseCore, parseFilm, STOCK_VERSION } from "../../src/engine/stocks";
-import type { Tables, Vec3 } from "../../src/engine/types";
+import { FILMS, parseCore, parseFilm, STOCK_VERSION, TC_SIZE } from "../../src/engine/stocks";
+import type { FilmData, Mat3, Tables, Vec3 } from "../../src/engine/types";
 
 export const core = parseCore(readBinary("core"));
 export const films = new Map(FILMS.map((film) => [film.id, parseFilm(film, readBinary(film.id))]));
@@ -23,6 +25,57 @@ export function readBinary(name: string): ArrayBuffer {
   const file = readFileSync(`public/stocks/${STOCK_VERSION}/${name}.bin`);
 
   return file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength) as ArrayBuffer;
+}
+
+function halfToFloat(half: number): number {
+  const exponent = (half >> 10) & 0x1f;
+  const fraction = half & 0x3ff;
+  const sign = half & 0x8000 ? -1 : 1;
+
+  if (exponent === 0) {
+    return sign * 2 ** -14 * (fraction / 1024);
+  }
+
+  return exponent === 31 ? sign * Infinity : sign * 2 ** (exponent - 15) * (1 + fraction / 1024);
+}
+
+/** Exposure of the three layers for one colour in XYZ, as the exposure shader looks it up. */
+function exposeLayers(film: FilmData, xyz: Vec3): Vec3 {
+  const sum = xyz[0] + xyz[1] + xyz[2];
+  const x = xyz[0] / Math.max(sum, 1e-10);
+  const y = xyz[1] / Math.max(sum, 1e-10);
+  const u = Math.min(1, Math.max(0, (1 - x) ** 2)) * (TC_SIZE - 1);
+  const v = Math.min(1, Math.max(0, y / Math.max(1 - x, 1e-10))) * (TC_SIZE - 1);
+  const u0 = Math.min(TC_SIZE - 2, Math.floor(u));
+  const v0 = Math.min(TC_SIZE - 2, Math.floor(v));
+  const at = (i: number, j: number, k: number) =>
+    halfToFloat(film.exposure[(i * TC_SIZE + j) * 3 + k]!);
+  const mix = (k: number) => {
+    const top = at(u0, v0, k) * (1 - (v - v0)) + at(u0, v0 + 1, k) * (v - v0);
+    const bottom = at(u0 + 1, v0, k) * (1 - (v - v0)) + at(u0 + 1, v0 + 1, k) * (v - v0);
+
+    return (top * (1 - (u - u0)) + bottom * (u - u0)) * sum;
+  };
+
+  return [mix(0), mix(1), mix(2)];
+}
+
+/** Film density for one colour, couplers included but without blur or grain. */
+function developLayers(film: FilmData, curves: FilmCurves, matrix: Mat3, exposure: Vec3): Vec3 {
+  const top = densityMaximum(film);
+  const log = exposure.map((value) => Math.log10(Math.max(value, 0) + 1e-10)) as Vec3;
+  const silver = log.map((value, k) => {
+    const density = sampleCurve(curves.final, value, k);
+
+    return film.info.type === "positive" ? top[k]! - density : density;
+  });
+
+  return log.map((value, k) => {
+    const inhibition =
+      silver[0]! * matrix[k]! + silver[1]! * matrix[3 + k]! + silver[2]! * matrix[6 + k]!;
+
+    return sampleCurve(curves.uninhibited, value - inhibition, k);
+  }) as Vec3;
 }
 
 function lookup(tables: Tables, density: Vec3): Vec3 {
@@ -48,12 +101,12 @@ function lookup(tables: Tables, density: Vec3): Vec3 {
 }
 
 export function simulate(colors: Vec3[], change: Partial<Settings>, size = SMALL): Vec3[] {
-  const settings = { ...DEFAULTS, ...change };
+  const settings = usedSettings({ ...DEFAULTS, ...change });
   const film = films.get(settings.film)!;
   const matrix = couplerMatrix(film, settings);
   const curves = filmCurves(film, matrix, filmGamma(film.info, settings));
   const tables = buildTables(film, core, settings, size);
-  const toXyz = sceneMatrix("srgb", film.info, settings);
+  const toXyz = sceneMatrix("srgb", settings);
   const ev = layerExposure(settings, tables.grayOffsetEv);
 
   return colors.map((color) => {

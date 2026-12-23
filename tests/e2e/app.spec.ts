@@ -56,6 +56,26 @@ test("starts with samples, changes film, and talks to no other server", async ({
   expect(watch.problems).toEqual([]);
 });
 
+test("finds films by kind, and follows the film when it changes", async ({ page }) => {
+  await openApp(page);
+  const kind = (name: string) => page.getByRole("button", { name, exact: true });
+  await kind("Black and white").click();
+  await page.getByRole("button", { name: "Tri-X 400" }).click();
+  await expect
+    .poll(async () => {
+      const color = await colorAt(page, 0.7, 0.2);
+
+      return Math.max(...color) - Math.min(...color);
+    })
+    .toBeLessThan(3);
+  await expect(page.getByRole("slider", { name: "Saturation" })).toBeHidden();
+  // Portra is not a black and white film, so the list moves on to its own kind.
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(kind("Colour negative")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator(".film[aria-pressed=true]")).toContainText("Portra 400");
+  await expect(page.getByRole("slider", { name: "Saturation" })).toBeVisible();
+});
+
 test("compares by slider, side by side, and by holding a button", async ({ page }) => {
   await openApp(page);
   await addPhotos(page, "rotated.jpg");
@@ -292,12 +312,12 @@ test("the pro panel changes the picture and shows the film's curves", async ({ p
   await page.getByRole("button", { name: "Result only" }).click();
   const before = await colorAt(page, 0.5, 0.75);
   await page.getByRole("tab", { name: "Pro" }).click();
-  await page.getByText("Print", { exact: true }).click();
+  await page.getByText("Scan or print", { exact: true }).click();
   await setSlider(page, "Yellow filter", "30");
   await expect
     .poll(async () => difference(await colorAt(page, 0.5, 0.75), before))
     .toBeGreaterThan(8);
-  await page.getByLabel("Paper").selectOption({ label: "Kodak Vision 2383" });
+  await page.getByLabel("Scan or paper").selectOption({ label: "Kodak Vision 2383" });
   await page.getByText("Film data", { exact: true }).click();
   const chart = page.getByRole("img", { name: /^Characteristic curves/ });
   await expect(chart).toBeVisible();

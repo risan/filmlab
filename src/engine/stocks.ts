@@ -11,7 +11,12 @@ export const EXPOSURE_STEPS = 256;
 export const FILMS = manifest.films as unknown as FilmInfo[];
 export const PAPERS = manifest.papers as PaperInfo[];
 export const FILM_IDS: ReadonlySet<string> = new Set(FILMS.map((film) => film.id));
-export const PAPER_IDS: ReadonlySet<string> = new Set(PAPERS.map((paper) => paper.id));
+/** Stands in for a paper when the negative is scanned by a photo lab and never printed. */
+export const LAB_SCAN = "lab_scan";
+export const PAPER_IDS: ReadonlySet<string> = new Set([
+  LAB_SCAN,
+  ...PAPERS.map((paper) => paper.id),
+]);
 
 const filmsById = new Map(FILMS.map((film) => [film.id, film]));
 

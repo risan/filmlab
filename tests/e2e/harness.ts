@@ -12,10 +12,12 @@ interface Area {
   height: number;
 }
 
-interface Measured {
+export interface Measured {
   mean: Rgb;
   /** Standard deviation. */
   noise: Rgb;
+  /** The same for the difference between red and blue: zero when the noise has no colour. */
+  colorNoise: number;
 }
 
 const engine = new Engine(document.querySelector("canvas")!);
@@ -90,6 +92,8 @@ const harness = {
     const { data, width: stride } = current!;
     const sum = [0, 0, 0];
     const squares = [0, 0, 0];
+    let apart = 0;
+    let apartSquares = 0;
 
     for (let row = y; row < y + height; row++) {
       for (let column = x; column < x + width; column++) {
@@ -98,6 +102,11 @@ const harness = {
           sum[k]! += value;
           squares[k]! += value * value;
         }
+
+        const difference =
+          data[(row * stride + column) * 4]! - data[(row * stride + column) * 4 + 2]!;
+        apart += difference;
+        apartSquares += difference * difference;
       }
     }
 
@@ -109,6 +118,7 @@ const harness = {
       noise: squares.map((value, k) =>
         Math.sqrt(Math.max(0, value / count - mean[k]! ** 2)),
       ) as Rgb,
+      colorNoise: Math.sqrt(Math.max(0, apartSquares / count - (apart / count) ** 2)),
     };
   },
 

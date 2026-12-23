@@ -1,11 +1,13 @@
 # Film Lab
 
 Turns phone photos into film photos, in the browser. It simulates what film does with light, using the
-numbers that Kodak and Fujifilm publish. No photo ever leaves the device.
+numbers that the film makers publish. No photo ever leaves the device.
 
 **Try it: [filmlab.risanb.com](https://filmlab.risanb.com)**
 
-- 22 films, including Portra 400, Gold 200, C200, Velvia 50, Provia 100F, Ektar 100 and CineStill 800T
+- 53 films: colour negative (Portra 400, Gold 200, Ektar 100, CineStill 800T), slide (Velvia 50, Provia 100F,
+  Kodachrome 64), black and white (Tri-X 400, HP5 Plus) and cinema (Vision3 500T)
+- Negatives scanned by a photo lab, or printed on one of 9 papers
 - Opens JPEG, HEIC, WebP, PNG, AVIF and RAW (DNG, Apple ProRAW, CR3, NEF, ARW, RAF and more)
 - Compare by slider, side by side, or by holding a button; edit and save many photos at once
 - Simple sliders, a pro panel with every step of the process, and presets that can be shared as files
@@ -50,39 +52,45 @@ shaders in `src/engine/gl/` apply them to every pixel.
 3. **Spread and halation.** Light scatters in the film and bounces off its back. Both happen before development.
 4. **Development.** Characteristic curves turn exposure into dye density. Dye couplers let layers hold back each other.
 5. **Grain.** Random density with the granularity of each film, measured in micrometres, so it fits every image size.
-6. **Print and scan.** Negatives are printed on simulated photo paper with enlarger filters. Slides are viewed directly.
+   Fine grain is shared by the three layers, and only coarse blotches have a colour, as in real scans.
+6. **Scan or print.** A lab scanner reads the negative with narrow red, green and blue light. Or the negative is printed
+   on simulated photo paper with enlarger filters. Slides are viewed directly.
 
-Steps 2 to 4 and 6 follow [spektrafilm](https://github.com/andreavolpato/spektrafilm) by Andrea Volpato. The tests
-compare both: colours differ by less than 0.4 of 255 on average.
+Steps 2 to 4 and the print follow [spektrafilm](https://github.com/andreavolpato/spektrafilm) by Andrea Volpato. The
+tests compare both: colours differ by 0.3 of 255 on average.
 
 ### What is measured and what is estimated
 
-| Part                         | Source                                                                                                                       |
-| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| Curves, sensitivity and dyes | Published data sheets, processed by spektrafilm                                                                              |
-| Velvia 50                    | Curves, sensitivity and dyes read from the graphs in Fujifilm's data sheet (`tools/digitize_velvia50.py`)                    |
-| Couplers                     | Never published. spektrafilm's author set them by eye; for Velvia 50 they are raised until skies and leaves match Velvia 100 |
-| CineStill 800T               | No data is published. Kodak Vision3 500T without its backing layer; glow and development by eye                              |
-| Grain                        | RMS granularity (Fujifilm, slides) or Print Grain Index (Kodak); cinema films are estimates                                  |
-| Undoing the phone's contrast | A typical camera curve; the real one differs per phone and photo                                                             |
+| Part                          | Source                                                                                                                                                                                                                                                         |
+| ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Curves, sensitivity and dyes  | Published data sheets, processed by spektrafilm, Negs and Fotufilm                                                                                                                                                                                             |
+| Velvia 50, T-MAX 400, Fomapan | Read from the graphs in the makers' data sheets (`tools/digitize_*.py`)                                                                                                                                                                                        |
+| Lab scan                      | Fitted to [scans of a colour chart](https://discuss.pixls.us/t/spectral-film-simulations-from-scratch/48209/898) on Portra 400, made on a Noritsu at three exposures; average error 4 ΔE once the lab's brightness and colour balance of each scan are matched |
+| Couplers                      | Never published. Portra 400 comes closest to real prints and scans at 60 % of spektrafilm's values, so all colour negatives use that. Velvia 50 is fitted, so that it is a little stronger than Provia, as in scans of the same scene                          |
+| CineStill 800T                | No data is published. Kodak Vision3 500T without its backing layer and with more contrast; the size of the glow is measured in photos, its strength is set by eye                                                                                              |
+| Grain                         | RMS granularity or Print Grain Index from the data sheets; for Portra 400NC, 400VC, Lomography 100, Phoenix 200, CineStill 400D and Eterna an estimate. Its strength in a scan is measured on Portra 400                                                       |
+| Fomapan sensitivity           | The graph in the data sheet has no scale, so its height is an estimate                                                                                                                                                                                         |
+| Undoing the phone's contrast  | A typical camera curve; the real one differs per phone and photo                                                                                                                                                                                               |
 
 ### Film data
 
-`public/stocks/` is generated. To rebuild it, install spektrafilm and run the scripts in `tools/`:
+`public/stocks/` is generated. To rebuild it, install the `experimental` branch of spektrafilm (commit 28bf883), get a
+copy of [Negs](https://github.com/noahhaasis/negs) (commit 2e24950), and run the scripts in `tools/`:
 
 ```sh
 python tools/make_profiles.py
-python tools/export_web_data.py
-python tools/export_web_data.py --reference   # reference colours for the tests
-python tools/make_fixtures.py                 # test photos
+python tools/export_web_data.py <negs>/data
+python tools/export_web_data.py <negs>/data --reference   # reference colours for the tests
+python tools/make_fixtures.py                             # test photos
 ```
 
 ## Licences
 
 - Code: GPL-3.0-or-later. It is derived from spektrafilm (GPL-3.0).
-- Film data in `public/stocks/`, `src/engine/data/` and `tools/data/`: CC BY-SA 4.0, see `public/stocks/LICENSE.txt`.
+- Film data in `public/stocks/`, `src/engine/data/` and `tools/data/`: CC BY-SA 4.0. `public/film-data-license.txt` says who
+  made which film.
 - Libraries keep their own licences. `licenses/` holds those of the code inside the WebAssembly files.
 - Sample photos in `public/samples/`: CC0, from Wikimedia Commons (`Another look at Darwin While Driving into Town.jpg`,
   `Séjour à Singapour, Wikimania 2023. 20.jpg`, `Flower Mix.jpg`), made smaller.
 
-Film names are trademarks of their owners. This project is not connected to Kodak, Fujifilm or CineStill.
+Film names are trademarks of their owners. This project is not connected to any film maker.

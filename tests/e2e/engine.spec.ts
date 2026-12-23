@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
-import type {} from "./harness";
+import type { Measured } from "./harness";
 
 type Rgb = [number, number, number];
 
@@ -44,22 +44,23 @@ test("the graphics card gives the same colours as spektrafilm", async ({ page })
       ({ color }) => `rgb(${color.map((value) => Math.round(encode(value))).join(" ")})`,
     );
     const measured = await page.evaluate(
-      async ([id, list]) => {
+      async ([id, paper, list]) => {
         const { harness } = window;
         const file = await harness.paint(
           list.length * 16,
           16,
           list.map((color, i) => ({ x: i * 16, y: 0, width: 16, height: 16, color })),
         );
-        // The reference treats CineStill like the cinema film it is made from, so undo what we add to it.
-        const plain = id === "cinestill_800t" ? { development: 100 / 1.1, lights: -3 } : {};
-        await harness.develop(file, { ...harness.FLAT, film: id, levels: 0, flatten: 0, ...plain });
+        // Takes back the extra light that lamps get on CineStill. The reference has none.
+        const lights = id === "cinestill_800t" ? -2 : 0;
+        const plain = { ...harness.FLAT, levels: 0, flatten: 0, lights };
+        await harness.develop(file, { ...plain, film: id, paper: paper ?? "auto" });
 
         return list.map(
           (_, i) => harness.measure({ x: i * 16 + 4, y: 4, width: 8, height: 8 }).mean,
         );
       },
-      [film, colors] as const,
+      [film, expected.paper, colors] as const,
     );
     const errors = usable.map(({ index }, i) =>
       distance(measured[i]!, expected.srgb[index]!.map((value) => value * 255) as Rgb),
@@ -172,11 +173,61 @@ test("tiles join without a visible edge", async ({ page }) => {
   for (const [left, right] of result) {
     expect(distance(left, right)).toBeLessThan(2.5);
   }
+});
 
-  const [background] = result.at(-1)!;
-  const glow = result[12]![0];
-  expect(glow[0] - background[0], "red glow around the lamp").toBeGreaterThan(20);
-  expect(glow[0], "the glow is red").toBeGreaterThan(glow[2] + 20);
+test("film without a backing layer glows in a red ring", async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const { harness } = window;
+    // One pixel is 17.6 micrometres on the film, and the lamp is 0.14 mm wide.
+    const file = await harness.paint(2048, 400, [
+      { x: 0, y: 0, width: 2048, height: 400, color: "rgb(40 40 40)" },
+      { x: 1020, y: 196, width: 8, height: 8, color: "white" },
+    ]);
+    const measure = async (film: string) => {
+      await harness.develop(file, { film, paper: "lab_scan", grain: 0, halation: 300, lights: 2 });
+      const at = (x: number) => harness.measure({ x: 1024 + x, y: 198, width: 2, height: 4 }).mean;
+
+      return { near: at(7), ring: at(13), far: at(45) };
+    };
+
+    return {
+      cinestill800: await measure("cinestill_800t"),
+      cinestill400: await measure("cinestill_400d"),
+      backed: await measure("kodak_vision3_500t"),
+    };
+  });
+
+  for (const { near, ring, far } of [result.cinestill800, result.cinestill400]) {
+    expect(ring[0], "brighter than closer to the lamp").toBeGreaterThan(near[0] + 5);
+    expect(ring[0], "brighter than far away").toBeGreaterThan(far[0] + 15);
+    expect(ring[0] - far[0], "red").toBeGreaterThan(2 * (ring[2] - far[2]));
+  }
+
+  expect(result.backed.near[0]).toBeGreaterThan(result.backed.ring[0]);
+});
+
+test("black and white film stays gray at every strength", async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const { harness } = window;
+    const file = await harness.paint(400, 100, [
+      { x: 0, y: 0, width: 200, height: 100, color: "rgb(200 60 50)" },
+      { x: 200, y: 0, width: 200, height: 100, color: "rgb(50 80 200)" },
+    ]);
+    const forColor = { saturation: 100, grainColor: 100, halationWarmth: 100, redSpeed: 1 };
+    const seen: Measured[] = [];
+
+    for (const strength of [0, 50, 100]) {
+      await harness.develop(file, { film: "kodak_tri_x_400", strength, ...forColor });
+      seen.push(harness.measure({ x: 0, y: 0, width: 400, height: 100 }));
+    }
+
+    return seen;
+  });
+
+  for (const { mean, colorNoise } of result) {
+    expect(Math.max(...mean) - Math.min(...mean)).toBeLessThan(0.01);
+    expect(colorNoise).toBeLessThan(0.1);
+  }
 });
 
 test("every part of a photo looks the same, wherever the drawing starts", async ({ page }) => {
@@ -283,8 +334,8 @@ test("grain follows the film and the slider, and keeps the brightness", async ({
     const file = await harness.paint(1600, 400, [
       { x: 0, y: 0, width: 1600, height: 400, color: "rgb(118 118 118)" },
     ]);
-    const measure = async (film: string, grain: number, longSide = 0) => {
-      await harness.develop(file, { film, grain }, { longSide });
+    const measure = async (film: string, grain: number, longSide = 0, grainColor = 50) => {
+      await harness.develop(file, { film, grain, grainColor }, { longSide });
 
       return harness.measure({ x: 100, y: 50, width: 600, height: 100 });
     };
@@ -295,6 +346,9 @@ test("grain follows the film and the slider, and keeps the brightness", async ({
       double: await measure("kodak_portra_400", 200),
       ektar: await measure("kodak_ektar_100", 100),
       small: await measure("kodak_portra_400", 100, 800),
+      plain: await measure("cinestill_800t", 100, 0, 0),
+      plainSmall: await measure("cinestill_800t", 100, 800, 0),
+      colored: await measure("cinestill_800t", 100, 0, 100),
     };
   });
   expect(result.none.noise[1]).toBeLessThan(0.7);
@@ -305,6 +359,12 @@ test("grain follows the film and the slider, and keeps the brightness", async ({
     result.portra.noise[1] * 0.85,
   );
   expect(distance(result.portra.mean, result.none.mean)).toBeLessThan(1);
+
+  for (const { noise, colorNoise } of [result.plain, result.plainSmall]) {
+    expect(colorNoise, "grain without colour").toBeLessThan(noise[1] * 0.15);
+  }
+
+  expect(result.colored.colorNoise).toBeGreaterThan(result.colored.noise[1] * 0.5);
 });
 
 test("16-bit TIFF files have the right size and values", async ({ page }) => {

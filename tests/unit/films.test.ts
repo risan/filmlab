@@ -1,0 +1,90 @@
+import { expect, it } from "vitest";
+import { PRO, shownControls } from "../../src/controls";
+import { paperFor, tablesKey, usedSettings } from "../../src/engine/film-model";
+import { tileMargin } from "../../src/engine/gl/renderer";
+import { DEFAULTS, RANGES, type NumericKey } from "../../src/engine/settings";
+import { filmInfo, LAB_SCAN } from "../../src/engine/stocks";
+import { FILM_CARDS, FILM_GROUPS, filmsIn } from "../../src/films";
+
+it("shows every film in one group, with a name and a text of its own", () => {
+  const [, ...kinds] = FILM_GROUPS;
+  expect(kinds.map((kind) => filmsIn(kind).length)).toEqual([24, 11, 10, 8]);
+  expect(
+    kinds
+      .flatMap(filmsIn)
+      .map((film) => film.id)
+      .toSorted(),
+  ).toEqual(FILM_CARDS.map((film) => film.id).toSorted());
+  expect(new Set(FILM_CARDS.map((film) => film.fullName)).size).toBe(FILM_CARDS.length);
+  expect(new Set(FILM_CARDS.map((film) => film.about)).size).toBe(FILM_CARDS.length);
+  expect(new Set(filmsIn("Popular").map((film) => film.id)).size).toBe(12);
+});
+
+it.each([
+  ["kodak_portra_400", LAB_SCAN],
+  ["cinestill_800t", LAB_SCAN],
+  ["kodak_vision3_500t", "kodak_2383"],
+  ["kodak_tri_x_400", "ilford_mgrc_deluxe_grade2"],
+  ["fujifilm_velvia_50", null],
+])("scans or prints %s in its usual way", (film, usual) => {
+  expect(paperFor(filmInfo(film), DEFAULTS)).toBe(usual);
+  // A paper of the other kind, left over from another film.
+  const other = film === "kodak_tri_x_400" ? "kodak_portra_endura" : "ilford_mgrc_deluxe_grade2";
+  expect(paperFor(filmInfo(film), { ...DEFAULTS, paper: other })).toBe(usual);
+});
+
+it("gives hidden sliders no effect and no cost", () => {
+  for (const film of ["kodak_portra_400", "kodak_tri_x_400", "fujifilm_velvia_50"]) {
+    const settings = { ...DEFAULTS, film };
+    const moved = { ...settings };
+    const controls = PRO.flatMap((group) => group.controls);
+    const shown = shownControls(controls, settings);
+
+    for (const { key } of controls.filter((control) => !shown.includes(control))) {
+      moved[key as NumericKey] = RANGES[key].max;
+    }
+
+    const [before, after] = [usedSettings(settings), usedSettings(moved)];
+    expect(moved).not.toEqual(settings);
+    expect(after).toEqual(before);
+    expect(tablesKey(after, 33)).toBe(tablesKey(before, 33));
+  }
+
+  // Black and white film has no couplers, so tiles need no room for their reach.
+  const frame = { frameWidth: 8000, frameHeight: 6000 };
+  const settings = { ...DEFAULTS, film: "kodak_tri_x_400", format: "super16", softness: 0 };
+  expect(tileMargin(usedSettings(settings), frame)).toBe(0);
+});
+
+it("shows only the sliders that do something for the film", () => {
+  const shown = (film: string, paper = DEFAULTS.paper) =>
+    PRO.flatMap((group) => shownControls(group.controls, { ...DEFAULTS, film, paper })).map(
+      (control) => control.key,
+    );
+  const all = shown("kodak_portra_400", "kodak_portra_endura");
+  const missing = (...choice: Parameters<typeof shown>) =>
+    all.filter((key) => !shown(...choice).includes(key));
+
+  expect(all).toHaveLength(PRO.flatMap((group) => group.controls).length);
+  expect(missing("kodak_portra_400", LAB_SCAN)).toEqual(["preflash"]);
+  expect(missing("fujifilm_velvia_50")).toEqual([
+    "shadowContrast",
+    "highlightContrast",
+    "filterCyan",
+    "filterMagenta",
+    "filterYellow",
+    "preflash",
+  ]);
+  expect(missing("kodak_tri_x_400")).toEqual([
+    "redSpeed",
+    "greenSpeed",
+    "blueSpeed",
+    "couplers",
+    "couplerRadius",
+    "filterCyan",
+    "filterMagenta",
+    "filterYellow",
+    "grainColor",
+    "halationWarmth",
+  ]);
+});

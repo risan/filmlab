@@ -6,16 +6,12 @@ export interface FilmInfo {
   id: string;
   name: string;
   type: "negative" | "positive";
+  /** Black and white: the three layers are equal and add up to the silver in the film. */
+  mono: boolean;
   use: "still" | "cine";
   antihalation: "strong" | "weak" | "no";
-  /** Paper the film was made to be printed on. Slide films are scanned directly and have none. */
-  paper: string | null;
-  /** Diffuse RMS granularity x1000. */
-  granularity: number;
-  /** Grain particle area in square micrometres that produces that granularity. */
-  grainArea: number;
-  /** Chromaticity of the light the film is balanced for. */
-  referenceXy: [number, number];
+  /** How strongly developed layers hold back each other: rows give, columns receive. */
+  couplers: Mat3;
   /** Enlarger filters (cyan, magenta, yellow) that print gray as gray, per paper. */
   filters: Record<string, Vec3>;
 }
@@ -23,6 +19,7 @@ export interface FilmInfo {
 export interface PaperInfo {
   id: string;
   name: string;
+  mono: boolean;
   light: "D50" | "K75P";
 }
 
@@ -32,7 +29,7 @@ export interface FilmData {
   exposure: Uint16Array<ArrayBuffer>;
   /** Density of each layer over log exposure, 256 x 3. */
   density: Float32Array;
-  /** Grain variance over density, GRAIN_SAMPLES x 3. */
+  /** Strength of the grain over density, for an area of one square micrometre, GRAIN_SAMPLES x 3. */
   grain: Float32Array;
   /** Spectral density of each dye, 81 x 3. */
   dyes: Float32Array;

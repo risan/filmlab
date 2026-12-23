@@ -1,0 +1,26 @@
+The film and paper data of Film Lab, in the folder stocks, is licensed under CC BY-SA 4.0:
+https://creativecommons.org/licenses/by-sa/4.0/
+
+It is derived from these profiles, all under the same licence:
+
+spektrafilm by Andrea Volpato, https://github.com/andreavolpato/spektrafilm
+  Portra 160, 400, 800 (also pushed), Gold 200, UltraMax 400, Ektar 100, C200, Superia X-TRA 400, Pro 400H,
+  Velvia 100, Provia 100F, Ektachrome 100, Kodachrome 64, Double-X, Vision3 50D, 250D, 200T, 500T, Verita 200D,
+  and all colour papers
+
+Negs by Noah Haasis, https://github.com/noahhaasis/negs, made with the method and dye spectra of Andrea Volpato
+  Portra 400NC and 400VC, Superia 1600, Pro 160S, 160C and 800Z, Velvia 100F, Provia 400X, Sensia 100, Eterna 250D
+
+Fotufilm by MUAStudio Inc., https://fotufilm.com, converted for Negs by Noah Haasis
+  Kodacolor 100, Superia 200, Reala 100, CineStill 400D, Lomography Color Negative 100, Phoenix 200, Astia 100F,
+  Kodachrome 25 and 200, T-MAX 100, HP5 Plus, FP4 Plus, Delta 3200, Acros 100 II, Eterna 500, Eterna Vivid 500
+
+spektrafilm-rs contributors, taken from Negs
+  Tri-X 400 and the Ilford Multigrade paper
+
+Film Lab, https://github.com/risan/filmlab, made from the makers' data sheets
+  Velvia 50, T-MAX 400, Fomapan 100 and 400; CineStill 800T, based on spektrafilm's Vision3 500T
+
+Changes: converted to a compact binary format; exposure tables computed per film and reduced in size, with the
+average of two methods to guess spectra; base density subtracted from the curves; grain set per film from published
+data; dye couplers weakened for colour negatives and fitted for Velvia 50.

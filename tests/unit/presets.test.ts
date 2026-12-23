@@ -4,12 +4,20 @@ import { FILM_IDS, PAPER_IDS } from "../../src/engine/stocks";
 import { BUILT_IN, mergePresets, parsePresets, serializePresets } from "../../src/presets";
 import { BASIC, PRO } from "../../src/controls";
 
-const file = (presets: unknown[], version = 1) =>
+const file = (presets: unknown[], version = 2) =>
   JSON.stringify({ kind: "filmlab-presets", version, presets });
 
 describe("presets", () => {
   it("survive a round trip through a file", () => {
     expect(parsePresets(serializePresets(BUILT_IN))).toEqual(BUILT_IN);
+  });
+
+  it("from the first version follow the new defaults where nothing was changed", () => {
+    const settings = { ...DEFAULTS, levels: 100, grainColor: 100, grain: 150 };
+    const [first] = parsePresets(file([{ name: "Old", settings }], 1));
+    expect(first!.settings).toEqual({ ...DEFAULTS, grain: 150 });
+    const [second] = parsePresets(file([{ name: "New", settings }]));
+    expect(second!.settings).toEqual(settings);
   });
 
   it("ignore values that make no sense", () => {
@@ -35,7 +43,7 @@ describe("presets", () => {
     expect(() => parsePresets("not json")).toThrow();
     expect(() => parsePresets('{"a":1}')).toThrow();
     expect(() => parsePresets(JSON.stringify(BUILT_IN))).toThrow();
-    expect(() => parsePresets(file(BUILT_IN, 2))).toThrow();
+    expect(() => parsePresets(file(BUILT_IN, 3))).toThrow();
     expect(() => parsePresets(file(Array.from({ length: 1001 }, () => BUILT_IN[0])))).toThrow();
   });
 

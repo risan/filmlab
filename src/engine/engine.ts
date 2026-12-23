@@ -9,7 +9,7 @@ import {
 } from "../io/decode";
 import { WorkerClient } from "../worker-client";
 import type { Target } from "./gl/context";
-import { tablesKey } from "./film-model";
+import { tablesKey, usedSettings } from "./film-model";
 import {
   closePixels,
   photoPart,
@@ -99,7 +99,7 @@ const TILE = 1024;
 const MAX_CANVAS_PIXELS = 4_000_000;
 /** Largest part of a photo that is put on the graphics card for looking at details. */
 const MAX_DETAIL_PIXELS = 16_000_000;
-const THUMBNAIL_CACHE = 40;
+const THUMBNAIL_CACHE = 64;
 
 const nextTick = () => new Promise<void>((resolve) => setTimeout(resolve, 4));
 
@@ -258,7 +258,7 @@ export class Engine {
 
   /** `draft` uses smaller colour tables, for smooth movement while a slider is dragged. */
   update(settings: Settings, draft: boolean): void {
-    this.wanted = { settings: { ...settings }, draft };
+    this.wanted = { settings: usedSettings(settings), draft };
     void this.sync();
   }
 
@@ -334,7 +334,7 @@ export class Engine {
   }
 
   private buildTables(settings: Settings, size: number): Promise<Tables> {
-    return this.tableWorker.request<Tables>({ settings: { ...settings }, size });
+    return this.tableWorker.request<Tables>({ settings, size });
   }
 
   invalidate(): void {
@@ -549,10 +549,11 @@ export class Engine {
   async drawThumbnail(
     target: HTMLCanvasElement,
     source: Thumbnail,
-    settings: Settings,
+    look: Settings,
     seed: number,
     wanted: () => boolean,
   ): Promise<boolean> {
+    const settings = usedSettings(look);
     const key = tablesKey(settings, DRAFT_SIZE);
     let promise = this.smallTables.get(key);
 
@@ -641,7 +642,7 @@ export class Engine {
    */
   async renderFull(
     photo: Photo,
-    settings: Settings,
+    wantedSettings: Settings,
     longSide: number,
     depth: 8 | 16,
     begin: (width: number, height: number) => void,
@@ -650,6 +651,7 @@ export class Engine {
   ): Promise<void> {
     const { renderer } = this;
     const { context } = renderer;
+    const settings = usedSettings(wantedSettings);
     // First, because without the film there is no reason to decode a large photo.
     const tables = await this.buildTables(settings, FINAL_SIZE);
     const decoded = await decodeFull(photo.file, context.pictureSpace, longSide, { wanted });

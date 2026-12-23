@@ -1,4 +1,5 @@
-import type { NumericKey } from "./engine/settings";
+import { unusedControls } from "./engine/film-model";
+import type { NumericKey, Settings } from "./engine/settings";
 
 /** How a slider is presented. Ranges and defaults live with the engine's settings. */
 export interface Control {
@@ -12,8 +13,15 @@ export interface ControlGroup {
   title: string;
   about: string;
   controls: Control[];
-  /** Only useful for films that are printed on paper. */
-  negativeOnly?: boolean;
+  /** Has the choice between a lab scan and photo papers. */
+  paper?: boolean;
+}
+
+/** Controls that would do nothing for the current film are not shown. */
+export function shownControls(controls: Control[], settings: Settings): Control[] {
+  const unused = unusedControls(settings);
+
+  return controls.filter(({ key }) => !unused.has(key));
 }
 
 export const BASIC: Control[] = [
@@ -55,7 +63,7 @@ export const PRO: ControlGroup[] = [
         key: "filmExposure",
         label: "Film exposure",
         unit: "EV",
-        hint: "Negatives are printed to the same brightness, so you see what the film does with more or less light. Slides get lighter or darker.",
+        hint: "Negatives are scanned or printed to the same brightness, so you see what the film does with more or less light. Slides get lighter or darker.",
       },
       {
         key: "development",
@@ -78,9 +86,9 @@ export const PRO: ControlGroup[] = [
     ],
   },
   {
-    title: "Print",
-    about: "The negative is printed on photo paper with an enlarger.",
-    negativeOnly: true,
+    title: "Scan or print",
+    about: "A lab scans the negative, or prints it on photo paper with an enlarger.",
+    paper: true,
     controls: [
       { key: "shadowContrast", label: "Shadow contrast" },
       { key: "highlightContrast", label: "Highlight contrast" },
@@ -109,11 +117,16 @@ export const PRO: ControlGroup[] = [
   },
   {
     title: "Halation and sharpness",
-    about: "Bright light bounces off the back of the film and returns as a red glow.",
+    about:
+      "Bright light bounces off the back of the film and returns as a glow, red on colour film.",
     controls: [
       { key: "halation", label: "Halation", unit: "%" },
       { key: "halationSize", label: "Glow size", unit: "%" },
-      { key: "halationWarmth", label: "Glow colour", hint: "Left is yellower, right is redder." },
+      {
+        key: "halationWarmth",
+        label: "Glow colour",
+        hint: "Left is yellower, right is redder.",
+      },
       {
         key: "softness",
         label: "Softness",
@@ -123,14 +136,14 @@ export const PRO: ControlGroup[] = [
     ],
   },
   {
-    title: "Scan",
+    title: "Levels",
     about: "How the finished picture is turned into a file.",
     controls: [
       {
         key: "levels",
         label: "Full black and white",
         unit: "%",
-        hint: "At zero you keep the dull black and paper white of a real print.",
+        hint: "At zero you keep the dull black and white of the real print or slide.",
       },
     ],
   },

@@ -80,14 +80,14 @@ export const DEFAULTS: Settings = {
   preflash: 0,
 
   grainSize: 100,
-  grainColor: 100,
+  grainColor: 50,
   halation: 100,
   halationSize: 100,
   halationWarmth: 0,
   softness: 100,
   format: "35mm",
 
-  levels: 100,
+  levels: 50,
 };
 
 /** Frame width in millimetres along the long edge of the photo. */
@@ -139,6 +139,22 @@ export const RANGES: Record<NumericKey, Range> = {
   softness: { min: -200, max: 400, step: 5 },
   levels: { min: 0, max: 100, step: 1 },
 };
+
+/** Sliders that start lower than in the first version of Film Lab, where these positions looked weaker. */
+const FIRST_DEFAULTS = { levels: 100, grainColor: 100 };
+
+/** Settings saved by the first version. What nobody had changed follows the defaults of today. */
+export function fromFirstVersion(settings: Settings): Settings {
+  const result = { ...settings };
+
+  for (const key of ["levels", "grainColor"] as const) {
+    if (settings[key] === FIRST_DEFAULTS[key]) {
+      result[key] = DEFAULTS[key];
+    }
+  }
+
+  return result;
+}
 
 /** Reads settings from an untrusted source such as an imported file or old saved data. */
 export function sanitizeSettings(

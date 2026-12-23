@@ -1,21 +1,34 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import { PRO } from "../controls";
+import { PRO, shownControls } from "../controls";
+import { paperFor, papersFor, usualPaper } from "../engine/film-model";
 import { AUTO_PAPER, DEFAULTS, FORMATS } from "../engine/settings";
-import { filmInfo, PAPERS } from "../engine/stocks";
+import { filmInfo, LAB_SCAN } from "../engine/stocks";
 import { change, settings } from "../store";
 import FilmData from "./FilmData.vue";
 import SliderRow from "./SliderRow.vue";
 
 const film = computed(() => filmInfo(settings.value.film));
-const isSlide = computed(() => film.value.type === "positive");
-const usualPaper = computed(() => PAPERS.find((paper) => paper.id === film.value.paper)?.name);
+const outputs = computed(() => [{ id: LAB_SCAN, name: "Lab scan" }, ...papersFor(film.value)]);
+const usualOutput = computed(
+  () => outputs.value.find((output) => output.id === usualPaper(film.value))!.name,
+);
+/** A paper that does not fit this film is not in use, so the list shows the usual one. */
+const chosenOutput = computed(() =>
+  settings.value.paper === paperFor(film.value, settings.value) ? settings.value.paper : AUTO_PAPER,
+);
 
-const changed = (keys: readonly string[]) =>
-  keys.some(
-    (key) =>
-      settings.value[key as keyof typeof DEFAULTS] !== DEFAULTS[key as keyof typeof DEFAULTS],
-  );
+/** The groups with the controls that do something for this film. */
+const groups = computed(() =>
+  PRO.map((group) => {
+    const controls = shownControls(group.controls, settings.value);
+    const changed =
+      controls.some(({ key }) => settings.value[key] !== DEFAULTS[key]) ||
+      (group.paper && chosenOutput.value !== AUTO_PAPER);
+
+    return { ...group, controls, changed };
+  }).filter((group) => group.controls.length),
+);
 </script>
 
 <template>
@@ -33,29 +46,23 @@ const changed = (keys: readonly string[]) =>
       <p class="hint">Larger film shows less grain and finer detail.</p>
     </section>
 
-    <details v-for="group in PRO" :key="group.title">
+    <details v-for="group in groups" :key="group.title">
       <summary>
         {{ group.title }}
-        <span v-if="changed(group.controls.map((control) => control.key))" class="changed"
-          >Changed</span
-        >
+        <span v-if="group.changed" class="changed">Changed</span>
       </summary>
       <p class="hint">{{ group.about }}</p>
-      <p v-if="group.negativeOnly && isSlide" class="hint strong">
-        Slide film is not printed, so these controls have no effect now.
-      </p>
-      <div v-if="group.negativeOnly" class="paper">
-        <label for="paper">Paper</label>
+      <div v-if="group.paper" class="paper">
+        <label for="paper">Scan or paper</label>
         <select
           id="paper"
           class="field"
-          :value="settings.paper"
-          :disabled="isSlide"
+          :value="chosenOutput"
           @change="change({ paper: ($event.target as HTMLSelectElement).value })"
         >
-          <option :value="AUTO_PAPER">Usual paper{{ usualPaper ? ` (${usualPaper})` : "" }}</option>
-          <option v-for="paper in PAPERS" :key="paper.id" :value="paper.id">
-            {{ paper.name }}
+          <option :value="AUTO_PAPER">Usual ({{ usualOutput }})</option>
+          <option v-for="output in outputs" :key="output.id" :value="output.id">
+            {{ output.name }}
           </option>
         </select>
       </div>
@@ -135,9 +142,5 @@ details > :not(summary) + * {
 .hint {
   color: var(--muted);
   font-size: 13px;
-}
-
-.strong {
-  color: var(--ink);
 }
 </style>

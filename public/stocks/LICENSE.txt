@@ -1,9 +1,0 @@
-The film and paper data in this folder is licensed under CC BY-SA 4.0:
-https://creativecommons.org/licenses/by-sa/4.0/
-
-It is derived from the profiles of spektrafilm by Andrea Volpato (CC BY-SA 4.0):
-https://github.com/andreavolpato/spektrafilm
-
-Changes: converted to a compact binary format; exposure tables computed per film and reduced in size;
-grain set per film from published data; fujifilm_velvia_50 added from the curves in Fujifilm's data
-sheet; cinestill_800t added, based on the Kodak Vision3 500T profile.
