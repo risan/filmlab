@@ -1,4 +1,4 @@
-"""Builds the small test photos in tests/fixtures: HEIC, a JPEG stored sideways and a tiny RAW file.
+"""Builds the small test photos in tests/fixtures: HEIC, WebP, a JPEG stored sideways and a tiny RAW file.
 
 Usage: python tools/make_fixtures.py
 Needs: numpy, pillow, pillow-heif
@@ -83,6 +83,11 @@ def main():
     image = quadrant_image(1600, 1200)
     pillow_heif.register_heif_opener()
     image.resize((800, 600)).save(OUT / "photo.heic", quality=80, exif=exif(1).tobytes())
+    image.resize((800, 600)).save(OUT / "photo.webp", lossless=True)
+    # Two pictures, where the main one is the second. Its numbers are Display P3 colours (primaries 12).
+    collection = pillow_heif.from_pillow(Image.new("RGB", (320, 240), (128, 128, 128)))
+    collection.add_from_pillow(image.resize((800, 600)))
+    collection.save(OUT / "collection.heic", quality=90, primary_index=1, save_nclx_profile=True, color_primaries=12)
     # Stored sideways, as phones do: the viewer must turn it by 90 degrees.
     image.rotate(90, expand=True).save(OUT / "rotated.jpg", quality=92, exif=exif(6).tobytes())
     make_dng(OUT / "photo.dng")

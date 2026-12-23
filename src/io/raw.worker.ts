@@ -22,7 +22,7 @@ export interface RawPhoto {
 
 type Job =
   | { file: Blob; want: "thumbnail" }
-  | { file: Blob; want: "photo"; limit: number; full: boolean };
+  | { file: Blob; want: "photo"; limit: number; fullLimit?: number };
 
 const UNSUPPORTED = "This RAW file has an unsupported pixel format";
 const REC2020 = 8;
@@ -51,17 +51,21 @@ function median(values: number[]): number {
   return values[values.length >> 1] ?? 0;
 }
 
-async function openRaw(file: Blob): Promise<LibRaw> {
-  ready ??= LibRaw.initialize(fetch(wasmUrl)).catch((error: unknown) => {
-    ready = undefined;
-    throw error;
-  });
-  await ready;
-  const raw = new LibRaw();
-  await raw.waitUntilReady();
-  raw.open(await file.arrayBuffer());
+/** The library waits forever when its program is broken, so check the program before handing it over. */
+async function loadLibrary(): Promise<void> {
+  const response = await fetch(wasmUrl);
 
-  return raw;
+  if (!response.ok) {
+    throw new Error(`Could not load the RAW decoder (${response.status})`);
+  }
+
+  const program = await response.arrayBuffer();
+
+  if (!WebAssembly.validate(program)) {
+    throw new Error("The RAW decoder is damaged");
+  }
+
+  await LibRaw.initialize(program);
 }
 
 function embeddedPreview(raw: LibRaw): Blob | undefined {
@@ -152,7 +156,7 @@ function shrink(
   return { data, width: w, height: h };
 }
 
-async function develop(raw: LibRaw, limit: number, full: boolean): Promise<RawPhoto> {
+async function develop(raw: LibRaw, limit: number, fullLimit?: number): Promise<RawPhoto> {
   const preview = embeddedPreview(raw);
   raw.unpack();
   raw.setOutputColor(REC2020);
@@ -170,12 +174,20 @@ async function develop(raw: LibRaw, limit: number, full: boolean): Promise<RawPh
 
   const pixels = new Uint16Array(data.buffer as ArrayBuffer, data.byteOffset, width * height * 3);
   const gain = await exposureGain(pixels, preview);
-  const factor = Math.max(1, Math.ceil(Math.max(width, height) / limit));
-  const overview =
-    factor > 1 || full ? shrink(pixels, width, height, factor) : { data: pixels, width, height };
+  const longSide = Math.max(width, height);
+  const reduced = (factor: number): RawPixels =>
+    factor > 1 ? shrink(pixels, width, height, factor) : { data: pixels, width, height };
+  const overview = reduced(Math.max(1, Math.ceil(longSide / limit)));
+  let full = fullLimit ? reduced(Math.max(1, Math.floor(longSide / fullLimit))) : undefined;
+
+  // The two are sent away separately, so they cannot share memory.
+  if (full?.data === overview.data) {
+    full = { ...full, data: full.data.slice() };
+  }
+
   const halves = Uint16Array.from({ length: 65536 }, (_, i) => toHalf((i / 65535) * gain));
 
-  for (const part of full ? [overview.data, pixels] : [overview.data]) {
+  for (const part of full ? [overview.data, full.data] : [overview.data]) {
     for (let i = 0; i < part.length; i++) {
       part[i] = halves[part[i]!]!;
     }
@@ -183,7 +195,7 @@ async function develop(raw: LibRaw, limit: number, full: boolean): Promise<RawPh
 
   return {
     overview,
-    full: full ? { data: pixels, width, height } : undefined,
+    full,
     fullWidth: width,
     fullHeight: height,
     clip: gain,
@@ -212,9 +224,17 @@ async function quickPicture(raw: LibRaw): Promise<ImageBitmap> {
 }
 
 serve<Job>(async (job) => {
-  const raw = await openRaw(job.file);
+  ready ??= loadLibrary();
+  await ready.catch((error: unknown) => {
+    ready = undefined;
+    throw error;
+  });
+  const raw = new LibRaw();
 
   try {
+    await raw.waitUntilReady();
+    raw.open(await job.file.arrayBuffer());
+
     if (job.want === "thumbnail") {
       const preview = embeddedPreview(raw);
       const bitmap = preview ? await createImageBitmap(preview) : await quickPicture(raw);
@@ -222,7 +242,7 @@ serve<Job>(async (job) => {
       return { result: bitmap, transfer: [bitmap] };
     }
 
-    const photo = await develop(raw, job.limit, job.full);
+    const photo = await develop(raw, job.limit, job.fullLimit);
     const transfer = [photo.overview.data.buffer, ...(photo.full ? [photo.full.data.buffer] : [])];
 
     return { result: photo, transfer };

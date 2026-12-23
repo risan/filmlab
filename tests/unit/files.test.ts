@@ -1,7 +1,9 @@
 import { readFileSync } from "node:fs";
 import { crc32 } from "node:zlib";
 import { describe, expect, it } from "vitest";
-import { addExif, readExif } from "../../src/io/exif";
+import { addExif, readExif, type CameraInfo } from "../../src/io/exif";
+import { Batch, exportName } from "../../src/io/export";
+import { heifColorSpace } from "../../src/io/heif";
 import { ZipWriter } from "../../src/io/zip";
 
 function readFixture(name: string): ArrayBuffer {
@@ -10,48 +12,172 @@ function readFixture(name: string): ArrayBuffer {
   return file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength) as ArrayBuffer;
 }
 
-function orientation(exif: Uint8Array): number | undefined {
-  const view = new DataView(exif.buffer, exif.byteOffset, exif.byteLength);
+const JPEG = new Blob([new Uint8Array([0xff, 0xd8, 0xff, 0xd9])]);
+
+/** Writes the information into an empty JPEG and reads the result back as numbers and text. */
+async function rewritten(info: CameraInfo, width: number, height: number) {
+  const file = await addExif(JPEG, info, width, height).arrayBuffer();
+  const view = new DataView(file, 12);
   const little = view.getUint16(0) === 0x4949;
-  const start = view.getUint32(4, little);
-
-  for (let i = 0; i < view.getUint16(start, little); i++) {
-    const entry = start + 2 + i * 12;
-
-    if (view.getUint16(entry, little) === 0x0112) {
-      return view.getUint16(entry + 8, little);
+  const values = new Map<number, number>();
+  const read = (start: number) => {
+    for (let i = 0; i < view.getUint16(start, little); i++) {
+      const entry = start + 2 + i * 12;
+      const long = view.getUint16(entry + 2, little) === 4;
+      const value = long ? view.getUint32(entry + 8, little) : view.getUint16(entry + 8, little);
+      values.set(view.getUint16(entry, little), value);
     }
-  }
+  };
+  read(view.getUint32(4, little));
+  read(values.get(0x8769)!);
 
-  return undefined;
+  return { file, values, text: Buffer.from(file).toString("latin1") };
 }
 
 describe("camera information", () => {
-  for (const name of ["rotated.jpg", "photo.heic"]) {
-    it(`is read from ${name} and marked as upright`, () => {
-      const exif = readExif(readFixture(name))!;
-      const text = Buffer.from(exif).toString("latin1");
+  for (const name of ["rotated.jpg", "photo.heic", "photo.dng"]) {
+    it(`goes from ${name} into an exported JPEG with the new size, upright`, async () => {
+      const info = readExif(readFixture(name))!;
+      const { file, values, text } = await rewritten(info, 640, 480);
       expect(text).toContain("Test Phone");
-      expect(text).toContain("2026:01:02 03:04:05");
-      expect(orientation(exif)).toBe(1);
+      expect(values.get(0x0112)).toBe(1);
+      expect(values.get(0xa001)).toBe(1);
+      expect([values.get(0xa002), values.get(0xa003)]).toEqual([640, 480]);
+      expect([...new Uint8Array(file).slice(-2)]).toEqual([0xff, 0xd9]);
+      expect(readExif(file)!.image.find((entry) => entry.tag === 0x0110)!.data).toEqual(
+        info.image.find((entry) => entry.tag === 0x0110)!.data,
+      );
     });
   }
 
-  it("survives being written into a new JPEG", async () => {
-    const exif = readExif(readFixture("rotated.jpg"))!;
-    const jpeg = new Blob([new Uint8Array([0xff, 0xd8, 0xff, 0xd9])]);
-    const result = await addExif(jpeg, exif).arrayBuffer();
-    expect(readExif(result)).toEqual(exif);
-    expect([...new Uint8Array(result).slice(-2)]).toEqual([0xff, 0xd9]);
+  it("keeps the date and the place, and drops the old thumbnail and maker notes", async () => {
+    const block = new DataView(new ArrayBuffer(400));
+    const put = (at: number, value: string) =>
+      new Uint8Array(block.buffer).set(new TextEncoder().encode(value), at);
+    const directory = (at: number, entries: [number, number, number, number][], next = 0) => {
+      block.setUint16(at, entries.length);
+      entries.forEach(([tag, type, count, value], i) => {
+        block.setUint16(at + 2 + i * 12, tag);
+        block.setUint16(at + 4 + i * 12, type);
+        block.setUint32(at + 6 + i * 12, count);
+        block.setUint32(at + 10 + i * 12, value);
+      });
+      block.setUint32(at + 2 + entries.length * 12, next);
+    };
+    put(0, "MM\0*");
+    block.setUint32(4, 8);
+    const [long, ascii, other] = [4, 2, 7];
+    directory(
+      8,
+      [
+        [0x8769, long, 1, 60],
+        [0x8825, long, 1, 120],
+      ],
+      160,
+    );
+    directory(60, [
+      [0x9003, ascii, 20, 200],
+      [0x927c, other, 9, 230],
+    ]);
+    directory(120, [[0x001d, ascii, 11, 250]]);
+    directory(160, [
+      [0x0201, long, 1, 280],
+      [0x0202, long, 1, 9],
+    ]);
+    put(200, "2026:01:02 03:04:05");
+    put(230, "makernote");
+    put(250, "2026:01:02");
+    put(280, "thumbnail");
+    const header = new Uint8Array([0xff, 0xd8, 0xff, 0xe1, 1, 152, 0x45, 0x78, 0x69, 0x66, 0, 0]);
+    const photo = await new Blob([header, block.buffer]).arrayBuffer();
+    const { text } = await rewritten(readExif(photo)!, 10, 10);
+    expect(text).toContain("2026:01:02 03:04:05");
+    expect(text).toMatch(/2026:01:02\0/);
+    expect(text).not.toContain("thumbnail");
+    expect(text).not.toContain("makernote");
   });
 
   it("is skipped when a file has none or is damaged", () => {
-    expect(readExif(readFixture("photo.dng"))).toBeUndefined();
+    expect(readExif(readFixture("photo.webp"))).toBeUndefined();
+    expect(readExif(readFixture("collection.heic"))).toBeUndefined();
     expect(readExif(new ArrayBuffer(3))).toBeUndefined();
-    const cut = readFixture("rotated.jpg").slice(0, 60);
-    expect(readExif(cut)).toBeUndefined();
-    const heic = readFixture("photo.heic");
-    expect(() => readExif(heic.slice(0, 300))).not.toThrow();
+
+    for (const name of ["rotated.jpg", "photo.heic", "photo.dng"]) {
+      const file = readFixture(name);
+
+      for (let length = 0; length < 2000; length += 13) {
+        expect(() => readExif(file.slice(0, length))).not.toThrow();
+      }
+    }
+  });
+});
+
+describe("HEIC colours", () => {
+  it("come from the main picture", () => {
+    const color = (name: string) => heifColorSpace(new DataView(readFixture(name)));
+    expect(color("collection.heic")).toBe("display-p3");
+    expect(color("photo.heic")).toBe("srgb");
+  });
+
+  it("are read from a colour profile by its red", () => {
+    const box = (type: string, ...parts: Buffer[]) => {
+      const body = Buffer.concat(parts);
+      const head = Buffer.alloc(8);
+      head.writeUInt32BE(body.length + 8);
+      head.write(type, 4, "latin1");
+
+      return Buffer.concat([head, body]);
+    };
+    const file = (red: number) => {
+      const profile = Buffer.alloc(164);
+      profile.writeUInt32BE(1, 128);
+      profile.write("rXYZ", 132, "latin1");
+      profile.writeUInt32BE(144, 136);
+      profile.writeInt32BE(Math.round(red * 65536), 152);
+      const picture = 7;
+      const { buffer, byteOffset, byteLength } = box(
+        "meta",
+        Buffer.alloc(4),
+        box("pitm", Buffer.from([0, 0, 0, 0, 0, picture])),
+        box(
+          "iprp",
+          box("ipco", box("ispe"), box("colr", Buffer.from("prof"), profile)),
+          box("ipma", Buffer.from([0, 0, 0, 0, 0, 0, 0, 1, 0, picture, 1, 2])),
+        ),
+      );
+
+      return new DataView(buffer, byteOffset, byteLength);
+    };
+    expect(heifColorSpace(file(0.5151))).toBe("display-p3");
+    expect(heifColorSpace(file(0.4361))).toBe("srgb");
+  });
+});
+
+describe("saving a batch", () => {
+  const photo = (name: string) => ({ id: "", seed: 1, file: new File([], name) });
+
+  it("uses names that are safe on every system", () => {
+    expect(exportName(photo("IMG_1.HEIC"), "Portra 400", "jpeg")).toBe("IMG_1 Portra 400.jpg");
+    expect(exportName(photo("..\\..\\a/b:c\u0007.jpg"), "C200", "tiff")).toBe(
+      ".._.._a_b_c_ C200.tif",
+    );
+  });
+
+  it("splits large batches and keeps every name apart", async () => {
+    const batch = new Batch(260);
+    const names = [];
+
+    for (const name of ["a.jpg", "A.jpg", "a.jpg", "b.jpg"]) {
+      names.push(await batch.add(name, new Blob(["x".repeat(100)])));
+    }
+
+    expect(names).toEqual(["a.jpg", "A (2).jpg", "a (3).jpg", "b.jpg"]);
+    const parts = batch.finish();
+    expect(parts.map((part) => part.name)).toEqual(["filmsim-1.zip", "filmsim-2.zip"]);
+    const contents = await Promise.all(parts.map(async ({ blob }) => blob.text()));
+    expect(contents[0]).toContain("A (2).jpg");
+    expect(contents[1]).toContain("b.jpg");
+    expect(new Batch().finish()).toEqual([]);
   });
 });
 

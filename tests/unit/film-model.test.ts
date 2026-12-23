@@ -12,7 +12,7 @@ import {
 } from "../../src/engine/film-model";
 import { apply, decodeSrgb, encodeSrgb, oklabMatrices, RGB_TO_XYZ } from "../../src/engine/color";
 import { DEFAULTS, RANGES, type Settings } from "../../src/engine/settings";
-import { FILMS, filmInfo, parseCore, parseFilm } from "../../src/engine/stocks";
+import { FILMS, filmInfo, PAPERS, parseCore, parseFilm } from "../../src/engine/stocks";
 import type { Tables, Vec3 } from "../../src/engine/types";
 
 interface ReferenceCase {
@@ -104,6 +104,36 @@ describe("film model against spektrafilm", () => {
 });
 
 describe("film model behaviour", () => {
+  it("is compared with spektrafilm for every film", () => {
+    expect(new Set(reference.cases.map((item) => item.film))).toEqual(
+      new Set(FILMS.map((film) => film.id)),
+    );
+  });
+
+  it("gives the same colours no matter which settings were used before", () => {
+    const film = parseFilm(filmInfo("kodak_portra_400"), readBinary("kodak_portra_400"));
+    const flat = { contrast: -100, shadowContrast: -100, highlightContrast: -100 };
+    const strong = { contrast: 100, shadowContrast: 100, highlightContrast: 100 };
+
+    for (const paper of PAPERS.map((item) => item.id)) {
+      const settings = { ...DEFAULTS, paper };
+      const fresh = buildTables(film, parseCore(readBinary("core")), settings, 17).lut;
+      const used = parseCore(readBinary("core"));
+      buildTables(film, used, { ...settings, ...flat }, 17);
+      buildTables(film, used, { ...settings, ...strong }, 17);
+      const { lut } = buildTables(film, used, settings, 17);
+      expect(lut.every(Number.isFinite), paper).toBe(true);
+      expect(lut, paper).toEqual(fresh);
+    }
+  });
+
+  it("refuses film data of the wrong size", () => {
+    const info = filmInfo("kodak_portra_400");
+    expect(() => parseFilm(info, readBinary("kodak_portra_400").slice(0, -4))).toThrow(
+      "wrong size",
+    );
+  });
+
   const gray: Vec3 = [0.184, 0.184, 0.184];
 
   it("keeps middle gray neutral and in place on every film, with and without scan levels", () => {

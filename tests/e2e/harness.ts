@@ -48,6 +48,8 @@ async function paint(
 
 const harness = {
   FLAT,
+  engine,
+  canvas: document.querySelector("canvas")!,
   paint,
   load,
 
@@ -104,6 +106,20 @@ const harness = {
       noise: squares.map((value, k) =>
         Math.sqrt(Math.max(0, value / count - mean[k]! ** 2)),
       ) as Rgb,
+    };
+  },
+
+  /** What the engine shows on screen right now. Drawn and read in the same frame. */
+  async lookAtScreen(): Promise<void> {
+    const { canvas } = harness;
+    const context = new OffscreenCanvas(canvas.width, canvas.height).getContext("2d")!;
+    engine.invalidate();
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    context.drawImage(canvas, 0, 0);
+    current = {
+      width: canvas.width,
+      height: canvas.height,
+      data: context.getImageData(0, 0, canvas.width, canvas.height).data,
     };
   },
 

@@ -32,7 +32,7 @@ test("the graphics card gives the same colours as spektrafilm", async ({ page })
   );
   expect(usable.length).toBeGreaterThan(35);
 
-  for (const film of ["kodak_portra_400", "fujifilm_velvia_50", "fujifilm_xtra_400"]) {
+  for (const film of new Set(reference.cases.map((item) => item.film))) {
     const expected = reference.cases.find(
       (item) => item.film === film && Object.keys(item.change).length === 0,
     )!;
@@ -47,7 +47,9 @@ test("the graphics card gives the same colours as spektrafilm", async ({ page })
           16,
           list.map((color, i) => ({ x: i * 16, y: 0, width: 16, height: 16, color })),
         );
-        await harness.develop(file, { ...harness.FLAT, film: id, levels: 0, flatten: 0 });
+        // The reference treats CineStill like the cinema film it is made from, so undo what we add to it.
+        const plain = id === "cinestill_800t" ? { development: 100 / 1.1, lights: -3 } : {};
+        await harness.develop(file, { ...harness.FLAT, film: id, levels: 0, flatten: 0, ...plain });
 
         return list.map(
           (_, i) => harness.measure({ x: i * 16 + 4, y: 4, width: 8, height: 8 }).mean,
@@ -236,4 +238,134 @@ test("16-bit TIFF files have the right size and values", async ({ page }) => {
   expect(
     distance([0, 2, 4].map((at) => pixels.readUInt16LE(at) / 257) as Rgb, [200, 60, 50]),
   ).toBeLessThan(1.5);
+});
+
+test("a collection of HEIC photos opens its main picture in its own colours", async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const { harness } = window;
+    const file = await harness.load("/tests/fixtures/collection.heic");
+    const size = await harness.develop(file, { strength: 0 });
+
+    return { size, red: harness.measure({ x: 100, y: 100, width: 50, height: 50 }).mean };
+  });
+  expect(result.size).toEqual({ width: 800, height: 600 });
+  // Display P3 200 60 50, written as sRGB.
+  expect(distance(result.red, [217, 45, 40])).toBeLessThan(5);
+});
+
+test("WebP photos are opened", async ({ page }) => {
+  const red = await page.evaluate(async () => {
+    const { harness } = window;
+    await harness.develop(await harness.load("/tests/fixtures/photo.webp"), { strength: 0 });
+
+    return harness.measure({ x: 100, y: 100, width: 50, height: 50 }).mean;
+  });
+  expect(distance(red, QUADRANTS[0]!)).toBeLessThan(2);
+});
+
+test("a small export of a large photo needs little graphics memory", async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const { harness } = window;
+    const gl = harness.canvas.getContext("webgl2")!;
+    const sizes: number[] = [];
+    const upload = gl.texImage2D.bind(gl) as (...values: unknown[]) => void;
+    gl.texImage2D = ((...values: unknown[]) => {
+      const source = values.at(-1) as { width?: number; height?: number } | null;
+      sizes.push(Math.max(source?.width ?? 0, source?.height ?? 0));
+      upload(...values);
+    }) as typeof gl.texImage2D;
+    const photo = await harness.paint(
+      8064,
+      6048,
+      [{ x: 0, y: 0, width: 8064, height: 6048, color: "color(display-p3 0.6 0.4 0.3)" }],
+      "display-p3",
+    );
+    const size = await harness.develop(photo, { strength: 0 }, { longSide: 1080 });
+
+    return {
+      size,
+      largest: Math.max(...sizes),
+      color: harness.measure({ x: 400, y: 400, width: 64, height: 64 }).mean,
+    };
+  });
+  expect(result.size).toEqual({ width: 1080, height: 810 });
+  expect(result.largest).toBeLessThanOrEqual(2560);
+  // Making the photo smaller must not lose its wide colours.
+  expect(distance(result.color, [161.8, 99.1, 71.4])).toBeLessThan(1.5);
+});
+
+test("a photo that the graphics card cannot draw is not saved", async ({ page }) => {
+  const message = await page.evaluate(async () => {
+    const { harness } = window;
+    const gl = harness.canvas.getContext("webgl2")!;
+    const store = gl.texStorage2D.bind(gl);
+    // An impossible size gives the same kind of error as a full graphics memory.
+    gl.texStorage2D = (target, levels, format) => store(target, levels, format, 1_000_000, 1);
+    const file = await harness.paint(64, 64, [{ x: 0, y: 0, width: 64, height: 64, color: "red" }]);
+
+    return harness.render(file, {}).then(
+      () => "saved",
+      (error: Error) => error.message,
+    );
+  });
+  expect(message).toContain("could not draw this photo");
+});
+
+test("looking at details keeps working after leaving in the middle", async ({ page }) => {
+  const seen = await page.evaluate(async () => {
+    const { harness } = window;
+    const { engine, canvas } = harness;
+    // Lines of one pixel: gray in the reduced picture, clearly black and white in full size.
+    const lines = Array.from({ length: 200 }, (_, i) => ({
+      x: 2000 + i * 2,
+      y: 1300,
+      width: 1,
+      height: 400,
+      color: "white",
+    }));
+    const file = await harness.paint(4400, 3000, [
+      { x: 0, y: 0, width: 4400, height: 3000, color: "black" },
+      ...lines,
+    ]);
+    canvas.width = 400;
+    canvas.height = 300;
+    engine.update(
+      { ...(await import("/src/engine/settings.ts" as string)).DEFAULTS, strength: 0 },
+      false,
+    );
+    const fit = { ...engine.stage, compare: "off" as const };
+    const zoomed = { ...fit, zoom: 1, centerX: 0.5, centerY: 0.5 };
+    const look = async (stage: typeof fit) => {
+      engine.stage = stage;
+      await harness.lookAtScreen();
+
+      return harness.measure({ x: 180, y: 130, width: 40, height: 40 }).noise[0];
+    };
+    const until = async (stage: typeof fit) => {
+      for (let i = 0; i < 200; i++) {
+        const noise = await look(stage);
+
+        if (noise > 100) {
+          return noise;
+        }
+
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+
+      return 0;
+    };
+    await engine.show({ id: "large", file, seed: 1 });
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    const soft = await look(zoomed);
+    // Leaves before the full size is there.
+    await look(fit);
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    const again = await until(zoomed);
+    const moved = await until({ ...zoomed, centerX: 0.475 });
+
+    return { soft, again, moved };
+  });
+  expect(seen.soft).toBeLessThan(100);
+  expect(seen.again).toBeGreaterThan(100);
+  expect(seen.moved).toBeGreaterThan(100);
 });

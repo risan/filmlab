@@ -1,4 +1,10 @@
-import { decodePhoto, PREVIEW_SIZE, type DecodedPhoto } from "../io/decode";
+import {
+  decodeFull,
+  decodeOverview,
+  NotNeededError,
+  PREVIEW_SIZE,
+  type DecodedPhoto,
+} from "../io/decode";
 import { WorkerClient } from "../worker-client";
 import { tablesKey } from "./film-model";
 import {
@@ -57,6 +63,12 @@ interface OpenPhoto {
   detail?: { part: PhotoTexture; key: string };
 }
 
+/** The photo in full size, for looking at details. It has no pixels while it is being decoded. */
+interface FullSize {
+  id: string;
+  pixels?: Pixels;
+}
+
 const DRAFT_SIZE = 17;
 const FINAL_SIZE = 33;
 const TILE = 1024;
@@ -77,6 +89,8 @@ export class Engine {
   };
   onError: (error: unknown) => void = () => {};
   onLayout: (layout: Layout) => void = () => {};
+  /** Says whether the picture shows the wanted look. It does not when the film data could not be loaded. */
+  onLook: (ready: boolean) => void = () => {};
 
   private renderer: Renderer;
   private preview: Pipeline;
@@ -94,7 +108,7 @@ export class Engine {
   private drawn?: Settings;
   private building = false;
   private scheduled = false;
-  private full?: { id: string; pixels: Promise<Pixels> };
+  private full?: FullSize;
   private lastPhoto?: Photo;
 
   constructor(private readonly canvas: HTMLCanvasElement) {
@@ -145,13 +159,22 @@ export class Engine {
   async show(photo: Photo): Promise<boolean> {
     this.lastPhoto = photo;
     const turn = ++this.opening;
-    const { overview, ...decoded } = await decodePhoto(
-      photo.file,
-      this.renderer.context.pictureSpace,
-      false,
-    );
+    const wanted = () => turn === this.opening;
+    let result: DecodedPhoto;
 
-    if (turn !== this.opening) {
+    try {
+      result = await decodeOverview(photo.file, this.renderer.context.pictureSpace, { wanted });
+    } catch (error) {
+      if (error instanceof NotNeededError) {
+        return false;
+      }
+
+      throw error;
+    }
+
+    const { overview, ...decoded } = result;
+
+    if (!wanted()) {
       closePixels(overview);
 
       return false;
@@ -187,7 +210,10 @@ export class Engine {
   }
 
   private dropFull(): void {
-    this.full?.pixels.then(closePixels, () => {});
+    if (this.full?.pixels) {
+      closePixels(this.full.pixels);
+    }
+
     this.full = undefined;
   }
 
@@ -212,6 +238,7 @@ export class Engine {
         current.key === tablesKey(settings, size));
 
     if (fits) {
+      this.onLook(true);
       this.drawn = settings;
       this.invalidate();
 
@@ -225,13 +252,15 @@ export class Engine {
       this.renderer.release(this.textures);
       this.textures = this.renderer.upload(tables);
       this.drawn = settings;
+      this.onLook(true);
       this.invalidate();
     } catch (error) {
       if (this.wanted.settings === settings) {
         this.wanted = undefined;
       }
 
-      this.onError(error);
+      console.error(error);
+      this.onLook(false);
     } finally {
       this.building = false;
     }
@@ -302,8 +331,8 @@ export class Engine {
 
     if (needsDetail) {
       this.loadDetail(open, view);
-    } else if (open.detail) {
-      this.renderer.releasePhoto(open.detail.part);
+    } else {
+      this.renderer.releasePhoto(open.detail?.part);
       open.detail = undefined;
       this.dropFull();
     }
@@ -348,91 +377,83 @@ export class Engine {
     };
   }
 
-  /** Reads the visible part of the photo in full size. The picture stays soft until it arrives. */
+  /** Gets the visible part of the photo in full size. The picture stays soft until it is there. */
   private loadDetail(open: OpenPhoto, view: View): void {
     if (open.detail && covers(open.detail.part, view)) {
       return;
     }
 
-    if (this.full?.id === open.photo.id) {
+    if (this.full?.id !== open.photo.id) {
+      this.dropFull();
+      void this.loadFull(open.photo);
+
       return;
     }
 
-    const { photo } = open;
-    const entry = { id: photo.id, pixels: this.decodeFull(photo) };
-    this.full = entry;
-    entry.pixels.then(
-      () => this.cutDetail(open),
-      (error: unknown) => {
-        this.full = undefined;
-        this.onError(error);
-      },
+    const { pixels } = this.full;
+
+    if (!pixels) {
+      return;
+    }
+
+    const ratio = pixels.width / view.frameWidth;
+    // Some extra on every side, so not every small move needs a new part.
+    const padX = view.width * 0.25;
+    const padY = view.height * 0.25;
+    const part = photoPart(
+      this.renderer.context,
+      pixels,
+      clip(
+        {
+          x: (view.x - padX) * ratio,
+          y: (view.y - padY) * ratio,
+          width: (view.width + padX * 2) * ratio,
+          height: (view.height + padY * 2) * ratio,
+        },
+        pixels,
+      ),
     );
+    this.renderer.releasePhoto(open.detail?.part);
+    open.detail = { part, key: `${part.left},${part.top},${part.width}` };
   }
 
-  private async decodeFull(photo: Photo): Promise<Pixels> {
-    const { full, overview } = await decodePhoto(
-      photo.file,
-      this.renderer.context.pictureSpace,
-      true,
-    );
-    closePixels(overview);
+  private async loadFull(photo: Photo): Promise<void> {
+    const full: FullSize = { id: photo.id };
+    this.full = full;
+    const wanted = () => this.full === full;
 
-    return full;
-  }
+    try {
+      const decoded = await decodeFull(photo.file, this.renderer.context.pictureSpace, Infinity, {
+        urgent: true,
+        wanted,
+      });
+      closePixels(decoded.overview);
 
-  private async cutDetail(open: OpenPhoto): Promise<void> {
-    // The view can move while a part is being cut, so repeat until the visible part is there.
-    for (;;) {
-      const full = this.full;
-      const view = this.view();
-
-      if (this.open !== open || full?.id !== open.photo.id || !view || !this.stage.zoom) {
-        return;
-      }
-
-      if (!open.detail || !covers(open.detail.part, view)) {
-        const pixels = await full.pixels;
-        const ratio = pixels.width / view.frameWidth;
-        const padX = view.width * 0.25;
-        const padY = view.height * 0.25;
-        const part = photoPart(
-          this.renderer.context,
-          pixels,
-          clip(
-            {
-              x: (view.x - padX) * ratio,
-              y: (view.y - padY) * ratio,
-              width: (view.width + padX * 2) * ratio,
-              height: (view.height + padY * 2) * ratio,
-            },
-            pixels,
-          ),
-        );
-
-        if (this.open !== open) {
-          this.renderer.releasePhoto(part);
-
-          return;
-        }
-
-        this.renderer.releasePhoto(open.detail?.part);
-        open.detail = { part, key: `${part.left},${part.top},${part.width}` };
+      if (wanted()) {
+        full.pixels = decoded.full;
         this.invalidate();
+      } else {
+        closePixels(decoded.full);
       }
-
-      await nextTick();
-      await new Promise((resolve) => requestAnimationFrame(resolve));
+    } catch (error) {
+      // The entry stays without pixels, so the photo is not tried again on every move.
+      if (wanted()) {
+        this.onError(error);
+      }
     }
   }
 
-  /** Draws a small version of a picture, for the film list and the roll. */
+  /**
+   * Draws a small version of a picture, for the film list and the roll. Returns false when it was not
+   * drawn, because it was no longer wanted or the graphics card was not ready.
+   */
   async drawThumbnail(
     target: HTMLCanvasElement,
     source: ImageBitmap,
     settings: Settings,
     seed: number,
-  ): Promise<void> {
+    wanted: () => boolean,
+  ): Promise<boolean> {
     const key = tablesKey(settings, DRAFT_SIZE);
     let promise = this.smallTables.get(key);
 
@@ -451,8 +472,8 @@ export class Engine {
     const { gl } = renderer.context;
     const { width, height } = source;
 
-    if (gl.isContextLost() || width === 0) {
-      return;
+    if (!wanted() || gl.isContextLost() || width === 0) {
+      return false;
     }
 
     const photo = renderer.context.picture(source, true);
@@ -480,6 +501,8 @@ export class Engine {
     target.width = width;
     target.height = height;
     target.getContext("2d")!.putImageData(image, 0, 0);
+
+    return true;
   }
 
   /**
@@ -498,18 +521,22 @@ export class Engine {
     const { context } = renderer;
     const [tables, decoded] = await Promise.all([
       this.buildTables(settings, FINAL_SIZE),
-      decodePhoto(photo.file, context.pictureSpace, true),
+      decodeFull(photo.file, context.pictureSpace, longSide),
     ]);
-    const { full: pixels, look } = decoded;
+    const { full: pixels, look, fullWidth, fullHeight } = decoded;
     const pipeline = new Pipeline(renderer, depth === 8 ? "byte" : "half");
     const textures = renderer.upload(tables);
     const overview = wholePhoto(context, decoded.overview);
     closePixels(decoded.overview);
+    // Forgets errors of earlier work, so every error seen below belongs to this photo.
+    context.takeError();
 
     try {
-      const scale = Math.min(1, longSide / Math.max(pixels.width, pixels.height));
-      const frameWidth = Math.max(1, Math.round(pixels.width * scale));
-      const frameHeight = Math.max(1, Math.round(pixels.height * scale));
+      const scale = Math.min(1, longSide / Math.max(fullWidth, fullHeight));
+      const frameWidth = Math.max(1, Math.round(fullWidth * scale));
+      const frameHeight = Math.max(1, Math.round(fullHeight * scale));
+      const stepX = pixels.width / frameWidth;
+      const stepY = pixels.height / frameHeight;
       const margin = tileMargin(settings, frameWidth, frameHeight);
       const capacity = {
         width: Math.min(frameWidth, TILE + margin * 2),
@@ -536,12 +563,12 @@ export class Engine {
             height: Math.min(frameHeight, y + area.height + margin) - top,
           };
           const source = {
-            x: view.x / scale,
-            y: view.y / scale,
-            width: view.width / scale,
-            height: view.height / scale,
+            x: view.x * stepX,
+            y: view.y * stepY,
+            width: view.width * stepX,
+            height: view.height * stepY,
           };
-          const part = photoPart(context, pixels, source, scale < 0.75);
+          const part = photoPart(context, pixels, source, stepX > 1.33);
           const shot: Shot = {
             photo: part,
             overview,
@@ -549,10 +576,13 @@ export class Engine {
             id: `${photo.id}/full`,
             seed: photo.seed,
           };
-          pipeline.render(shot, textures, settings, view, capacity);
-          const result = await this.readBack({ ...area, x: x - left, y: y - top }, depth);
-          renderer.releasePhoto(part);
-          tile(result, area);
+
+          try {
+            pipeline.render(shot, textures, settings, view, capacity);
+            tile(await this.readBack({ ...area, x: x - left, y: y - top }, depth), area);
+          } finally {
+            renderer.releasePhoto(part);
+          }
         }
       }
     } finally {
@@ -572,34 +602,40 @@ export class Engine {
     const count = area.width * area.height * 4;
     const pixels = depth === 8 ? new Uint8ClampedArray(count) : new Float32Array(count);
     const buffer = gl.createBuffer();
-    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buffer);
-    gl.bufferData(gl.PIXEL_PACK_BUFFER, pixels.byteLength, gl.STREAM_READ);
-    gl.readPixels(
-      area.x,
-      area.y,
-      area.width,
-      area.height,
-      gl.RGBA,
-      depth === 8 ? gl.UNSIGNED_BYTE : gl.FLOAT,
-      0,
-    );
-    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
-    const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
-    gl.flush();
 
-    while (fence && gl.clientWaitSync(fence, 0, 0) === gl.TIMEOUT_EXPIRED) {
-      await nextTick();
+    try {
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buffer);
+      gl.bufferData(gl.PIXEL_PACK_BUFFER, pixels.byteLength, gl.STREAM_READ);
+      gl.readPixels(
+        area.x,
+        area.y,
+        area.width,
+        area.height,
+        gl.RGBA,
+        depth === 8 ? gl.UNSIGNED_BYTE : gl.FLOAT,
+        0,
+      );
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+      const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      gl.flush();
+
+      while (fence && gl.clientWaitSync(fence, 0, 0) === gl.TIMEOUT_EXPIRED) {
+        await nextTick();
+      }
+
+      gl.deleteSync(fence);
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buffer);
+      gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, pixels);
+      const error = this.renderer.context.takeError();
+
+      // Without this check, a tile that did not fit into graphics memory would be saved as a black square.
+      if (error || gl.isContextLost()) {
+        throw new Error(`The graphics card could not draw this photo (${error})`);
+      }
+    } finally {
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+      gl.deleteBuffer(buffer);
     }
-
-    if (gl.isContextLost()) {
-      throw new Error("The graphics card stopped responding");
-    }
-
-    gl.deleteSync(fence);
-    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buffer);
-    gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, pixels);
-    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
-    gl.deleteBuffer(buffer);
 
     return pixels;
   }

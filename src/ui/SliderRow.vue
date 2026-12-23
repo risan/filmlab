@@ -22,8 +22,9 @@ const track = computed(() => {
 });
 
 function set(event: Event, gesture?: string): void {
-  const next = Number((event.target as HTMLInputElement).value);
+  const next = (event.target as HTMLInputElement).valueAsNumber;
 
+  // An empty or impossible entry is not a number.
   if (Number.isFinite(next)) {
     const { min, max } = range.value;
     change({ [control.key]: Math.min(max, Math.max(min, next)) }, gesture);
@@ -42,7 +43,7 @@ function finish(): void {
 
 function type(event: Event): void {
   set(event);
-  // An empty or impossible entry falls back to the value that is in use.
+  // Shows the value that is in use, which differs after an empty entry or one outside the range.
   (event.target as HTMLInputElement).value = String(value.value);
 }
 </script>

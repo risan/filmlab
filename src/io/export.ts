@@ -1,6 +1,5 @@
 import type { Engine, Photo } from "../engine/engine";
 import type { Settings } from "../engine/settings";
-import { isRaw } from "./decode";
 import { addExif, readExif } from "./exif";
 import { TiffWriter } from "./tiff";
 import { ZipWriter } from "./zip";
@@ -45,12 +44,14 @@ export async function exportPhoto(
 
   let canvas: OffscreenCanvas | undefined;
   let context: OffscreenCanvasRenderingContext2D | null | undefined;
+  const size = { width: 0, height: 0 };
   await engine.renderFull(
     photo,
     settings,
     longSide,
     8,
     (width, height) => {
+      Object.assign(size, { width, height });
       canvas = new OffscreenCanvas(width, height);
       // Frequent reading keeps the picture in normal memory, where the encoder needs it.
       context = canvas.getContext("2d", { alpha: false, willReadFrequently: true });
@@ -75,11 +76,11 @@ export async function exportPhoto(
   canvas!.width = 1;
   canvas!.height = 1;
 
-  if (options.format === "jpeg" && !isRaw(photo.file)) {
-    const exif = readExif(await photo.file.arrayBuffer());
+  if (options.format === "jpeg") {
+    const camera = readExif(await photo.file.arrayBuffer());
 
-    if (exif) {
-      return addExif(blob, exif);
+    if (camera) {
+      return addExif(blob, camera, size.width, size.height);
     }
   }
 
@@ -90,11 +91,18 @@ export async function exportPhoto(
 export function exportName(photo: Photo, filmName: string, format: FileFormat): string {
   const { name } = photo.file;
   const dot = name.lastIndexOf(".");
+  // Signs that mean something in a path on any system must not end up in a ZIP file.
+  const base = (dot > 0 ? name.slice(0, dot) : name).replaceAll(/[\\/:*?"<>|\p{Cc}]/gu, "_");
 
-  return `${dot > 0 ? name.slice(0, dot) : name} ${filmName}.${EXTENSION[format]}`;
+  return `${base} ${filmName}.${EXTENSION[format]}`;
 }
 
-export function download(blob: Blob, name: string): void {
+export interface NamedBlob {
+  name: string;
+  blob: Blob;
+}
+
+export function download({ name, blob }: NamedBlob): void {
   const link = document.createElement("a");
   link.href = URL.createObjectURL(blob);
   link.download = name;
@@ -102,32 +110,41 @@ export function download(blob: Blob, name: string): void {
   setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
 }
 
-/** Collects finished files and saves them as one ZIP, or as several when they get very large. */
-export class BatchSaver {
-  private zip = new ZipWriter();
+/** Packs finished files into one ZIP, or into several when they get very large. */
+export class Batch {
+  private readonly parts: ZipWriter[] = [];
   private readonly names = new Set<string>();
-  private part = 1;
 
-  async add(name: string, file: Blob): Promise<void> {
-    if (this.zip.size > 0 && this.zip.size + file.size > ZIP_LIMIT) {
-      this.save();
-    }
+  constructor(private readonly limit = ZIP_LIMIT) {}
 
+  /** Returns the name inside the ZIP, which differs when two photos have the same name. */
+  async add(name: string, file: Blob): Promise<string> {
     let unique = name;
 
-    for (let n = 2; this.names.has(unique); n++) {
+    // Windows and macOS see "A.jpg" and "a.jpg" as the same file.
+    for (let n = 2; this.names.has(unique.toLowerCase()); n++) {
       unique = name.replace(/(\.\w+)$/, ` (${n})$1`);
     }
 
-    this.names.add(unique);
-    await this.zip.add(unique, file);
+    let part = this.parts.at(-1);
+
+    if (!part || (part.size > 0 && part.size + file.size > this.limit)) {
+      part = new ZipWriter();
+      this.parts.push(part);
+    }
+
+    await part.add(unique, file);
+    this.names.add(unique.toLowerCase());
+
+    return unique;
   }
 
-  save(): void {
-    if (this.zip.size > 0) {
-      download(this.zip.finish(), this.part === 1 ? "filmsim.zip" : `filmsim-${this.part}.zip`);
-      this.zip = new ZipWriter();
-      this.part += 1;
-    }
+  finish(): NamedBlob[] {
+    const full = this.parts.filter((part) => part.size > 0);
+
+    return full.map((part, i) => ({
+      name: full.length === 1 ? "filmsim.zip" : `filmsim-${i + 1}.zip`,
+      blob: part.finish(),
+    }));
   }
 }

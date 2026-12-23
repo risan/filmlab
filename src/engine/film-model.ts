@@ -337,6 +337,15 @@ function contrastFactor(value: number): number {
   return 2 ** (value / 125);
 }
 
+/** No contrast setting can make the paper darker than this. */
+function paperMaximum(paper: PaperData): number {
+  const layers = [0, 1, 2].map((layer) =>
+    paper.amplitudes.subarray(layer * 3, layer * 3 + 3).reduce((sum, value) => sum + value, 0),
+  );
+
+  return Math.max(...layers) + 0.01;
+}
+
 /** Paper density over log exposure. Contrast turns the curve around middle gray, like a paper grade. */
 function printCurve(paper: PaperData, settings: Settings): Float32Array {
   const table = new Float32Array(PRINT_STEPS * 3);
@@ -372,7 +381,10 @@ interface Transmittance {
 
 const transmittanceCache = new WeakMap<Float32Array, Transmittance>();
 
-/** Powers of ten are the slow part of the print, so they are looked up. */
+/**
+ * Powers of ten are the slow part of the print, so they are looked up. `top` must be the same on every call
+ * for the same dyes, because the table is kept.
+ */
 function transmittance(dyes: Float32Array, top: number): Transmittance {
   const known = transmittanceCache.get(dyes);
 
@@ -681,7 +693,7 @@ function printLut(
   ) as Vec3;
 
   const write = displayWriter(viewer, levels, settings);
-  const view = viewer.fast(Math.max(...deepest) + 0.01);
+  const view = viewer.fast(paperMaximum(paper));
   const lut = new Float32Array(size ** 3 * 4);
   const xyz = new Float64Array(3);
   const steps = top.map((value) => (value * DENSITY_HEADROOM) / (size - 1)) as Vec3;

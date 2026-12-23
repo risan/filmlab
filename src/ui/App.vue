@@ -51,7 +51,7 @@ const hasFiles = (event: DragEvent) => event.dataTransfer?.types.includes("Files
 function dragOver(event: DragEvent): void {
   if (hasFiles(event)) {
     event.preventDefault();
-    dropping.value = true;
+    dropping.value = !isBlocked();
   }
 }
 
@@ -61,17 +61,24 @@ function dragLeave(event: DragEvent): void {
   }
 }
 
+/** While a window like Save is open, nothing may change behind it. */
+const isBlocked = () => document.querySelector("dialog[open]") !== null;
+
 function drop(event: DragEvent): void {
   dropping.value = false;
 
   if (hasFiles(event)) {
+    // Also when blocked: otherwise the browser leaves this page and opens the file.
     event.preventDefault();
-    addFiles(event.dataTransfer!.files);
+
+    if (!isBlocked()) {
+      addFiles(event.dataTransfer!.files);
+    }
   }
 }
 
 function paste(event: ClipboardEvent): void {
-  if (event.clipboardData?.files.length) {
+  if (event.clipboardData?.files.length && !isBlocked()) {
     addFiles(event.clipboardData.files);
   }
 }
@@ -83,7 +90,8 @@ function shortcut(event: KeyboardEvent): void {
     (event.ctrlKey || event.metaKey) &&
     !event.shiftKey &&
     event.key.toLowerCase() === "z" &&
-    !typing
+    !typing &&
+    !isBlocked()
   ) {
     event.preventDefault();
     undo();
@@ -122,7 +130,7 @@ onBeforeUnmount(() => {
         aria-label="Add photos"
         @click="picker!.click()"
       >
-        Add<span class="wide-only">photos</span>
+        <span>Add<span class="wide-only"> photos</span></span>
       </button>
       <button
         type="button"
@@ -351,6 +359,25 @@ aside {
 
   .panel {
     padding: 12px 16px calc(16px + env(safe-area-inset-bottom));
+  }
+}
+
+/* A phone on its side is too low to stack everything, so the controls go next to the photo. */
+@media (max-width: 899px) and (max-height: 500px) {
+  .app {
+    grid-template: "header header" auto "main aside" minmax(0, 1fr) / minmax(0, 1fr) minmax(
+        260px,
+        38vw
+      );
+  }
+
+  aside {
+    border-top: 0;
+    border-left: 1px solid var(--line);
+  }
+
+  .sample {
+    display: none;
   }
 }
 

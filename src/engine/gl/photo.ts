@@ -50,26 +50,28 @@ export function wholePhoto(context: Context, pixels: Pixels): PhotoTexture {
 let cutter: OffscreenCanvasRenderingContext2D | undefined;
 
 /**
- * Copies a rectangle of a photo onto a small canvas. Asking createImageBitmap for the rectangle would be
+ * Uploads a rectangle of a photo by way of a small canvas. Asking createImageBitmap for the rectangle would be
  * shorter, but Chromium cuts the wrong part of photos that the camera stored sideways.
  */
 function cut(
+  context: Context,
   bitmap: ImageBitmap,
-  x: number,
-  y: number,
-  width: number,
-  height: number,
-  space: SourceSpace,
-): OffscreenCanvas {
+  { x, y, width, height }: Rect,
+  smaller: boolean,
+): WebGLTexture {
   cutter ??= new OffscreenCanvas(1, 1).getContext("2d", {
     alpha: false,
-    colorSpace: space === "p3" ? "display-p3" : "srgb",
+    colorSpace: context.pictureSpace === "p3" ? "display-p3" : "srgb",
   })!;
   cutter.canvas.width = width;
   cutter.canvas.height = height;
   cutter.drawImage(bitmap, -x, -y);
+  const texture = context.picture(cutter.canvas, smaller);
+  // Gives the memory back.
+  cutter.canvas.width = 1;
+  cutter.canvas.height = 1;
 
-  return cutter.canvas;
+  return texture;
 }
 
 /** `smaller` prepares the texture for being drawn at a reduced size. */
@@ -86,7 +88,7 @@ export function photoPart(
   const height = Math.min(pixels.height, Math.ceil(wanted.y + wanted.height) + 1) - y;
   const texture =
     pixels.kind === "bitmap"
-      ? context.picture(cut(pixels.bitmap, x, y, width, height, context.pictureSpace), smaller)
+      ? cut(context, pixels.bitmap, { x, y, width, height }, smaller)
       : context.pixels(pixels.data, pixels.width, x, y, width, height, smaller);
 
   return {

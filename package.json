@@ -15,7 +15,8 @@
     "format:check": "oxfmt --check .",
     "test": "vitest run",
     "test:e2e": "playwright test",
-    "deploy": "npm run build && wrangler deploy"
+    "build:publish": "vue-tsc --noEmit && vite build --mode publish",
+    "deploy": "npm run build:publish && wrangler deploy"
   },
   "dependencies": {
     "@colorhythm/libraw-wasm": "^1.1.1",

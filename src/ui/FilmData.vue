@@ -30,7 +30,10 @@ watch(
         film.value = data;
       }
     } catch {
-      failed.value = true;
+      if (settings.value.film === id) {
+        film.value = undefined;
+        failed.value = true;
+      }
     }
   },
   { immediate: true },

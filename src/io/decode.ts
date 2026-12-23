@@ -4,9 +4,9 @@ import type { RawPhoto } from "./raw.worker";
 
 /** Longest side of the picture that is kept while editing. */
 export const PREVIEW_SIZE = 2560;
-const THUMBNAIL_SIZE = 320;
+const THUMBNAIL_SIZE = 256;
 /** Decoders hold a lot of memory, so they are stopped when they have nothing to do. */
-const IDLE_MS = 5000;
+const DECODER_LIMITS = { idleMs: 5000, timeoutMs: 180_000 };
 
 export interface DecodedPhoto {
   /** The whole photo, reduced to PREVIEW_SIZE. */
@@ -25,12 +25,51 @@ type PictureSpace = "srgb" | "p3";
 
 const heic = new WorkerClient(
   () => new Worker(new URL("./heic.worker.ts", import.meta.url), { type: "module" }),
-  IDLE_MS,
+  DECODER_LIMITS,
 );
 const raw = new WorkerClient(
   () => new Worker(new URL("./raw.worker.ts", import.meta.url), { type: "module" }),
-  IDLE_MS,
+  DECODER_LIMITS,
 );
+
+interface Turn {
+  /** Goes before photos that wait for a thumbnail or to be saved. */
+  urgent?: boolean;
+  /** Asked when the turn comes: is the result still needed? */
+  wanted?: () => boolean;
+}
+
+/** Says that a photo was not decoded, because nobody needed it any more. */
+export class NotNeededError extends Error {}
+
+const waiting: { urgent: boolean; start: () => void }[] = [];
+let busy = false;
+
+/** One decoded photo can take hundreds of megabytes, so photos are decoded one at a time. */
+async function inTurn<T>(turn: Turn, decode: () => Promise<T>): Promise<T> {
+  if (busy) {
+    await new Promise<void>((start) => waiting.push({ urgent: turn.urgent ?? false, start }));
+  }
+
+  busy = true;
+
+  try {
+    if (turn.wanted && !turn.wanted()) {
+      throw new NotNeededError();
+    }
+
+    return await decode();
+  } finally {
+    const first = waiting.findIndex((job) => job.urgent);
+    const [next] = waiting.splice(Math.max(0, first), 1);
+
+    if (next) {
+      next.start();
+    } else {
+      busy = false;
+    }
+  }
+}
 
 export const RAW_EXTENSIONS = [
   "dng",
@@ -104,14 +143,16 @@ function shrink(bitmap: ImageBitmap, limit: number): Promise<ImageBitmap> {
 }
 
 /** Small picture for the roll. RAW files carry a finished JPEG that is much faster to read. */
-export async function decodeThumbnail(file: File): Promise<ImageBitmap> {
-  const bitmap = isRaw(file)
-    ? await raw.request<ImageBitmap>({ file, want: "thumbnail" })
-    : await decodeBitmap(file);
-  const small = await shrink(bitmap, THUMBNAIL_SIZE);
-  bitmap.close();
+export function decodeThumbnail(file: File, wanted: () => boolean): Promise<ImageBitmap> {
+  return inTurn({ wanted }, async () => {
+    const bitmap = isRaw(file)
+      ? await raw.request<ImageBitmap>({ file, want: "thumbnail" })
+      : await decodeBitmap(file);
+    const small = await shrink(bitmap, THUMBNAIL_SIZE);
+    bitmap.close();
 
-  return small;
+    return small;
+  });
 }
 
 const asPixels = (bitmap: ImageBitmap): Pixels => ({
@@ -121,15 +162,36 @@ const asPixels = (bitmap: ImageBitmap): Pixels => ({
   height: bitmap.height,
 });
 
-export function decodePhoto(file: File, space: PictureSpace, full: true): Promise<FullPhoto>;
-export function decodePhoto(file: File, space: PictureSpace, full: false): Promise<DecodedPhoto>;
-export async function decodePhoto(
+/** The photo for editing on screen. */
+export function decodeOverview(file: File, space: PictureSpace, turn: Turn): Promise<DecodedPhoto> {
+  return inTurn({ urgent: true, ...turn }, () => decode(file, space));
+}
+
+/**
+ * The photo in full size as well. With a limit, "full" is reduced to about that size, and never to less:
+ * a small export of a large photo then needs little graphics memory.
+ */
+export function decodeFull(
   file: File,
   space: PictureSpace,
-  full: boolean,
+  limit: number,
+  turn: Turn = {},
+): Promise<FullPhoto> {
+  return inTurn(turn, () => decode(file, space, limit) as Promise<FullPhoto>);
+}
+
+async function decode(
+  file: File,
+  space: PictureSpace,
+  fullLimit?: number,
 ): Promise<DecodedPhoto | FullPhoto> {
   if (isRaw(file)) {
-    const photo = await raw.request<RawPhoto>({ file, want: "photo", limit: PREVIEW_SIZE, full });
+    const photo = await raw.request<RawPhoto>({
+      file,
+      want: "photo",
+      limit: PREVIEW_SIZE,
+      fullLimit,
+    });
 
     return {
       overview: { kind: "raw", ...photo.overview },
@@ -142,20 +204,21 @@ export async function decodePhoto(
 
   const bitmap = await decodeBitmap(file);
   const { width: fullWidth, height: fullHeight } = bitmap;
+  const longSide = Math.max(fullWidth, fullHeight);
   const result = { look: { linear: false, space, clip: 1 }, fullWidth, fullHeight };
-  const isSmall = Math.max(fullWidth, fullHeight) <= PREVIEW_SIZE;
 
-  if (isSmall && !full) {
+  if (fullLimit === undefined && longSide <= PREVIEW_SIZE) {
     return { ...result, overview: asPixels(bitmap) };
   }
 
   const overview = asPixels(await shrink(bitmap, PREVIEW_SIZE));
 
-  if (full) {
+  if (fullLimit !== undefined && longSide <= fullLimit) {
     return { ...result, overview, full: asPixels(bitmap) };
   }
 
+  const full = fullLimit === undefined ? undefined : asPixels(await shrink(bitmap, fullLimit));
   bitmap.close();
 
-  return { ...result, overview };
+  return { ...result, overview, ...(full && { full }) };
 }

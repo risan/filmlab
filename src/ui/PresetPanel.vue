@@ -4,7 +4,7 @@ import { DEFAULTS, type Settings } from "../engine/settings";
 import { filmCard } from "../films";
 import { download } from "../io/export";
 import { BUILT_IN, serializePresets, type Preset } from "../presets";
-import { change, importPresets, notify, presets, savePreset, setPresets, settings } from "../store";
+import { change, importPresets, presets, savePreset, setPresets, settings } from "../store";
 
 const name = ref("");
 const picker = useTemplateRef<HTMLInputElement>("picker");
@@ -18,9 +18,7 @@ function save(): void {
   const text = name.value.trim();
 
   if (text) {
-    const replaces = presets.value.some((preset) => preset.name === text);
     savePreset(text);
-    notify(replaces ? `Updated “${text}”.` : `Saved “${text}”.`);
     name.value = "";
   }
 }
@@ -30,10 +28,10 @@ function remove(preset: Preset): void {
 }
 
 function exportAll(): void {
-  download(
-    new Blob([serializePresets(presets.value)], { type: "application/json" }),
-    "filmsim-presets.json",
-  );
+  download({
+    name: "filmsim-presets.json",
+    blob: new Blob([serializePresets(presets.value)], { type: "application/json" }),
+  });
 }
 
 async function pick(event: Event): Promise<void> {

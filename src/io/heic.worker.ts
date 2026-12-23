@@ -1,5 +1,6 @@
 import createLibheif from "libheif-js/libheif-wasm/libheif-bundle.mjs";
 import { serve } from "../worker-client";
+import { heifColorSpace } from "./heif";
 
 interface HeifPixels {
   data: Uint8ClampedArray<ArrayBuffer>;
@@ -10,6 +11,7 @@ interface HeifPixels {
 interface HeifImage {
   get_width(): number;
   get_height(): number;
+  is_primary(): boolean;
   display(target: HeifPixels, done: (result: HeifPixels | null) => void): void;
   free(): void;
 }
@@ -21,17 +23,6 @@ interface Libheif {
 
 let libheif: Libheif | undefined;
 
-/** iPhones save in Display P3 and say so in a colour profile or in a short colour code. */
-function isDisplayP3(bytes: Uint8Array): boolean {
-  const head = new TextDecoder("latin1").decode(bytes.subarray(0, 200_000));
-
-  return (
-    head.includes("Display P3") ||
-    head.includes("\0D\0i\0s\0p\0l\0a\0y\0 \0P\x003") ||
-    head.includes("colrnclx\0\x0c")
-  );
-}
-
 serve<{ file: Blob }>(async ({ file }) => {
   libheif ??= createLibheif() as Libheif;
   const bytes = new Uint8Array(await file.arrayBuffer());
@@ -40,7 +31,8 @@ serve<{ file: Blob }>(async ({ file }) => {
 
   try {
     images = decoder.decode(bytes);
-    const image = images[0];
+    // A file can hold several pictures, and the main one is not always the first.
+    const image = images.find((item) => item.is_primary()) ?? images[0];
 
     if (!image) {
       throw new Error("No picture found in this file");
@@ -60,7 +52,7 @@ serve<{ file: Blob }>(async ({ file }) => {
         },
       );
     });
-    const colorSpace = isDisplayP3(bytes) ? "display-p3" : "srgb";
+    const colorSpace = heifColorSpace(new DataView(bytes.buffer));
     const bitmap = await createImageBitmap(
       new ImageData(pixels.data, width, height, { colorSpace }),
     );

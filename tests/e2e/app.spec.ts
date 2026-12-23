@@ -119,8 +119,10 @@ test("saves one photo in full size, upright, with its camera information", async
   await page.getByRole("button", { name: "Save", exact: true }).click();
   const { name, data } = await save(page, "Save photo");
   expect(name).toBe("rotated Portra 400.jpg");
-  const exif = Buffer.from(readExif(new Uint8Array(data).buffer)!).toString("latin1");
-  expect(exif).toContain("Test Phone");
+  const camera = readExif(new Uint8Array(data).buffer)!;
+  expect(camera.image.map((entry) => Buffer.from(entry.data).toString()).join()).toContain(
+    "Test Phone",
+  );
   const size = await page.evaluate(async (base64) => {
     const bitmap = await createImageBitmap(
       new Blob([Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))]),
@@ -269,4 +271,126 @@ test("recovers when the graphics card resets", async ({ page }) => {
   await expect
     .poll(async () => difference(await colorAt(page, 0.3, 0.3), before))
     .toBeGreaterThan(10);
+});
+
+test("clearing the exact value of a slider changes nothing", async ({ page }) => {
+  await openApp(page);
+  const exact = page.getByRole("spinbutton", { name: "Strength, exact value" });
+  await exact.fill("");
+  await exact.press("Enter");
+  await expect(exact).toHaveValue("100");
+  await expect(page.getByRole("button", { name: "Undo" })).toBeDisabled();
+});
+
+test("nothing can change the photos while they are being saved", async ({ page }) => {
+  await openApp(page);
+  await addPhotos(page, "rotated.jpg", "photo.heic");
+  await page.getByRole("button", { name: "Gold 200" }).click();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await page.keyboard.press("Control+z");
+  const { data } = await save(page, "Save 2 photos");
+  const names = data.toString("latin1");
+  expect(names).toContain("rotated Gold 200.jpg");
+  expect(names).toContain("photo Gold 200.jpg");
+});
+
+test("a film that cannot be loaded says so and can be tried again", async ({ page }) => {
+  await openApp(page);
+  await page.route("**/stocks/kodak_ektar_100.bin*", (route) => route.abort());
+  await page.getByRole("button", { name: "Ektar 100" }).click();
+  const notice = page.getByRole("alert").filter({ hasText: "This film could not be loaded" });
+  await expect(notice).toBeVisible();
+  await page.unroute("**/stocks/kodak_ektar_100.bin*");
+  await notice.getByRole("button", { name: "Try again" }).click();
+  await expect(notice).toBeHidden();
+});
+
+test("RAW photos work again after the decoder could not be loaded", async ({ page }) => {
+  await openApp(page);
+  await page.route("**/*.wasm", (route) => route.abort());
+  await page
+    .getByTestId("photo-files")
+    .setInputFiles([fixture("photo.dng"), fixture("rotated.jpg")]);
+  await expect(page.getByRole("alert")).toContainText("photo.dng could not be opened");
+  await page.getByRole("button", { name: /^Photo 2/ }).click();
+  await expect(page.getByRole("alert")).toBeHidden();
+  await page.unroute("**/*.wasm");
+  await page.getByRole("button", { name: /^Photo 1/ }).click();
+  await expect(page.getByText("Opening photo…")).toBeHidden();
+  await expect(page.getByRole("alert")).toBeHidden();
+});
+
+test("a removed photo leaves nothing behind", async ({ page }) => {
+  await openApp(page);
+  await addPhotos(page, "rotated.jpg");
+  const previews = page.locator(".film canvas");
+  const widths = () =>
+    previews.evaluateAll((list) => list.map((canvas) => (canvas as HTMLCanvasElement).width));
+  await expect.poll(async () => Math.min(...(await widths()))).toBeGreaterThan(3);
+  await page.getByTestId("photo-files").setInputFiles(fixture("photo.dng"));
+  // Removes both, the second one while it is still being opened.
+  await page.getByRole("button", { name: "Remove photo.dng" }).click();
+  await page.getByRole("button", { name: "Remove rotated.jpg" }).click();
+  await expect(page.getByText("Drop photos here")).toBeVisible();
+  await expect.poll(async () => Math.max(...(await widths()))).toBe(3);
+});
+
+test("zooming side by side stays at the point under the pointer", async ({ page }) => {
+  await openApp(page);
+  await addPhotos(page, "rotated.jpg");
+  await page.getByRole("button", { name: "Side by side" }).click();
+  await expect
+    .poll(async () => difference(await colorAt(page, 0.15, 0.4), [200, 60, 50]))
+    .toBeLessThan(6);
+  const box = (await page.locator(".area").boundingBox())!;
+  await page.mouse.dblclick(box.x + box.width * 0.65, box.y + box.height * 0.4);
+  await expect(page.locator(".area")).toHaveClass(/zoomed/);
+  await expect
+    .poll(async () => difference(await colorAt(page, 0.15, 0.4), [200, 60, 50]))
+    .toBeLessThan(6);
+});
+
+test("a batch of hundred photos only draws the thumbnails on screen", async ({ page }) => {
+  await openApp(page);
+  const buffer = readFileSync(fixture("photo.webp"));
+  await page.getByTestId("photo-files").setInputFiles(
+    Array.from({ length: 100 }, (_, i) => ({
+      name: `${i + 1}.webp`,
+      mimeType: "image/webp",
+      buffer,
+    })),
+  );
+  const drawn = () =>
+    page
+      .locator(".roll canvas")
+      .evaluateAll(
+        (list) => list.filter((canvas) => (canvas as HTMLCanvasElement).width > 3).length,
+      );
+  await expect.poll(drawn).toBeGreaterThan(4);
+  await page.getByRole("button", { name: /^Photo 100/ }).scrollIntoViewIfNeeded();
+  await expect
+    .poll(() =>
+      page
+        .locator(".roll canvas")
+        .last()
+        .evaluate((canvas) => (canvas as HTMLCanvasElement).width),
+    )
+    .toBeGreaterThan(3);
+  expect(await drawn()).toBeLessThan(30);
+});
+
+test("the licences of all parts come with the site", async ({ request }) => {
+  const text = await (await request.get("/licenses.txt")).text();
+
+  for (const part of [
+    "GNU GENERAL PUBLIC LICENSE",
+    "GNU LESSER GENERAL PUBLIC LICENSE",
+    "CC BY-SA 4.0",
+    "LibRaw",
+    "Vue",
+    "SIL OPEN FONT LICENSE",
+    "COMMON DEVELOPMENT AND DISTRIBUTION LICENSE",
+  ]) {
+    expect(text.toUpperCase()).toContain(part.toUpperCase());
+  }
 });

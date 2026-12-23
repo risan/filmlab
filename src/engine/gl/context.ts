@@ -331,6 +331,18 @@ void main() { color = vec4(texelFetch(uInput, ivec2(gl_FragCoord.xy), 0).rgb, 1.
     gl.drawBuffers(targets.map((_, slot) => gl.COLOR_ATTACHMENT0 + slot));
   }
 
+  /** Returns the first WebGL error since the last call, or zero, and clears all of them. */
+  takeError(): number {
+    const { gl } = this;
+    const first = gl.getError();
+
+    while (!gl.isContextLost() && gl.getError() !== gl.NO_ERROR) {
+      // Every kind of error has its own flag, and each call clears one.
+    }
+
+    return first;
+  }
+
   delete(...textures: (WebGLTexture | undefined)[]): void {
     for (const texture of textures) {
       if (texture) {

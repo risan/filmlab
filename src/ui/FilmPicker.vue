@@ -19,6 +19,13 @@ watch(
     const mine = ++turn;
 
     if (!thumbnail) {
+      // Never leave pictures of a photo that was removed, or of the one before.
+      for (const canvas of canvases.value ?? []) {
+        canvas.width = 3;
+        canvas.height = 2;
+        canvas.dataset.shown = "";
+      }
+
       return;
     }
 
@@ -31,9 +38,11 @@ watch(
       const key = `${active.value?.id}/${film}`;
 
       if (canvas.dataset.shown !== key) {
-        canvas.dataset.shown = (await drawSmall(canvas, thumbnail, { ...DEFAULTS, film }, 1))
-          ? key
-          : "";
+        const wanted = () => mine === turn;
+
+        if (await drawSmall(canvas, thumbnail, { ...DEFAULTS, film }, 1, wanted)) {
+          canvas.dataset.shown = key;
+        }
       }
     }
   },

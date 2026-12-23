@@ -1,46 +1,7 @@
 <script setup lang="ts">
-import { useTemplateRef, watch } from "vue";
 import { filmCard } from "../films";
-import { activeId, dragging, photos, removePhoto, settingsOf } from "../store";
-import { drawSmall } from "./engine-host";
-
-const canvases = useTemplateRef<HTMLCanvasElement[]>("canvases");
-let turn = 0;
-
-/** Every frame shows its photo with its current look. Waits until a slider is let go. */
-watch(
-  [
-    () =>
-      photos.value.map((photo) => [photo.id, photo.thumbnail, { ...settingsOf(photo) }] as const),
-    dragging,
-    canvases,
-  ],
-  async () => {
-    const mine = ++turn;
-
-    if (dragging.value) {
-      return;
-    }
-
-    for (const photo of photos.value) {
-      const canvas = canvases.value?.find((item) => item.dataset.photo === photo.id);
-      const look = JSON.stringify(settingsOf(photo));
-
-      if (!canvas || !photo.thumbnail || canvas.dataset.look === look) {
-        continue;
-      }
-
-      await drawSmall(canvas, photo.thumbnail, { ...settingsOf(photo) }, photo.seed);
-
-      if (mine !== turn) {
-        return;
-      }
-
-      canvas.dataset.look = look;
-    }
-  },
-  { immediate: true, flush: "post" },
-);
+import { activeId, photos, removePhoto, settingsOf } from "../store";
+import RollFrame from "./RollFrame.vue";
 </script>
 
 <template>
@@ -58,13 +19,7 @@ watch(
           :aria-current="photo.id === activeId ? 'true' : undefined"
           @click="activeId = photo.id"
         >
-          <canvas
-            ref="canvases"
-            :data-photo="photo.id"
-            width="3"
-            height="2"
-            aria-hidden="true"
-          ></canvas>
+          <RollFrame :photo="photo" />
           <span v-if="photo.failed" class="failed">Not readable</span>
         </button>
         <span class="print" aria-hidden="true">
@@ -115,15 +70,6 @@ li {
   position: relative;
   height: 66px;
   border-radius: 2px;
-}
-
-.frame canvas {
-  display: block;
-  width: auto;
-  height: 100%;
-  min-width: 48px;
-  border-radius: 2px;
-  background: #2b2b2b;
 }
 
 .frame:focus-visible {

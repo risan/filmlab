@@ -5,6 +5,7 @@ Also writes reference colours computed by spektrafilm itself, which the app's te
 Usage: python export_web_data.py [--reference]   (run make_profiles.py first)
 """
 
+import hashlib
 import json
 import sys
 from pathlib import Path
@@ -15,7 +16,7 @@ from spektrafilm import init_params, simulate
 from spektrafilm.config import STANDARD_OBSERVER_CMFS
 from spektrafilm.model.color_filters import custom_dichroic_filters
 from spektrafilm.model.illuminants import standard_illuminant
-from spektrafilm.profiles.io import load_profile
+from spektrafilm.profiles.io import load_profile, profile_from_dict
 from spektrafilm.runtime.params_builder import digest_params
 from spektrafilm.utils.gamut_compression import InputGamutCompressSpec, OutputGamutCompressSpec
 from spektrafilm.utils.io import read_neutral_print_filters
@@ -81,7 +82,13 @@ GRANULARITY = {
     "kodak_verita_200d": 3.8,
 }
 APERTURE_AREA = np.pi * 24**2
-REFERENCE_FILMS = ["kodak_portra_400", "kodak_gold_200", "fujifilm_c200", "fujifilm_velvia_50", "fujifilm_provia_100f", "kodak_ektar_100", "cinestill_800t", "fujifilm_xtra_400"]
+
+
+def load_film(stock):
+    """A profile of our own from tools/data, or one that comes with spektrafilm."""
+    own = ROOT / "tools" / "data" / f"{stock}.json"
+
+    return profile_from_dict(json.loads(own.read_text())) if own.exists() else load_profile(stock)
 
 
 def floats(array):
@@ -135,7 +142,7 @@ def particle_area(stock, density, variance):
 
 
 def export_film(stock):
-    profile = load_profile(stock)
+    profile = load_film(stock)
     data = profile.data
     density = np.asarray(data.density_curves) - np.nanmin(data.density_curves, axis=0)
     channel = np.asarray(data.channel_density, float)
@@ -218,7 +225,8 @@ def export_reference():
     out = {"input": np.round(colors[0], 6).tolist(), "cases": []}
 
     def run(film, paper, **change):
-        params = init_params(film_profile=film, print_profile=paper or "kodak_portra_endura")
+        params = init_params(print_profile=paper or "kodak_portra_endura")
+        params.film = load_film(film)
         params.io.input_color_space, params.io.input_cctf_decoding = "sRGB", False
         params.io.scan_film = paper is None
         params.io.output_gamut_compress = OutputGamutCompressSpec(algorithm="oklch")
@@ -245,8 +253,8 @@ def export_reference():
         result = simulate(colors, params, digest_params_first=False)[0]
         out["cases"].append({"film": film, "paper": paper, "change": change, "srgb": np.round(result, 5).tolist()})
 
-    for film in REFERENCE_FILMS:
-        info = load_profile(film).info
+    for film in FILMS:
+        info = load_film(film).info
         run(film, None if info.type == "positive" else info.target_print)
 
     run("kodak_portra_400", "kodak_portra_endura", film_ev=2.0)
@@ -268,7 +276,9 @@ def main():
         export_reference()
         return
 
-    manifest = {"tcSize": TC_SIZE, "grainSamples": GRAIN_SAMPLES, "papers": export_core(), "films": [export_film(s) for s in FILMS]}
+    papers, films = export_core(), [export_film(stock) for stock in FILMS]
+    data = b"".join(path.read_bytes() for path in sorted(PUBLIC.glob("*.bin")))
+    manifest = {"version": hashlib.sha256(data).hexdigest()[:12], "tcSize": TC_SIZE, "grainSamples": GRAIN_SAMPLES, "papers": papers, "films": films}
 
     with open(SOURCE / "manifest.json", "w") as file:
         json.dump(manifest, file, indent=2)

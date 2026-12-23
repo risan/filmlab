@@ -26,17 +26,16 @@ async function ready(): Promise<Engine> {
   return engine.value!;
 }
 
-/** Draws a thumbnail and says whether it worked. A missing thumbnail is not worth an error message. */
+/** Draws a thumbnail, if it is still `wanted` then. Says whether it did: a missing one needs no message. */
 export async function drawSmall(
   canvas: HTMLCanvasElement,
   source: ImageBitmap,
   settings: Settings,
   seed: number,
+  wanted: () => boolean,
 ): Promise<boolean> {
   try {
-    await (await ready()).drawThumbnail(canvas, source, settings, seed);
-
-    return true;
+    return await (await ready()).drawThumbnail(canvas, source, settings, seed, wanted);
   } catch {
     return false;
   }

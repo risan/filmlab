@@ -19,8 +19,8 @@ npm run test:e2e   # browser tests; needs `npm run build` first and `npx playwri
 npm run deploy     # build and publish to Cloudflare Workers (static files only)
 ```
 
-Set `VITE_SOURCE_URL` when building for the public. The GPL requires a link to the source code, and the About
-window shows it.
+`npm run deploy` stops when `VITE_SOURCE_URL` is not set. The GPL requires a public link to the source code, and
+the About window shows that link. The build also writes `licenses.txt` with the licences of all parts.
 
 ## How it works
 

@@ -2,7 +2,13 @@ import { computed, reactive, ref, shallowRef, toRaw, watch } from "vue";
 import { DEFAULTS, sanitizeSettings, type Settings } from "./engine/settings";
 import { FILM_IDS, PAPER_IDS } from "./engine/stocks";
 import { decodeThumbnail, isPhoto } from "./io/decode";
-import { mergePresets, parsePresets, serializePresets, type Preset } from "./presets";
+import {
+  mergePresets,
+  parsePresets,
+  PRESET_FILE_LIMIT,
+  serializePresets,
+  type Preset,
+} from "./presets";
 
 export interface PhotoItem {
   id: string;
@@ -48,8 +54,10 @@ function savedLook(): Settings {
 }
 
 function savedPresets(): Preset[] {
+  const saved = readStorage(PRESETS_KEY);
+
   try {
-    return parsePresets(readStorage(PRESETS_KEY) ?? "[]");
+    return saved ? parsePresets(saved) : [];
   } catch {
     return [];
   }
@@ -81,27 +89,32 @@ export function notify(text: string): void {
   }, 6000);
 }
 
-// Undo: each entry is the look before a change, together with the photo it belonged to.
-interface Snapshot {
+/** How things were before a change. Without a photo, it is about the shared look. */
+interface Step {
   photoId?: string;
-  settings: Settings;
+  /** Missing when the photo had no look of its own. */
+  settings?: Settings;
 }
 
-const past = ref<Snapshot[]>([]);
+const past = ref<Step[]>([]);
 export const canUndo = computed(() => past.value.length > 0);
 let openChange: string | undefined;
+
+function remember(step: Step): void {
+  past.value.push(step);
+
+  if (past.value.length > HISTORY_LIMIT) {
+    past.value.shift();
+  }
+}
 
 /** Changes the look. Changes with the same `gesture` count as one step for undo. */
 export function change(values: Partial<Settings>, gesture?: string): void {
   if (!gesture || gesture !== openChange) {
-    past.value.push({
+    remember({
       photoId: active.value?.own ? active.value.id : undefined,
       settings: { ...toRaw(settings.value) },
     });
-
-    if (past.value.length > HISTORY_LIMIT) {
-      past.value.shift();
-    }
   }
 
   openChange = gesture;
@@ -113,44 +126,68 @@ export function endGesture(): void {
 }
 
 export function undo(): void {
-  const last = past.value.pop();
+  const step = past.value.pop();
+  endGesture();
 
-  if (!last) {
+  if (!step) {
     return;
   }
 
-  const owner = last.photoId && photos.value.find((photo) => photo.id === last.photoId);
+  if (!step.photoId) {
+    Object.assign(shared, step.settings);
 
-  if (owner) {
-    owner.own = { ...last.settings };
-  } else if (!last.photoId) {
-    Object.assign(shared, last.settings);
+    return;
+  }
+
+  const photo = photos.value.find((item) => item.id === step.photoId);
+
+  if (photo) {
+    photo.own = step.settings;
+    // Shows what was undone.
+    activeId.value = photo.id;
   }
 }
 
 export function setOwnLook(own: boolean): void {
   const photo = active.value;
 
-  if (photo) {
-    photo.own = own ? { ...toRaw(shared) } : undefined;
+  if (!photo || own === (photo.own !== undefined)) {
+    return;
   }
+
+  endGesture();
+  remember({ photoId: photo.id, settings: photo.own && { ...toRaw(photo.own) } });
+  photo.own = own ? { ...toRaw(shared) } : undefined;
 }
 
 watch(shared, () => writeStorage(LOOK_KEY, JSON.stringify(shared)));
 
-export function setPresets(list: Preset[]): void {
+/** Changes the list, and says so only when it was really stored. */
+export function setPresets(list: Preset[], done = ""): void {
   presets.value = list;
 
   if (!writeStorage(PRESETS_KEY, serializePresets(list))) {
     notify("Your browser did not store the presets. Export them to a file to keep them.");
+  } else if (done) {
+    notify(done);
   }
 }
 
 export function savePreset(name: string): void {
-  setPresets(mergePresets(presets.value, [{ name, settings: { ...toRaw(settings.value) } }]));
+  const replaces = presets.value.some((preset) => preset.name === name);
+  setPresets(
+    mergePresets(presets.value, [{ name, settings: { ...toRaw(settings.value) } }]),
+    replaces ? `Updated “${name}”.` : `Saved “${name}”.`,
+  );
 }
 
 export async function importPresets(file: File): Promise<void> {
+  if (file.size > PRESET_FILE_LIMIT) {
+    notify("This file is too large to be a preset file.");
+
+    return;
+  }
+
   try {
     const added = parsePresets(await file.text());
 
@@ -160,8 +197,10 @@ export async function importPresets(file: File): Promise<void> {
       return;
     }
 
-    setPresets(mergePresets(presets.value, added));
-    notify(added.length === 1 ? "Imported 1 preset." : `Imported ${added.length} presets.`);
+    setPresets(
+      mergePresets(presets.value, added),
+      added.length === 1 ? "Imported 1 preset." : `Imported ${added.length} presets.`,
+    );
   } catch {
     notify("This is not a preset file. Choose a .json file that was exported here.");
   }
@@ -185,7 +224,7 @@ function queueThumbnail(id: string): void {
     }
 
     try {
-      const thumbnail = await decodeThumbnail(toRaw(file));
+      const thumbnail = await decodeThumbnail(toRaw(file), () => find() !== undefined);
       const photo = find();
 
       if (photo) {
@@ -244,6 +283,7 @@ export function removePhoto(id: string): void {
 
   const [removed] = photos.value.splice(index, 1);
   removed?.thumbnail?.close();
+  past.value = past.value.filter((step) => step.photoId !== id);
 
   if (activeId.value === id) {
     activeId.value = (photos.value[index] ?? photos.value[index - 1])?.id;

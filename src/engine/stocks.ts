@@ -1,6 +1,8 @@
 import manifest from "./data/manifest.json";
 import type { CoreData, FilmData, FilmInfo, PaperData, PaperInfo } from "./types";
 
+/** Changes with the data files, so browsers never mix old files with a new app. */
+export const STOCK_VERSION = manifest.version;
 export const TC_SIZE = manifest.tcSize;
 export const GRAIN_SAMPLES = manifest.grainSamples;
 export const WAVELENGTHS = 81;
@@ -36,6 +38,13 @@ class Reader {
     return values;
   }
 
+  /** A cut-off or outdated file must not turn into wrong colours. */
+  finish(): void {
+    if (this.offset !== this.buffer.byteLength) {
+      throw new Error("The film data has the wrong size");
+    }
+  }
+
   halves(count: number): Uint16Array<ArrayBuffer> {
     const values = new Uint16Array(this.buffer.slice(this.offset, this.offset + count * 2));
     this.offset += count * 2;
@@ -46,8 +55,7 @@ class Reader {
 
 export function parseFilm(info: FilmInfo, buffer: ArrayBuffer): FilmData {
   const reader = new Reader(buffer);
-
-  return {
+  const film = {
     info,
     exposure: reader.halves(TC_SIZE * TC_SIZE * 3),
     density: reader.floats(EXPOSURE_STEPS * 3),
@@ -56,6 +64,9 @@ export function parseFilm(info: FilmInfo, buffer: ArrayBuffer): FilmData {
     base: reader.floats(WAVELENGTHS),
     sensitivity: reader.floats(WAVELENGTHS * 3),
   };
+  reader.finish();
+
+  return film;
 }
 
 export function parseCore(buffer: ArrayBuffer): CoreData {
@@ -80,6 +91,8 @@ export function parseCore(buffer: ArrayBuffer): CoreData {
       sigmas: reader.floats(9),
     };
   }
+
+  reader.finish();
 
   return { cmfs, lights, enlargerFilters, papers };
 }

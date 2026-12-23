@@ -1,16 +1,29 @@
 <script setup lang="ts">
-import { computed, reactive, ref, shallowRef, toRaw, useTemplateRef } from "vue";
+import { computed, reactive, ref, shallowRef, toRaw, useTemplateRef, watch } from "vue";
 import { filmCard } from "../films";
-import { BatchSaver, download, exportName, exportPhoto, type ExportOptions } from "../io/export";
+import {
+  Batch,
+  download,
+  exportName,
+  exportPhoto,
+  type ExportOptions,
+  type NamedBlob,
+} from "../io/export";
 import { active, photos, settingsOf, type PhotoItem } from "../store";
 import { engine } from "./engine-host";
+
+/** Finished photos that wait for the user to take them. */
+interface Ready {
+  share: File[];
+  downloads: NamedBlob[];
+}
 
 const dialog = useTemplateRef<HTMLDialogElement>("dialog");
 const options = reactive<ExportOptions>({ format: "jpeg", quality: 92, longSide: 0 });
 const scope = ref<"one" | "all">("one");
 const progress = ref<{ done: number; total: number }>();
 const problems = ref<string[]>([]);
-const shareable = shallowRef<File[]>([]);
+const ready = shallowRef<Ready>();
 const result = ref("");
 let stopped = false;
 
@@ -27,114 +40,111 @@ const chosen = computed<PhotoItem[]>(() => {
   return active.value ? [active.value] : [];
 });
 
+function forget(): void {
+  problems.value = [];
+  ready.value = undefined;
+  result.value = "";
+}
+
+// Finished photos belong to the choices they were made with.
+watch([options, scope], forget);
+
 function open(): void {
   // The photo that was being developed when somebody pressed Stop may still be finishing.
-  if (progress.value) {
-    dialog.value!.showModal();
-
-    return;
+  if (!progress.value) {
+    scope.value =
+      photos.value.length > 1 && !photos.value.some((photo) => photo.sample) ? "all" : "one";
+    forget();
   }
 
-  scope.value =
-    photos.value.length > 1 && !photos.value.some((photo) => photo.sample) ? "all" : "one";
-  problems.value = [];
-  shareable.value = [];
-  result.value = "";
   dialog.value!.showModal();
 }
 
-function close(): void {
+/** Runs for the button and for the Escape key. Finished photos are dropped to free their memory. */
+function closed(): void {
   stopped = true;
-  dialog.value!.close();
+  forget();
 }
 
 async function save(): Promise<void> {
-  const list = [...chosen.value];
-  const batch = list.length > 1 ? new BatchSaver() : undefined;
-  const share = prefersShare && options.format !== "tiff" && list.length <= SHARE_LIMIT;
-  const files: File[] = [];
-  let saved = 0;
+  const choice = { ...options };
+  // Everything is decided now, so nothing that happens during a long batch can change it.
+  const jobs = chosen.value.map((photo) => {
+    const settings = { ...toRaw(settingsOf(photo)) };
+    const source = { id: photo.id, file: toRaw(photo.file), seed: photo.seed };
+
+    return {
+      source,
+      settings,
+      name: exportName(source, filmCard(settings.film).name, choice.format),
+    };
+  });
+  const batch = new Batch();
+  const files: NamedBlob[] = [];
   stopped = false;
-  problems.value = [];
-  shareable.value = [];
-  result.value = "";
+  forget();
 
-  for (const [index, photo] of list.entries()) {
-    if (stopped) {
-      break;
-    }
-
-    progress.value = { done: index, total: list.length };
-    const settings = { ...settingsOf(photo) };
-    const name = exportName(toRaw(photo), filmCard(settings.film).name, options.format);
+  for (const [index, { source, settings, name }] of jobs.entries()) {
+    progress.value = { done: index, total: jobs.length };
 
     try {
-      const blob = await exportPhoto(
-        engine.value!,
-        { id: photo.id, file: toRaw(photo.file), seed: photo.seed },
-        settings,
-        { ...options },
-      );
+      const blob = await exportPhoto(engine.value!, source, settings, choice);
 
-      if (stopped) {
-        break;
-      }
-
-      saved += 1;
-
-      if (share) {
-        files.push(new File([blob], name, { type: blob.type }));
-      } else if (batch) {
-        await batch.add(name, blob);
-      } else {
-        download(blob, name);
+      if (!stopped) {
+        files.push({ name: jobs.length > 1 ? await batch.add(name, blob) : name, blob });
       }
     } catch (error) {
       console.error(error);
-      problems.value.push(photo.file.name);
+      problems.value.push(source.file.name);
+    }
+
+    if (stopped) {
+      break;
     }
   }
 
   progress.value = undefined;
 
   if (stopped) {
-    return;
+    forget();
+  } else if (files.length > 0) {
+    deliver(files, jobs.length > 1 ? batch.finish() : files, choice);
   }
+}
 
-  if (share && files.length > 0 && navigator.canShare({ files })) {
-    shareable.value = files;
-    result.value =
-      files.length === 1 ? "Your photo is ready." : `${files.length} photos are ready.`;
+function deliver(files: NamedBlob[], downloads: NamedBlob[], { format }: ExportOptions): void {
+  const share =
+    prefersShare && format !== "tiff" && files.length <= SHARE_LIMIT
+      ? files.map(({ name, blob }) => new File([blob], name, { type: blob.type }))
+      : [];
+  const count = files.length === 1 ? "Your photo is" : `Your ${files.length} photos are`;
 
-    return;
+  if (share.length > 0 && navigator.canShare({ files: share })) {
+    ready.value = { share, downloads };
+    result.value = `${count} ready.`;
+  } else if (downloads.length > 1) {
+    // Browsers block a page that starts several downloads by itself.
+    ready.value = { share: [], downloads };
+    result.value = `${count} ready in ${downloads.length} ZIP files. Download each of them.`;
+  } else {
+    download(downloads[0]!);
+    result.value = describeDownload(files.length, downloads[0]!);
   }
+}
 
-  for (const file of files) {
-    download(file, file.name);
-  }
+function describeDownload(count: number, { name }: NamedBlob): string {
+  const what = count === 1 ? "Saved" : `Saved ${count} photos`;
 
-  batch?.save();
-  result.value =
-    saved === 0
-      ? ""
-      : saved === 1
-        ? "Saved to your downloads."
-        : `Saved ${saved} photos to your downloads as one ZIP file.`;
+  return `${what} to your downloads${name.endsWith(".zip") ? " as one ZIP file" : ""}.`;
 }
 
 async function share(): Promise<void> {
   try {
-    await navigator.share({ files: shareable.value });
+    await navigator.share({ files: ready.value!.share });
   } catch (error) {
     if (!(error instanceof DOMException && error.name === "AbortError")) {
-      downloadAll();
+      result.value = "Sharing did not work. Use the download button instead.";
     }
-  }
-}
-
-function downloadAll(): void {
-  for (const file of shareable.value) {
-    download(file, file.name);
   }
 }
 
@@ -142,7 +152,7 @@ defineExpose({ open });
 </script>
 
 <template>
-  <dialog ref="dialog" aria-labelledby="save-title" @cancel="stopped = true">
+  <dialog ref="dialog" aria-labelledby="save-title" @close="closed">
     <h2 id="save-title">Save</h2>
     <form @submit.prevent="save">
       <fieldset :disabled="progress !== undefined">
@@ -194,12 +204,20 @@ defineExpose({ open });
       </p>
 
       <div class="actions">
-        <button type="button" class="button" @click="close">
+        <button type="button" class="button" @click="dialog!.close()">
           {{ progress ? "Stop" : "Close" }}
         </button>
-        <template v-if="shareable.length > 0">
-          <button type="button" class="button" @click="downloadAll">Download</button>
-          <button type="button" class="button primary" @click="share">
+        <template v-if="ready">
+          <button
+            v-for="(file, index) in ready.downloads"
+            :key="file.name"
+            type="button"
+            class="button"
+            @click="download(file)"
+          >
+            {{ ready.downloads.length === 1 ? "Download" : `Download part ${index + 1}` }}
+          </button>
+          <button v-if="ready.share.length > 0" type="button" class="button primary" @click="share">
             Share or save to Photos
           </button>
         </template>

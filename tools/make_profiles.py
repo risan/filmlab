@@ -16,7 +16,7 @@ from scipy.optimize import fsolve, least_squares
 from scipy.stats import norm
 from spektrafilm.config import STANDARD_OBSERVER_CMFS
 from spektrafilm.model.illuminants import standard_illuminant
-from spektrafilm.profiles.io import load_profile
+from spektrafilm.profiles.io import profile_from_dict
 from spektrafilm.utils.gamut_compression import InputGamutCompressSpec
 from spektrafilm.utils.spectral_upsampling import compute_hanatos2025_tc_lut, rgb_to_raw_hanatos2025
 
@@ -145,20 +145,11 @@ def velvia_50():
     write_profile(profile, "fujifilm_velvia_50")
 
     # The sheet gives relative sensitivity only. Scale each layer so that gray exposes it to exactly 1.
-    loaded = load_profile_from(profile)
+    loaded = profile_from_dict(profile)
     raw = expose_gray(loaded)
     data["log_sensitivity"] = (log_sensitivity - np.log10(raw)).tolist()
     write_profile(profile, "fujifilm_velvia_50")
-    print("gray exposure after scaling", expose_gray(load_profile_from(profile)))
-
-
-def load_profile_from(profile):
-    path = SPEKTRAFILM_PROFILES / f"{profile['info']['stock']}.json"
-
-    with open(path, "w") as file:
-        json.dump(profile, file)
-
-    return load_profile(profile["info"]["stock"])
+    print("gray exposure after scaling", expose_gray(profile_from_dict(profile)))
 
 
 def expose_gray(profile):
@@ -181,7 +172,6 @@ def cinestill_800t():
     }
     profile["metadata"]["datasource"] += "\nDerived from the Kodak Vision3 500T profile: same emulsion, remjet layer removed."
     write_profile(profile, "cinestill_800t")
-    load_profile_from(profile)
 
 
 if __name__ == "__main__":

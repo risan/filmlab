@@ -37,34 +37,47 @@ export const BUILT_IN: Preset[] = [
 ];
 
 const FILE_KIND = "filmsim-presets";
+const FILE_VERSION = 1;
 const MAX_NAME = 60;
+const MAX_PRESETS = 1000;
+/** In bytes. A thousand presets need about 700 KB. */
+export const PRESET_FILE_LIMIT = 2_000_000;
 
 function cleanName(name: unknown): string {
   return typeof name === "string" ? name.trim().slice(0, MAX_NAME) : "";
 }
 
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
 /** Reads presets from saved data or an imported file. Damaged entries are left out. */
 export function parsePresets(text: string): Preset[] {
   const data: unknown = JSON.parse(text);
-  const list = typeof data === "object" && data !== null && "presets" in data ? data.presets : data;
 
-  if (!Array.isArray(list)) {
-    throw new TypeError("This file has no presets");
+  if (
+    !isObject(data) ||
+    data.kind !== FILE_KIND ||
+    data.version !== FILE_VERSION ||
+    !Array.isArray(data.presets) ||
+    data.presets.length > MAX_PRESETS
+  ) {
+    throw new TypeError("This is not a preset file");
   }
 
-  return list.flatMap((entry: unknown) => {
-    if (typeof entry !== "object" || entry === null || !("settings" in entry)) {
+  return data.presets.flatMap((entry: unknown) => {
+    // Without a film it is no look at all, and it must not replace a good preset with the defaults.
+    if (!isObject(entry) || !isObject(entry.settings) || typeof entry.settings.film !== "string") {
       return [];
     }
 
-    const name = cleanName("name" in entry ? entry.name : "");
+    const name = cleanName(entry.name);
 
     return name ? [{ name, settings: sanitizeSettings(entry.settings, FILM_IDS, PAPER_IDS) }] : [];
   });
 }
 
 export function serializePresets(presets: Preset[]): string {
-  return JSON.stringify({ kind: FILE_KIND, version: 1, presets }, null, 2);
+  return JSON.stringify({ kind: FILE_KIND, version: FILE_VERSION, presets }, null, 2);
 }
 
 /** Adds presets to a list. One with the same name is replaced. */

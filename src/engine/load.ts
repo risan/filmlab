@@ -1,11 +1,11 @@
-import { filmInfo, parseCore, parseFilm } from "./stocks";
+import { filmInfo, parseCore, parseFilm, STOCK_VERSION } from "./stocks";
 import type { CoreData, FilmData } from "./types";
 
 const films = new Map<string, Promise<FilmData>>();
 let core: Promise<CoreData> | undefined;
 
 async function fetchStock(name: string): Promise<ArrayBuffer> {
-  const response = await fetch(`/stocks/${name}.bin`);
+  const response = await fetch(`/stocks/${name}.bin?v=${STOCK_VERSION}`);
 
   if (!response.ok) {
     throw new Error(`Could not load film data (${response.status})`);

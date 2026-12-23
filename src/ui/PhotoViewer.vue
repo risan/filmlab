@@ -25,6 +25,7 @@ const zoom = ref(0);
 const center = reactive({ x: 0.5, y: 0.5 });
 const loading = ref(false);
 const failed = ref("");
+const lookReady = ref(true);
 const layout = shallowRef<Layout>();
 /** Canvas pixels per CSS pixel. */
 const density = ref(1);
@@ -62,6 +63,9 @@ onMounted(() => {
     const created = new Engine(canvas.value!);
     created.onLayout = (next) => {
       layout.value = next;
+    };
+    created.onLook = (ready) => {
+      lookReady.value = ready;
     };
     created.onError = (error) => {
       console.error(error);
@@ -148,6 +152,7 @@ watch(
     if (!photo) {
       engine.value.clear();
       layout.value = undefined;
+      loading.value = false;
 
       return;
     }
@@ -191,10 +196,11 @@ function zoomTo(next: number, clientX?: number, clientY?: number): void {
   const fit = fitScale();
   const target = next <= fit * 1.02 ? 0 : Math.min(MAX_ZOOM, next);
 
-  // Keep the point under the pointer in place.
+  // Keep the point under the pointer in place. Side by side, each half has its own centre.
   if (clientX !== undefined && clientY !== undefined && target > 0) {
     const rect = area.value!.getBoundingClientRect();
-    const px = (clientX - rect.left) * density.value - box.left - box.width / 2;
+    const areaWidth = canvas.value!.width / (compare.value === "beside" ? 2 : 1);
+    const px = (((clientX - rect.left) * density.value) % areaWidth) - areaWidth / 2;
     const py = (clientY - rect.top) * density.value - box.top - box.height / 2;
     const { width, height } = photoSize();
     const pointX = center.x + px / (width * box.scale);
@@ -203,6 +209,10 @@ function zoomTo(next: number, clientX?: number, clientY?: number): void {
   }
 
   zoom.value = target;
+}
+
+function retry(): void {
+  engine.value!.update(toRaw(settings.value), false);
 }
 
 function photoSize(): { width: number; height: number } {
@@ -361,6 +371,10 @@ defineExpose({ holding });
 
       <p v-if="engineError || failed" class="notice" role="alert">{{ engineError || failed }}</p>
       <p v-else-if="loading" class="loading" role="status">Opening photo…</p>
+      <div v-else-if="active && !lookReady" class="notice unready" role="alert">
+        <p>This film could not be loaded. Check your internet connection.</p>
+        <button type="button" class="button" @pointerdown.stop @click="retry">Try again</button>
+      </div>
       <p v-else-if="photos.length === 0" class="notice">
         Drop photos here, or choose “Add photos”.
       </p>
@@ -507,6 +521,7 @@ canvas {
 .notice,
 .loading {
   position: absolute;
+  z-index: 1;
   inset: 0;
   display: grid;
   place-content: center;
@@ -514,6 +529,16 @@ canvas {
   margin: auto;
   text-align: center;
   pointer-events: none;
+}
+
+/* The old picture is still there, so the message needs its own background. */
+.unready {
+  height: max-content;
+  padding: 20px;
+  border-radius: var(--radius);
+  background: var(--panel);
+  gap: 12px;
+  pointer-events: auto;
 }
 
 .loading {

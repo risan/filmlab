@@ -4,6 +4,9 @@ import { FILM_IDS, PAPER_IDS } from "../../src/engine/stocks";
 import { BUILT_IN, mergePresets, parsePresets, serializePresets } from "../../src/presets";
 import { BASIC, PRO } from "../../src/controls";
 
+const file = (presets: unknown[], version = 1) =>
+  JSON.stringify({ kind: "filmsim-presets", version, presets });
+
 describe("presets", () => {
   it("survive a round trip through a file", () => {
     expect(parsePresets(serializePresets(BUILT_IN))).toEqual(BUILT_IN);
@@ -20,7 +23,7 @@ describe("presets", () => {
       extra: 1,
     };
     const [preset] = parsePresets(
-      JSON.stringify({ presets: [{ name: "  Odd  ", settings }, { name: "", settings }, 5, null] }),
+      file([{ name: "  Odd  ", settings }, { name: "", settings }, 5, null]),
     );
     expect(preset).toEqual({
       name: "Odd",
@@ -31,6 +34,15 @@ describe("presets", () => {
   it("reject files that are not presets", () => {
     expect(() => parsePresets("not json")).toThrow();
     expect(() => parsePresets('{"a":1}')).toThrow();
+    expect(() => parsePresets(JSON.stringify(BUILT_IN))).toThrow();
+    expect(() => parsePresets(file(BUILT_IN, 2))).toThrow();
+    expect(() => parsePresets(file(Array.from({ length: 1001 }, () => BUILT_IN[0])))).toThrow();
+  });
+
+  it("leave out entries without a look, so they cannot replace a good preset", () => {
+    for (const settings of [null, 5, [], {}, { contrast: 3 }]) {
+      expect(parsePresets(file([{ name: "Summer", settings }]))).toEqual([]);
+    }
   });
 
   it("replace one with the same name", () => {

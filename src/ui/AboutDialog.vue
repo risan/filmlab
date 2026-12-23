@@ -38,9 +38,10 @@ defineExpose({ open: () => dialog.value!.showModal() });
       CineStill 800T, grain set per film. Filmsim is free software under GPL-3.0, and its film data
       is CC BY-SA 4.0. RAW decoding by LibRaw, HEIC decoding by libheif. The sample photos are in
       the public domain (CC0).
-      <a v-if="sourceUrl" :href="sourceUrl" target="_blank" rel="noopener noreferrer"
-        >Source code</a
-      >
+      <a href="/licenses.txt" target="_blank">All licences</a
+      ><template v-if="sourceUrl"
+        >, <a :href="sourceUrl" target="_blank" rel="noopener noreferrer">source code</a></template
+      >.
     </p>
     <p class="small">
       Film names are trademarks of their owners and only say which film is simulated. Filmsim is not

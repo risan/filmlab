@@ -1,18 +1,40 @@
-/** Reads the camera information out of a photo, so exported files keep their date, place and camera. */
+/** Carries date, place and camera over from the original photo to the exported JPEG. */
+import { heifExif, text } from "./heif";
 
-const ORIENTATION = 0x0112;
-
-function text(view: DataView, offset: number, length: number): string {
-  let result = "";
-
-  for (let i = 0; i < length; i++) {
-    result += String.fromCharCode(view.getUint8(offset + i));
-  }
-
-  return result;
+interface Entry {
+  tag: number;
+  type: number;
+  count: number;
+  data: Uint8Array;
 }
 
-function fromJpeg(view: DataView): Uint8Array | undefined {
+export interface CameraInfo {
+  /** Byte order of the values, which are copied as they are. */
+  little: boolean;
+  image: Entry[];
+  photo: Entry[];
+  place: Entry[];
+}
+
+const PHOTO_POINTER = 0x8769;
+const PLACE_POINTER = 0x8825;
+/** Bytes per value for each TIFF number type. */
+const TYPE_SIZE = [0, 1, 1, 2, 4, 8, 1, 1, 2, 4, 8, 4, 8];
+const [SHORT, LONG, UNDEFINED] = [3, 4, 7] as const;
+/** No value that is worth keeping is longer than this. */
+const VALUE_LIMIT = 2000;
+
+// Everything else is left out on purpose: the old thumbnail, size, rotation and colour space describe the
+// original picture, and maker notes are private data in unknown formats.
+/** Description, maker, model, date, artist, copyright. */
+const IMAGE_TAGS = new Set([0x010e, 0x010f, 0x0110, 0x0132, 0x013b, 0x8298]);
+/** Exposure, dates and time zones, lens. */
+const PHOTO_TAGS = new Set([
+  0x829a, 0x829d, 0x8822, 0x8827, 0x9003, 0x9004, 0x9010, 0x9011, 0x9012, 0x9201, 0x9202, 0x9204,
+  0x9205, 0x9207, 0x9208, 0x9209, 0x920a, 0x9290, 0x9291, 0x9292, 0xa405, 0xa432, 0xa433, 0xa434,
+]);
+
+function fromJpeg(view: DataView): DataView | undefined {
   let offset = 2;
 
   while (offset + 4 <= view.byteLength && view.getUint8(offset) === 0xff) {
@@ -24,7 +46,7 @@ function fromJpeg(view: DataView): Uint8Array | undefined {
     }
 
     if (marker === 0xe1 && length > 8 && text(view, offset + 4, 6) === "Exif\0\0") {
-      return new Uint8Array(view.buffer, view.byteOffset + offset + 10, length - 8);
+      return new DataView(view.buffer, view.byteOffset + offset + 10, length - 8);
     }
 
     offset += 2 + length;
@@ -33,123 +55,27 @@ function fromJpeg(view: DataView): Uint8Array | undefined {
   return undefined;
 }
 
-interface Box {
-  type: string;
-  start: number;
-  end: number;
-}
+function readDirectory(view: DataView, start: number, little: boolean): Entry[] {
+  const count = view.getUint16(start, little);
 
-function* boxes(view: DataView, start: number, end: number): Generator<Box> {
-  let offset = start;
+  return Array.from({ length: count }, (_, i) => {
+    const at = start + 2 + i * 12;
+    const type = view.getUint16(at + 2, little);
+    const values = view.getUint32(at + 4, little);
+    const length = values * (TYPE_SIZE[type] ?? 0);
+    const from = length <= 4 ? at + 8 : view.getUint32(at + 8, little);
+    const readable = length <= VALUE_LIMIT && from + length <= view.byteLength;
 
-  while (offset + 8 <= end) {
-    let size = view.getUint32(offset);
-    let header = 8;
-
-    if (size === 1) {
-      size = Number(view.getBigUint64(offset + 8));
-      header = 16;
-    } else if (size === 0) {
-      size = end - offset;
-    }
-
-    if (size < header) {
-      return;
-    }
-
-    yield {
-      type: text(view, offset + 4, 4),
-      start: offset + header,
-      end: Math.min(end, offset + size),
+    return {
+      tag: view.getUint16(at, little),
+      type,
+      count: values,
+      data: new Uint8Array(view.buffer, view.byteOffset + from, readable ? length : 0),
     };
-    offset += size;
-  }
+  }).filter((entry) => entry.data.length > 0);
 }
 
-function findBox(view: DataView, start: number, end: number, type: string): Box | undefined {
-  for (const box of boxes(view, start, end)) {
-    if (box.type === type) {
-      return box;
-    }
-  }
-
-  return undefined;
-}
-
-function readSized(view: DataView, offset: number, size: number): number {
-  if (size === 8) {
-    return Number(view.getBigUint64(offset));
-  }
-
-  return size === 4 ? view.getUint32(offset) : 0;
-}
-
-/** HEIC files list their parts in one box (iinf) and the position of each part in another (iloc). */
-function fromHeic(view: DataView): Uint8Array | undefined {
-  const meta = findBox(view, 0, view.byteLength, "meta");
-  const list = meta && findBox(view, meta.start + 4, meta.end, "iinf");
-  const places = meta && findBox(view, meta.start + 4, meta.end, "iloc");
-
-  if (!list || !places) {
-    return undefined;
-  }
-
-  let wanted: number | undefined;
-
-  for (const box of boxes(view, list.start + (view.getUint8(list.start) === 0 ? 6 : 8), list.end)) {
-    const version = view.getUint8(box.start);
-    const wide = version === 3;
-
-    if (
-      box.type === "infe" &&
-      version >= 2 &&
-      text(view, box.start + (wide ? 10 : 8), 4) === "Exif"
-    ) {
-      wanted = wide ? view.getUint32(box.start + 4) : view.getUint16(box.start + 4);
-    }
-  }
-
-  if (wanted === undefined) {
-    return undefined;
-  }
-
-  const version = view.getUint8(places.start);
-  const sizes = view.getUint16(places.start + 4);
-  const [offsetSize, lengthSize, baseSize] = [
-    sizes >> 12,
-    (sizes >> 8) & 15,
-    (sizes >> 4) & 15,
-  ] as const;
-  const indexSize = version > 0 ? sizes & 15 : 0;
-  let at = places.start + 6;
-  const count = version < 2 ? view.getUint16(at) : view.getUint32(at);
-  at += version < 2 ? 2 : 4;
-
-  for (let i = 0; i < count; i++) {
-    const id = version < 2 ? view.getUint16(at) : view.getUint32(at);
-    at += (version < 2 ? 2 : 4) + (version > 0 ? 2 : 0) + 2;
-    const base = readSized(view, at, baseSize);
-    const extents = view.getUint16(at + baseSize);
-    at += baseSize + 2;
-
-    if (id === wanted) {
-      const start = base + readSized(view, at + indexSize, offsetSize);
-      const length = readSized(view, at + indexSize + offsetSize, lengthSize);
-      const skip = 4 + view.getUint32(start);
-
-      return new Uint8Array(view.buffer, view.byteOffset + start + skip, length - skip);
-    }
-
-    at += extents * (indexSize + offsetSize + lengthSize);
-  }
-
-  return undefined;
-}
-
-/** The new file is already upright and has a new look, so the old rotation and thumbnail must go. */
-function clean(source: Uint8Array): Uint8Array<ArrayBuffer> | undefined {
-  const data = new Uint8Array(source);
-  const view = new DataView(data.buffer);
+function readTiff(view: DataView): CameraInfo | undefined {
   const order = text(view, 0, 2);
 
   if (order !== "II" && order !== "MM") {
@@ -157,35 +83,49 @@ function clean(source: Uint8Array): Uint8Array<ArrayBuffer> | undefined {
   }
 
   const little = order === "II";
-  const directory = view.getUint32(4, little);
-  const entries = view.getUint16(directory, little);
+  const image = readDirectory(view, view.getUint32(4, little), little);
+  const linked = (pointer: number) => {
+    const link = image.find((entry) => entry.tag === pointer && entry.type === LONG);
 
-  for (let i = 0; i < entries; i++) {
-    const entry = directory + 2 + i * 12;
-
-    if (view.getUint16(entry, little) === ORIENTATION) {
-      view.setUint16(entry + 8, 1, little);
+    if (!link) {
+      return [];
     }
-  }
 
-  view.setUint32(directory + 2 + entries * 12, 0, little);
+    const { data } = link;
 
-  return data;
+    return readDirectory(
+      view,
+      new DataView(data.buffer, data.byteOffset).getUint32(0, little),
+      little,
+    );
+  };
+  const info = {
+    little,
+    image: image.filter((entry) => IMAGE_TAGS.has(entry.tag)),
+    // Some RAW files keep these in the first directory.
+    photo: [...linked(PHOTO_POINTER), ...image].filter(
+      (entry, i, all) =>
+        PHOTO_TAGS.has(entry.tag) && all.findIndex((other) => other.tag === entry.tag) === i,
+    ),
+    place: linked(PLACE_POINTER),
+  };
+
+  return info.image.length + info.photo.length + info.place.length > 0 ? info : undefined;
 }
 
-/** Returns the camera information as a TIFF block, or nothing when it is missing or damaged. */
-export function readExif(file: ArrayBuffer): Uint8Array<ArrayBuffer> | undefined {
+/** Reads JPEG, HEIC and the many RAW formats that are built like TIFF. */
+export function readExif(file: ArrayBuffer): CameraInfo | undefined {
   const view = new DataView(file);
 
   try {
-    const found =
+    const block =
       view.getUint16(0) === 0xffd8
         ? fromJpeg(view)
         : text(view, 4, 4) === "ftyp"
-          ? fromHeic(view)
-          : undefined;
+          ? heifExif(view)
+          : view;
 
-    return found && clean(found);
+    return block && readTiff(block);
   } catch (error) {
     if (error instanceof RangeError) {
       return undefined;
@@ -195,10 +135,83 @@ export function readExif(file: ArrayBuffer): Uint8Array<ArrayBuffer> | undefined
   }
 }
 
+/** Writes directories one after the other, each followed by its longer values. */
+function writeTiff(info: CameraInfo, width: number, height: number): Uint8Array<ArrayBuffer> {
+  const { little } = info;
+  const number = (tag: number, type: 3 | 4, value: number): Entry => {
+    const data = new Uint8Array(4);
+    const view = new DataView(data.buffer);
+
+    if (type === SHORT) {
+      view.setUint16(0, value, little);
+    } else {
+      view.setUint32(0, value, little);
+    }
+
+    return { tag, type, count: 1, data };
+  };
+  const size = (entries: Entry[]) =>
+    entries.reduce(
+      (sum, { data }) => sum + 12 + (data.length > 4 ? data.length + (data.length % 2) : 0),
+      6,
+    );
+  const photo = [
+    ...info.photo,
+    { tag: 0x9000, type: UNDEFINED, count: 4, data: new TextEncoder().encode("0232") },
+    number(0xa001, SHORT, 1), // sRGB
+    number(0xa002, LONG, width),
+    number(0xa003, LONG, height),
+  ];
+  const image = [
+    ...info.image,
+    number(0x0112, SHORT, 1), // upright
+    number(PHOTO_POINTER, LONG, 0),
+    ...(info.place.length > 0 ? [number(PLACE_POINTER, LONG, 0)] : []),
+  ];
+  const photoStart = 8 + size(image);
+  const placeStart = photoStart + size(photo);
+  const out = new Uint8Array(placeStart + (info.place.length > 0 ? size(info.place) : 0));
+  const view = new DataView(out.buffer);
+  const write = (start: number, entries: Entry[]) => {
+    const sorted = entries.toSorted((a, b) => a.tag - b.tag);
+    let extra = start + 6 + sorted.length * 12;
+    view.setUint16(start, sorted.length, little);
+    sorted.forEach(({ tag, type, count, data }, i) => {
+      const at = start + 2 + i * 12;
+      view.setUint16(at, tag, little);
+      view.setUint16(at + 2, type, little);
+      view.setUint32(at + 4, count, little);
+
+      if (tag === PHOTO_POINTER || tag === PLACE_POINTER) {
+        view.setUint32(at + 8, tag === PHOTO_POINTER ? photoStart : placeStart, little);
+      } else if (data.length <= 4) {
+        out.set(data, at + 8);
+      } else {
+        view.setUint32(at + 8, extra, little);
+        out.set(data, extra);
+        extra += data.length + (data.length % 2);
+      }
+    });
+  };
+  out.set(new TextEncoder().encode(little ? "II" : "MM"));
+  view.setUint16(2, 42, little);
+  view.setUint32(4, 8, little);
+  write(8, image);
+  write(photoStart, photo);
+
+  if (info.place.length > 0) {
+    write(placeStart, info.place);
+  }
+
+  return out;
+}
+
 /** Largest block that fits into one JPEG segment. */
 const SEGMENT_LIMIT = 65535 - 8;
 
-export function addExif(jpeg: Blob, exif: Uint8Array<ArrayBuffer>): Blob {
+export function addExif(jpeg: Blob, info: CameraInfo, width: number, height: number): Blob {
+  const exif = writeTiff(info, width, height);
+
   if (exif.length > SEGMENT_LIMIT) {
     return jpeg;
   }
@@ -208,7 +221,7 @@ export function addExif(jpeg: Blob, exif: Uint8Array<ArrayBuffer>): Blob {
   view.setUint16(0, 0xffd8);
   view.setUint16(2, 0xffe1);
   view.setUint16(4, exif.length + 8);
-  header.set([0x45, 0x78, 0x69, 0x66, 0, 0], 6);
+  header.set([0x45, 0x78, 0x69, 0x66], 6);
 
   return new Blob([header, exif, jpeg.slice(2)], { type: "image/jpeg" });
 }
