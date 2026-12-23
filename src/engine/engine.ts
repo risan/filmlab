@@ -80,6 +80,8 @@ interface TableJob {
   draft: boolean;
 }
 
+type TilePixels = Uint8ClampedArray<ArrayBuffer> | Float32Array<ArrayBuffer>;
+
 /** What the picture on screen shows. */
 export interface Look {
   /** The film in the picture. It differs from the chosen one until that one is loaded. */
@@ -121,6 +123,9 @@ export class Engine {
     () => new Worker(new URL("./tables.worker.ts", import.meta.url), { type: "module" }),
   );
   private readonly smallTables = new Map<string, Promise<Tables>>();
+  /** The last picture that was used for a thumbnail. The film list draws the same one on every film. */
+  private smallPhoto?: { source: Thumbnail; photo: PhotoTexture; id: string };
+  private nextSmallId = 0;
   private open?: OpenPhoto;
   private opening = 0;
   private textures?: TableTextures;
@@ -144,6 +149,7 @@ export class Engine {
     this.preview = new Pipeline(this.renderer);
     this.small = new Pipeline(this.renderer);
     this.textures = undefined;
+    this.smallPhoto = undefined;
     this.building = undefined;
     this.open = undefined;
 
@@ -566,31 +572,43 @@ export class Engine {
       return false;
     }
 
-    const bitmap = await createImageBitmap(source.picture);
     const { renderer } = this;
     const { gl } = renderer.context;
 
-    if (!wanted() || gl.isContextLost()) {
-      bitmap.close();
+    if (this.smallPhoto?.source !== source) {
+      const bitmap = await createImageBitmap(source.picture);
 
-      return false;
+      try {
+        if (!wanted() || gl.isContextLost()) {
+          return false;
+        }
+
+        const photo = renderer.uploadPhoto((context) =>
+          wholePhoto(context, {
+            kind: "bitmap",
+            bitmap,
+            width: bitmap.width,
+            height: bitmap.height,
+          }),
+        );
+        renderer.releasePhoto(this.smallPhoto?.photo);
+        this.smallPhoto = { source, photo, id: `small/${this.nextSmallId++}` };
+      } finally {
+        bitmap.close();
+      }
     }
 
-    const { width, height } = bitmap;
-    let overview: PhotoTexture | undefined;
-    let textures: TableTextures | undefined;
+    const { photo, id } = this.smallPhoto;
+    const { width, height } = source;
     const image = new ImageData(width, height);
+    const textures = renderer.upload(tables);
 
     try {
-      overview = renderer.uploadPhoto((context) =>
-        wholePhoto(context, { kind: "bitmap", bitmap, width, height }),
-      );
-      textures = renderer.upload(tables);
       const shot: Shot = {
-        photo: overview,
-        overview,
+        photo,
+        overview: photo,
         look: { linear: false, space: renderer.context.pictureSpace, clip: 1 },
-        id: `small/${seed}/${width}x${height}/${key}/${Math.random()}`,
+        id,
         seed,
       };
       this.small.render(shot, textures, settings, {
@@ -607,9 +625,7 @@ export class Engine {
       this.small.dispose();
       throw error;
     } finally {
-      bitmap.close();
       renderer.release(textures);
-      renderer.releasePhoto(overview);
     }
 
     target.width = width;
@@ -621,7 +637,7 @@ export class Engine {
 
   /**
    * Draws the photo in full size, tile by tile, so large photos need little graphics memory.
-   * Tiles arrive from left to right and top to bottom.
+   * Tiles arrive from left to right and top to bottom. Their pixels are only valid during the call.
    */
   async renderFull(
     photo: Photo,
@@ -629,7 +645,7 @@ export class Engine {
     longSide: number,
     depth: 8 | 16,
     begin: (width: number, height: number) => void,
-    tile: (pixels: Uint8ClampedArray<ArrayBuffer> | Float32Array<ArrayBuffer>, area: Rect) => void,
+    tile: (pixels: TilePixels, area: Rect) => void,
     wanted?: () => boolean,
   ): Promise<void> {
     const { renderer } = this;
@@ -657,6 +673,9 @@ export class Engine {
         width: Math.min(frameWidth, TILE + margin * 2),
         height: Math.min(frameHeight, TILE + margin * 2),
       };
+      // One buffer for all tiles. New ones would pile up until the browser cleans its memory.
+      const values = Math.min(TILE, frameWidth) * Math.min(TILE, frameHeight) * 4;
+      const buffer = depth === 8 ? new Uint8ClampedArray(values) : new Float32Array(values);
       begin(frameWidth, frameHeight);
 
       for (let y = 0; y < frameHeight; y += TILE) {
@@ -694,7 +713,9 @@ export class Engine {
 
           try {
             pipeline.render(shot, textures, settings, view, capacity);
-            tile(await this.readBack({ ...area, x: x - left, y: y - top }, depth), area);
+            const result = buffer.subarray(0, area.width * area.height * 4);
+            await this.readBack({ ...area, x: x - left, y: y - top }, result);
+            tile(result, area);
           } finally {
             renderer.releasePhoto(part);
           }
@@ -713,14 +734,9 @@ export class Engine {
    * Copies the last result to normal memory without making the page wait for the GPU. The preview can draw
    * during the wait, so errors are checked before it, and its own errors are forgotten after it.
    */
-  private async readBack(
-    area: Rect,
-    depth: 8 | 16,
-  ): Promise<Uint8ClampedArray<ArrayBuffer> | Float32Array<ArrayBuffer>> {
+  private async readBack(area: Rect, pixels: TilePixels): Promise<void> {
     const { context } = this.renderer;
     const { gl } = context;
-    const count = area.width * area.height * 4;
-    const pixels = depth === 8 ? new Uint8ClampedArray(count) : new Float32Array(count);
     const buffer = gl.createBuffer();
     let fence: WebGLSync | null = null;
 
@@ -733,7 +749,7 @@ export class Engine {
         area.width,
         area.height,
         gl.RGBA,
-        depth === 8 ? gl.UNSIGNED_BYTE : gl.FLOAT,
+        pixels instanceof Float32Array ? gl.FLOAT : gl.UNSIGNED_BYTE,
         0,
       );
       gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
@@ -760,8 +776,6 @@ export class Engine {
       gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
       gl.deleteBuffer(buffer);
     }
-
-    return pixels;
   }
 }
 

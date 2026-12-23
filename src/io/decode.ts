@@ -113,33 +113,124 @@ export function isPhoto(file: File): boolean {
   );
 }
 
-async function isHeic(file: File): Promise<boolean> {
+async function isHeic(file: Blob): Promise<boolean> {
   const head = new TextDecoder("latin1").decode(await file.slice(4, 12).arrayBuffer());
 
   return /^ftyp(hei|hev|mif|msf)/.test(head);
 }
 
-/** Browsers read most formats themselves. Only Safari reads HEIC, so others need our own decoder. */
-async function decodeBitmap(file: File): Promise<ImageBitmap> {
+interface Size {
+  width: number;
+  height: number;
+}
+
+/** Reads the size from the start of the file, without decoding the picture. */
+async function sizeOf(file: Blob): Promise<Size> {
+  const image = new Image();
+  image.src = URL.createObjectURL(file);
+
   try {
-    return await createImageBitmap(file);
-  } catch (error) {
+    await new Promise((resolve, reject) => {
+      image.addEventListener("load", resolve);
+      image.addEventListener("error", reject);
+    });
+
+    return { width: image.naturalWidth, height: image.naturalHeight };
+  } finally {
+    URL.revokeObjectURL(image.src);
+  }
+}
+
+/** Size with a long side of at most `limit`. */
+function within({ width, height }: Size, limit: number): Size {
+  const scale = Math.min(1, limit / Math.max(width, height));
+
+  return {
+    width: Math.max(1, Math.round(width * scale)),
+    height: Math.max(1, Math.round(height * scale)),
+  };
+}
+
+function shrink(source: ImageBitmap | VideoFrame, size: Size): Promise<ImageBitmap> {
+  return createImageBitmap(source, {
+    resizeWidth: size.width,
+    resizeHeight: size.height,
+    resizeQuality: "high",
+  });
+}
+
+let decodesSmaller = "ImageDecoder" in globalThis;
+
+/**
+ * JPEG files can be decoded at 1/8, 2/8 ... of their size, which takes a fraction of the time and memory.
+ * Returns nothing when that is no help, or when the browser cannot do it.
+ */
+async function decodeSmaller(file: Blob, limit: number): Promise<Decoded | undefined> {
+  if (!decodesSmaller || file.type !== "image/jpeg") {
+    return undefined;
+  }
+
+  const photo = await sizeOf(file);
+  const part = Math.ceil((limit / Math.max(photo.width, photo.height)) * 8) / 8;
+
+  if (part >= 1) {
+    return undefined;
+  }
+
+  const decoder = new ImageDecoder({
+    data: file.stream(),
+    type: file.type,
+    desiredWidth: Math.ceil(photo.width * part),
+    desiredHeight: Math.ceil(photo.height * part),
+  });
+
+  try {
+    const { image } = await decoder.decode();
+    // Safari accepts the wanted size, but ignores it.
+    decodesSmaller = image.displayWidth < photo.width;
+    const bitmap = decodesSmaller ? await shrink(image, within(photo, limit)) : undefined;
+    image.close();
+
+    return bitmap && { bitmap, photo };
+  } finally {
+    decoder.close();
+  }
+}
+
+interface Decoded {
+  bitmap: ImageBitmap;
+  /** Size of the photo in the file. */
+  photo: Size;
+}
+
+/**
+ * Browsers read most formats themselves. Only Safari reads HEIC, so others need our own decoder.
+ * With a limit, the picture is reduced to that long side.
+ */
+async function decodeBitmap(file: Blob, limit = Infinity): Promise<Decoded> {
+  const smaller = await decodeSmaller(file, limit).catch(() => undefined);
+
+  if (smaller) {
+    return smaller;
+  }
+
+  const bitmap = await createImageBitmap(file).catch(async (error: unknown) => {
     if (await isHeic(file)) {
       return heic.request<ImageBitmap>({ file });
     }
 
     throw error;
-  }
-}
-
-function shrink(bitmap: ImageBitmap, limit: number): Promise<ImageBitmap> {
-  const scale = Math.min(1, limit / Math.max(bitmap.width, bitmap.height));
-
-  return createImageBitmap(bitmap, {
-    resizeWidth: Math.max(1, Math.round(bitmap.width * scale)),
-    resizeHeight: Math.max(1, Math.round(bitmap.height * scale)),
-    resizeQuality: "high",
   });
+  const photo = { width: bitmap.width, height: bitmap.height };
+
+  if (Math.max(photo.width, photo.height) <= limit) {
+    return { bitmap, photo };
+  }
+
+  const reduced = await shrink(bitmap, within(photo, limit));
+  bitmap.close();
+
+  return { bitmap: reduced, photo };
 }
 
 /** Kept as a small JPEG file. Hundreds of opened pictures would need far more memory. */
@@ -149,26 +240,45 @@ export interface Thumbnail {
   height: number;
 }
 
+/** Thumbnails that were made along the way, so a photo that is opened at once is only decoded once. */
+const thumbnails = new WeakMap<File, Promise<Thumbnail>>();
+
+async function toThumbnail(bitmap: ImageBitmap): Promise<Thumbnail> {
+  const { width, height } = within(bitmap, THUMBNAIL_SIZE);
+  const small = await shrink(bitmap, { width, height });
+  const context = new OffscreenCanvas(width, height).getContext("2d", {
+    colorSpace: "display-p3",
+  })!;
+  context.drawImage(small, 0, 0);
+  small.close();
+
+  return {
+    picture: await context.canvas.convertToBlob({ type: "image/jpeg", quality: 0.92 }),
+    width,
+    height,
+  };
+}
+
 /** Small picture for the roll. RAW files carry a finished JPEG that is much faster to read. */
 export function decodeThumbnail(file: File, wanted: () => boolean): Promise<Thumbnail> {
   return inTurn({ wanted }, async () => {
-    const bitmap = isRaw(file)
-      ? await raw.request<ImageBitmap>({ file, want: "thumbnail" })
-      : await decodeBitmap(file);
-    const small = await shrink(bitmap, THUMBNAIL_SIZE);
-    bitmap.close();
-    const { width, height } = small;
-    const context = new OffscreenCanvas(width, height).getContext("2d", {
-      colorSpace: "display-p3",
-    })!;
-    context.drawImage(small, 0, 0);
-    small.close();
+    const made = thumbnails.get(file);
 
-    return {
-      picture: await context.canvas.convertToBlob({ type: "image/jpeg", quality: 0.92 }),
-      width,
-      height,
-    };
+    if (made) {
+      return made;
+    }
+
+    const source = isRaw(file)
+      ? await raw.request<Blob | ImageBitmap>({ file, want: "thumbnail" })
+      : file;
+    const { bitmap } =
+      source instanceof ImageBitmap
+        ? { bitmap: source }
+        : await decodeBitmap(source, THUMBNAIL_SIZE);
+    const thumbnail = await toThumbnail(bitmap);
+    bitmap.close();
+
+    return thumbnail;
   });
 }
 
@@ -219,23 +329,36 @@ async function decode(
     };
   }
 
-  const bitmap = await decodeBitmap(file);
-  const { width: fullWidth, height: fullHeight } = bitmap;
-  const longSide = Math.max(fullWidth, fullHeight);
-  const result = { look: { linear: false, space, clip: 1 }, fullWidth, fullHeight };
+  const { bitmap, photo } = await decodeBitmap(
+    file,
+    fullLimit === undefined ? PREVIEW_SIZE : Math.max(PREVIEW_SIZE, fullLimit),
+  );
+  const result = {
+    look: { linear: false, space, clip: 1 },
+    fullWidth: photo.width,
+    fullHeight: photo.height,
+  };
 
-  if (fullLimit === undefined && longSide <= PREVIEW_SIZE) {
+  if (fullLimit === undefined) {
+    if (!thumbnails.has(file)) {
+      const thumbnail = toThumbnail(bitmap);
+      thumbnail.catch(() => thumbnails.delete(file));
+      thumbnails.set(file, thumbnail);
+    }
+
     return { ...result, overview: asPixels(bitmap) };
   }
 
-  const overview = asPixels(await shrink(bitmap, PREVIEW_SIZE));
+  // Reading the file again needs far less memory than making a large picture smaller.
+  const smaller = await decodeSmaller(file, PREVIEW_SIZE);
+  const overview = asPixels(smaller?.bitmap ?? (await shrink(bitmap, within(photo, PREVIEW_SIZE))));
 
-  if (fullLimit !== undefined && longSide <= fullLimit) {
+  if (Math.max(bitmap.width, bitmap.height) <= fullLimit) {
     return { ...result, overview, full: asPixels(bitmap) };
   }
 
-  const full = fullLimit === undefined ? undefined : asPixels(await shrink(bitmap, fullLimit));
+  const full = asPixels(await shrink(bitmap, within(photo, fullLimit)));
   bitmap.close();
 
-  return { ...result, overview, ...(full && { full }) };
+  return { ...result, overview, full };
 }

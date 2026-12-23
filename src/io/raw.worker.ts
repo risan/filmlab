@@ -158,7 +158,11 @@ function shrink(
 
 async function develop(raw: LibRaw, limit: number, fullLimit?: number): Promise<RawPhoto> {
   const preview = embeddedPreview(raw);
+  const sensorWidth = raw.getIWidth();
+  const half = Math.max(sensorWidth, raw.getIHeight()) / 2;
   raw.unpack();
+  // At half size, four sensor pixels make one. That skips the slow work of guessing the missing colours.
+  raw.setHalfSize(half >= (fullLimit ?? limit * 0.75) ? 1 : 0);
   raw.setOutputColor(REC2020);
   raw.setOutputBps(16);
   raw.setGamma(0, 1);
@@ -172,13 +176,15 @@ async function develop(raw: LibRaw, limit: number, fullLimit?: number): Promise<
     throw new Error(UNSUPPORTED);
   }
 
+  // Files that already hold all colours for every pixel stay at full size.
+  const size = raw.getIWidth() < sensorWidth ? 2 : 1;
   const pixels = new Uint16Array(data.buffer as ArrayBuffer, data.byteOffset, width * height * 3);
   const gain = await exposureGain(pixels, preview);
   const longSide = Math.max(width, height);
   const reduced = (factor: number): RawPixels =>
     factor > 1 ? shrink(pixels, width, height, factor) : { data: pixels, width, height };
-  const overview = reduced(Math.max(1, Math.ceil(longSide / limit)));
-  let full = fullLimit ? reduced(Math.max(1, Math.floor(longSide / fullLimit))) : undefined;
+  const overview = reduced(Math.round(longSide / limit));
+  let full = fullLimit ? reduced(Math.floor(longSide / fullLimit)) : undefined;
 
   // The two are sent away separately, so they cannot share memory.
   if (full?.data === overview.data) {
@@ -196,8 +202,8 @@ async function develop(raw: LibRaw, limit: number, fullLimit?: number): Promise<
   return {
     overview,
     full,
-    fullWidth: width,
-    fullHeight: height,
+    fullWidth: width * size,
+    fullHeight: height * size,
     clip: gain,
   };
 }
@@ -216,8 +222,11 @@ async function quickPicture(raw: LibRaw): Promise<ImageBitmap> {
 
   const image = new ImageData(width, height);
 
-  for (let from = 0, to = 0; from < data.length; from += 3, to += 4) {
-    image.data.set([data[from]!, data[from + 1]!, data[from + 2]!, 255], to);
+  for (let from = 0, to = 0; from < data.length; to += 4) {
+    image.data[to] = data[from++]!;
+    image.data[to + 1] = data[from++]!;
+    image.data[to + 2] = data[from++]!;
+    image.data[to + 3] = 255;
   }
 
   return createImageBitmap(image);
@@ -237,7 +246,12 @@ serve<Job>(async (job) => {
 
     if (job.want === "thumbnail") {
       const preview = embeddedPreview(raw);
-      const bitmap = preview ? await createImageBitmap(preview) : await quickPicture(raw);
+
+      if (preview) {
+        return { result: preview };
+      }
+
+      const bitmap = await quickPicture(raw);
 
       return { result: bitmap, transfer: [bitmap] };
     }

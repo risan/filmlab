@@ -38,49 +38,53 @@ export interface PhotoLook {
   clip: number;
 }
 
-export function wholePhoto(context: Context, pixels: Pixels): PhotoTexture {
-  const texture =
-    pixels.kind === "bitmap"
-      ? context.picture(pixels.bitmap, true)
-      : context.pixels(pixels.data, pixels.width, 0, 0, pixels.width, pixels.height, true);
-
-  return { texture, left: 0, top: 0, width: 1, height: 1 };
+/** Uploads a rectangle of a photo. `smaller` prepares it for being drawn at a reduced size. */
+function upload(context: Context, pixels: Pixels, area: Rect, smaller: boolean): WebGLTexture {
+  return pixels.kind === "bitmap"
+    ? context.picture(pixels.bitmap, area, smaller)
+    : context.pixels(pixels.data, pixels.width, area, smaller);
 }
 
-let cutter: OffscreenCanvasRenderingContext2D | undefined;
+export function wholePhoto(context: Context, pixels: Pixels): PhotoTexture {
+  const { width, height } = pixels;
 
-/**
- * Uploads a rectangle of a photo by way of a small canvas. Asking createImageBitmap for the rectangle would be
- * shorter, but Chromium cuts the wrong part of photos that the camera stored sideways.
- */
-function cut(
+  return {
+    texture: upload(context, pixels, { x: 0, y: 0, width, height }, true),
+    left: 0,
+    top: 0,
+    width: 1,
+    height: 1,
+  };
+}
+
+/** Makes a part of a photo smaller before it goes to the graphics card. */
+function uploadReduced(
   context: Context,
   bitmap: ImageBitmap,
   { x, y, width, height }: Rect,
-  smaller: boolean,
   scale: number,
 ): WebGLTexture {
-  cutter ??= new OffscreenCanvas(1, 1).getContext("2d", {
+  const size = {
+    width: Math.max(1, Math.round(width * scale)),
+    height: Math.max(1, Math.round(height * scale)),
+  };
+  const canvas = new OffscreenCanvas(size.width, size.height);
+  const drawing = canvas.getContext("2d", {
     alpha: false,
     colorSpace: context.pictureSpace === "p3" ? "display-p3" : "srgb",
   })!;
-  cutter.canvas.width = Math.max(1, Math.round(width * scale));
-  cutter.canvas.height = Math.max(1, Math.round(height * scale));
-  cutter.imageSmoothingQuality = "high";
-  cutter.scale(cutter.canvas.width / width, cutter.canvas.height / height);
-  cutter.drawImage(bitmap, -x, -y);
-  const texture = context.picture(cutter.canvas, smaller);
+  drawing.imageSmoothingQuality = "high";
+  drawing.scale(size.width / width, size.height / height);
+  drawing.drawImage(bitmap, -x, -y);
+  const texture = context.picture(canvas, { x: 0, y: 0, ...size }, true);
   // Gives the memory back.
-  cutter.canvas.width = 1;
-  cutter.canvas.height = 1;
+  canvas.width = 1;
+  canvas.height = 1;
 
   return texture;
 }
 
-/**
- * `smaller` prepares the texture for being drawn at a reduced size. `scale` makes the texture itself smaller,
- * which only works for bitmaps.
- */
+/** `scale` makes the texture itself smaller, which only works for bitmaps. */
 export function photoPart(
   context: Context,
   pixels: Pixels,
@@ -93,13 +97,13 @@ export function photoPart(
   const y = Math.max(0, Math.floor(wanted.y) - 1);
   const width = Math.min(pixels.width, Math.ceil(wanted.x + wanted.width) + 1) - x;
   const height = Math.min(pixels.height, Math.ceil(wanted.y + wanted.height) + 1) - y;
-  const texture =
-    pixels.kind === "bitmap"
-      ? cut(context, pixels.bitmap, { x, y, width, height }, smaller, scale)
-      : context.pixels(pixels.data, pixels.width, x, y, width, height, smaller);
+  const area = { x, y, width, height };
 
   return {
-    texture,
+    texture:
+      pixels.kind === "bitmap" && scale < 1
+        ? uploadReduced(context, pixels.bitmap, area, scale)
+        : upload(context, pixels, area, smaller),
     left: x / pixels.width,
     top: y / pixels.height,
     width: width / pixels.width,

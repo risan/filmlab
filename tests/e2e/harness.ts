@@ -24,7 +24,9 @@ const FLAT: Partial<Settings> = { grain: 0, halation: 0, softness: 0, couplerRad
 let current: { width: number; height: number; data: Uint8ClampedArray } | undefined;
 
 async function load(url: string): Promise<File> {
-  return new File([await (await fetch(url)).blob()], url.split("/").pop()!);
+  const blob = await (await fetch(url)).blob();
+
+  return new File([blob], url.split("/").pop()!, { type: blob.type });
 }
 
 /** Paints a test photo from areas of one colour each, and returns it as a PNG file. */
