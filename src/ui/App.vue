@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef } from "vue";
-import { BASIC } from "../controls";
+import { BASIC, shownControls } from "../controls";
 import { DEFAULTS } from "../engine/settings";
 import { filmCard } from "../films";
 import { ACCEPT } from "../io/decode";
@@ -187,7 +187,11 @@ onBeforeUnmount(() => {
         <div v-show="tab === 'look'" class="look">
           <FilmPicker />
           <div class="sliders">
-            <SliderRow v-for="control in BASIC" :key="control.key" :control="control" />
+            <SliderRow
+              v-for="control in shownControls(BASIC, settings)"
+              :key="control.key"
+              :control="control"
+            />
           </div>
           <button type="button" class="reset" @click="change({ ...DEFAULTS, film: settings.film })">
             Reset all sliders

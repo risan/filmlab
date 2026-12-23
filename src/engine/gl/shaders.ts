@@ -216,11 +216,12 @@ uniform vec2 uOrigin;
 uniform vec3 uDensityMax;
 uniform float uDensityScale; // LUT range relative to the densest film value
 uniform float uLutSize;
-uniform float uGrain;
-uniform float uGrainColor;
+uniform float uGrain; // strength of the fine grain that all layers share
 uniform float uGrainCell; // distance between grain samples, in pixels
 uniform float uGrainSpread; // width of one grain, in cells
 uniform int uGrainReach; // how many cells away a grain can still be seen
+uniform float uBlotch; // strength of the coarse grain that each layer has of its own
+uniform float uBlotchCell; // width of one blotch, in pixels
 uniform uint uSeed;
 uniform float uStrength;
 uniform float uDither;
@@ -240,29 +241,43 @@ uvec3 scramble(uvec3 v) {
   return v;
 }
 
+// A uniform random number has a variance of 1/12.
+const float NOISE_SCALE = 3.46410162;
+
 vec3 random(ivec2 cell, uint seed) {
   return vec3(scramble(uvec3(ivec3(cell, 0)) + uvec3(0u, 0u, seed)) >> 8u) / 16777216.0;
 }
 
-vec3 grainAt(vec2 pixel) {
+float grainAt(vec2 pixel) {
   vec2 position = pixel / uGrainCell;
   ivec2 cell = ivec2(floor(position));
-  vec3 sum = vec3(0.0);
+  float sum = 0.0;
   float total = 0.0;
 
   for (int y = -uGrainReach; y <= uGrainReach; y++) {
     for (int x = -uGrainReach; x <= uGrainReach; x++) {
       vec2 away = vec2(cell + ivec2(x, y)) + 0.5 - position;
       float weight = exp(-dot(away, away) / (2.0 * uGrainSpread * uGrainSpread));
-      sum += weight * (random(cell + ivec2(x, y), uSeed) - 0.5);
+      sum += weight * (random(cell + ivec2(x, y), uSeed).x - 0.5);
       total += weight;
     }
   }
 
-  // A uniform random number has a variance of 1/12.
-  vec3 noise = sum / total * 3.46410162;
+  return sum / total * NOISE_SCALE;
+}
 
-  return mix(noise.ggg, noise, uGrainColor);
+vec3 blotchAt(vec2 pixel) {
+  vec2 position = pixel / uBlotchCell - 0.5;
+  ivec2 cell = ivec2(floor(position));
+  vec2 f = smoothstep(0.0, 1.0, position - vec2(cell));
+  vec4 weight = vec4((1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y);
+  vec3 sum = weight.x * random(cell, uSeed + 1u) +
+    weight.y * random(cell + ivec2(1, 0), uSeed + 1u) +
+    weight.z * random(cell + ivec2(0, 1), uSeed + 1u) +
+    weight.w * random(cell + ivec2(1, 1), uSeed + 1u);
+
+  // Between two samples the noise is an average. Dividing by the length of the weights keeps its strength.
+  return (sum - 0.5) / length(weight) * NOISE_SCALE;
 }
 
 void main() {
@@ -271,8 +286,14 @@ void main() {
   vec3 inhibition = scaledAt(uInhibition, uInhibitionSize, uInhibitionMap);
   vec3 density = densityAt(texelFetch(uLogExposure, p, 0).rgb - inhibition, 1.0);
 
-  if (uGrain > 0.0) {
-    density += uGrain * curveAt(density / uDensityMax, 2.0) * grainAt(pixel);
+  if (uGrain + uBlotch > 0.0) {
+    vec3 noise = vec3(uGrain * grainAt(pixel));
+
+    if (uBlotch > 0.0) {
+      noise += uBlotch * blotchAt(pixel);
+    }
+
+    density += curveAt(density / uDensityMax, 2.0) * noise;
   }
 
   vec3 position = clamp(density / (uDensityMax * uDensityScale), 0.0, 1.0);

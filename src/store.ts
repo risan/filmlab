@@ -22,7 +22,8 @@ export interface PhotoItem {
   own?: Settings;
 }
 
-const LOOK_KEY = "filmlab.look";
+/** The number changes when old slider positions would give another look. */
+const LOOK_KEY = "filmlab.look2";
 const PRESETS_KEY = "filmlab.presets";
 const HISTORY_LIMIT = 100;
 

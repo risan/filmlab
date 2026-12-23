@@ -10,6 +10,7 @@ import {
   apply,
   chromaLimiter,
   D65_XY,
+  decodeSrgb,
   encodeSrgb,
   knee,
   multiply,
@@ -19,10 +20,20 @@ import {
   xyToXyz,
   type SourceSpace,
 } from "./color";
-import { AUTO_PAPER, type Settings } from "./settings";
-import { EXPOSURE_STEPS, filmInfo, GRAIN_SAMPLES, TC_SIZE, WAVELENGTHS } from "./stocks";
-import type { CoreData, FilmData, FilmInfo, Mat3, PaperData, Tables, Vec3 } from "./types";
+import type { Settings } from "./settings";
+import { EXPOSURE_STEPS, GRAIN_SAMPLES, LAB_SCAN, PAPERS, WAVELENGTHS } from "./stocks";
+import type {
+  CoreData,
+  FilmData,
+  FilmInfo,
+  Mat3,
+  PaperData,
+  PaperInfo,
+  Tables,
+  Vec3,
+} from "./types";
 
+/** Reflectance of a gray card. The film data is scaled so that a card in normal light exposes each layer to 1. */
 export const MIDDLE_GRAY = 0.184;
 export const CURVE_SIZE = 1024;
 export const LOG_EXPOSURE_MIN = -4;
@@ -39,73 +50,95 @@ const PRINT_LOG_MAX = 4;
 const PAPER_STEPS = 4096;
 
 interface Traits {
-  /** How strongly developed layers hold back their neighbours: rows give, columns receive. */
-  couplers: Mat3;
-  halation: Vec3;
-  /** Sigma of the first reflection from the film base, in micrometres. */
-  halationSigma: number;
-  /** Contrast change from a development other than the one in the data sheet. */
-  development: number;
+  halation: Halation;
   /** Extra exposure of light sources that the phone clipped, in stops. */
   lights: number;
 }
 
-const NEGATIVE_COUPLERS: Mat3 = [0.336, 0.353, 0.302, 0.154, 0.319, 0.353, 0.168, 0.226, 0.273];
-const POSITIVE_COUPLERS: Mat3 = [0.12, 0.12, 0.06, 0.08, 0.08, 0.06, 0.06, 0.06, 0.06];
-/**
- * Data sheets do not say how strong couplers are. With the values for other slide films, Velvia 50 came out
- * paler than Portra. Doubling the effect between layers gives skies and leaves the strength of Velvia 100.
- */
-const VELVIA_50_COUPLERS: Mat3 = [0, 0.24, 0.12, 0.16, 0, 0.12, 0.12, 0.12, 0];
-const COUPLER_SCALE: Record<string, number> = {
-  fujifilm_velvia_100: 0.9,
-  fujifilm_provia_100f: 1.3,
-};
-
-const HALATION: Record<FilmInfo["antihalation"], Vec3> = {
-  strong: [0.015, 0.005, 0],
-  weak: [0.08, 0.02, 0],
-  no: [0.3, 0.1, 0.015],
-};
-
-/** Matched by eye to the red glow that CineStill is known for. */
-const CINESTILL_HALATION: Vec3 = [0.42, 0.07, 0.01];
-
-export function filmTraits(film: FilmInfo): Traits {
-  const usual = film.type === "positive" ? POSITIVE_COUPLERS : NEGATIVE_COUPLERS;
-  const couplers = film.id === "fujifilm_velvia_50" ? VELVIA_50_COUPLERS : usual;
-  const scale = COUPLER_SCALE[film.id] ?? 1;
-  const isCinestill = film.id === "cinestill_800t";
-
-  return {
-    couplers: couplers.map((value) => value * scale) as Mat3,
-    halation: isCinestill ? CINESTILL_HALATION : HALATION[film.antihalation],
-    // Without its black backing layer, CineStill lets light travel through the base and back.
-    halationSigma: isCinestill ? 80 : film.use === "cine" ? 50 : 65,
-    // CineStill sells cine film for C-41 chemistry, which develops it to a higher contrast.
-    development: isCinestill ? 1.1 : 1,
-    lights: isCinestill ? 3 : 0,
-  };
+/** Light that goes through the film, bounces off its back and returns. */
+export interface Halation {
+  /** Share of the light that returns to each layer. */
+  amount: Vec3;
+  /** The spread, as two bell curves with their widths in micrometres. */
+  narrow: number;
+  wide: number;
+  /** Share of the wide curve. Above 1, the narrow one is taken away from it, which leaves a ring. */
+  wideShare: number;
 }
 
+/** Three bounces between film base and emulsion, each half as strong as the last. */
+const bounces = (amount: Vec3, sigma: number): Halation => ({
+  amount,
+  narrow: sigma,
+  wide: 1.55 * sigma,
+  wideShare: 0.43,
+});
+
+/**
+ * Film without a layer that swallows this light, such as CineStill. The back of a film reflects nearly nothing
+ * straight back, but all light that hits it at more than 42.5 degrees. Through a base of 0.125 mm that light
+ * returns at least 0.23 mm away: around each lamp lies a wide red disc with an edge. The strength is matched by
+ * eye to photos on CineStill 800T.
+ */
+const NO_BACKING: Traits = {
+  halation: { amount: [0.13, 0.015, 0.0015], narrow: 150, wide: 200, wideShare: 2.2 },
+  lights: 2,
+};
+
+export function filmTraits(film: FilmInfo): Traits {
+  if (film.antihalation === "no") {
+    return NO_BACKING;
+  }
+
+  const amount: Vec3 = film.antihalation === "strong" ? [0.015, 0.005, 0] : [0.08, 0.02, 0];
+
+  if (film.mono) {
+    amount.fill(0.01);
+  }
+
+  return { halation: bounces(amount, film.use === "cine" ? 50 : 65), lights: 0 };
+}
+
+/** What a lab does with this film when nobody asks for anything else. */
+export function usualPaper(film: FilmInfo): string {
+  if (film.mono) {
+    return "ilford_mgrc_deluxe_grade2";
+  }
+
+  return film.use === "cine" ? "kodak_2383" : LAB_SCAN;
+}
+
+/** Papers this film can be printed on. Colour paper needs three colours, black and white paper has one layer. */
+export function papersFor(film: FilmInfo): PaperInfo[] {
+  return PAPERS.filter((paper) => paper.mono === film.mono);
+}
+
+/** The paper in use, LAB_SCAN when the negative is scanned instead, or null for slides. */
 export function paperFor(film: FilmInfo, settings: Settings): string | null {
   if (film.type === "positive") {
     return null;
   }
 
-  return settings.paper === AUTO_PAPER ? film.paper : settings.paper;
+  const fits =
+    settings.paper === LAB_SCAN || papersFor(film).some((paper) => paper.id === settings.paper);
+
+  return fits ? settings.paper : usualPaper(film);
 }
 
-/** Linear source RGB to XYZ as the film sees it, balanced to the light the film was made for. */
-export function sceneMatrix(space: SourceSpace, film: FilmInfo, settings: Settings): Mat3 {
+/** Linear source RGB to XYZ, balanced so that white stays white on every film. */
+export function sceneMatrix(space: SourceSpace, settings: Settings): Mat3 {
   const white = xyToXyz(sceneWhite(settings.warmth, settings.tint));
 
-  return multiply(adaptation(white, xyToXyz(film.referenceXy), "cat16"), RGB_TO_XYZ[space]);
+  return multiply(adaptation(white, xyToXyz(D65_XY), "cat16"), RGB_TO_XYZ[space]);
 }
 
 /** Exposure of each layer in stops, before the film's own response. */
-export function layerExposure(settings: Settings, grayOffsetEv: number): Vec3 {
+export function layerExposure(film: FilmInfo, settings: Settings, grayOffsetEv: number): Vec3 {
   const base = settings.filmExposure + grayOffsetEv;
+
+  if (film.mono) {
+    return [base, base, base];
+  }
 
   return [base + settings.redSpeed, base + settings.greenSpeed, base + settings.blueSpeed];
 }
@@ -117,9 +150,7 @@ export function layerExposure(settings: Settings, grayOffsetEv: number): Vec3 {
 const COUPLER_LIMIT = 0.85;
 
 export function couplerMatrix(film: FilmData, settings: Settings): Mat3 {
-  const wanted = filmTraits(film.info).couplers.map(
-    (value) => (value * settings.couplers) / 100,
-  ) as Mat3;
+  const wanted = film.info.couplers.map((value) => (value * settings.couplers) / 100) as Mat3;
   const steps = film.density.length / 3 - 1;
   let steepest = 0;
 
@@ -140,39 +171,6 @@ export function couplerMatrix(film: FilmData, settings: Settings): Mat3 {
   const scale = Math.min(1, COUPLER_LIMIT / Math.max(slope, 1e-6));
 
   return wanted.map((value) => value * scale) as Mat3;
-}
-
-export function halfToFloat(half: number): number {
-  const exponent = (half >> 10) & 0x1f;
-  const fraction = half & 0x3ff;
-  const sign = half & 0x8000 ? -1 : 1;
-
-  if (exponent === 0) {
-    return sign * 2 ** -14 * (fraction / 1024);
-  }
-
-  return exponent === 31 ? sign * Infinity : sign * 2 ** (exponent - 15) * (1 + fraction / 1024);
-}
-
-/** Exposure of the three layers for one colour in XYZ. The GPU does the same lookup for every pixel. */
-export function exposeLayers(film: FilmData, xyz: Vec3): Vec3 {
-  const sum = xyz[0] + xyz[1] + xyz[2];
-  const x = xyz[0] / Math.max(sum, 1e-10);
-  const y = xyz[1] / Math.max(sum, 1e-10);
-  const u = Math.min(1, Math.max(0, (1 - x) ** 2)) * (TC_SIZE - 1);
-  const v = Math.min(1, Math.max(0, y / Math.max(1 - x, 1e-10))) * (TC_SIZE - 1);
-  const u0 = Math.min(TC_SIZE - 2, Math.floor(u));
-  const v0 = Math.min(TC_SIZE - 2, Math.floor(v));
-  const at = (i: number, j: number, k: number) =>
-    halfToFloat(film.exposure[(i * TC_SIZE + j) * 3 + k]!);
-  const mix = (k: number) => {
-    const top = at(u0, v0, k) * (1 - (v - v0)) + at(u0, v0 + 1, k) * (v - v0);
-    const bottom = at(u0 + 1, v0, k) * (1 - (v - v0)) + at(u0 + 1, v0 + 1, k) * (v - v0);
-
-    return (top * (1 - (u - u0)) + bottom * (u - u0)) * sum;
-  };
-
-  return [mix(0), mix(1), mix(2)];
 }
 
 /** Linear interpolation over rising positions; values outside the range keep the nearest end. */
@@ -282,29 +280,6 @@ export function sampleCurve(curve: Float32Array, logExposure: number, layer: num
   const t = clamped - index;
 
   return curve[index * 3 + layer]! * (1 - t) + curve[(index + 1) * 3 + layer]! * t;
-}
-
-/** Film density for one colour, couplers included but without blur or grain. */
-export function developLayers(
-  film: FilmData,
-  curves: FilmCurves,
-  matrix: Mat3,
-  exposure: Vec3,
-): Vec3 {
-  const top = densityMaximum(film);
-  const log = exposure.map((value) => Math.log10(Math.max(value, 0) + 1e-10)) as Vec3;
-  const silver = log.map((value, k) => {
-    const density = sampleCurve(curves.final, value, k);
-
-    return film.info.type === "positive" ? top[k]! - density : density;
-  });
-
-  return log.map((value, k) => {
-    const inhibition =
-      silver[0]! * matrix[k]! + silver[1]! * matrix[3 + k]! + silver[2]! * matrix[6 + k]!;
-
-    return sampleCurve(curves.uninhibited, value - inhibition, k);
-  }) as Vec3;
 }
 
 /** Standard normal distribution function, accurate to about 1e-7. */
@@ -513,7 +488,7 @@ interface Levels {
   white: number;
 }
 
-/** Scanner levels: at 100% the darkest and lightest value of the medium become pure black and white. */
+/** At 100% the darkest and lightest value of the medium become pure black and white. */
 function scanLevels(settings: Settings, darkest: number, lightest: number): Levels {
   const amount = settings.levels / 100;
 
@@ -523,9 +498,9 @@ function scanLevels(settings: Settings, darkest: number, lightest: number): Leve
 type ColorWriter = (xyz: Float64Array, target: Float32Array, index: number) => void;
 
 /** Last step for one colour: scan levels, tone and saturation sliders, fit into the display's colour space. */
-function displayWriter(viewer: Viewer, levels: Levels, settings: Settings): ColorWriter {
+function displayWriter(paperWhite: Vec3, levels: Levels, settings: Settings): ColorWriter {
   const { toLms, toLab, fromLab, toRgb } = oklabMatrices();
-  const toDisplayLms = multiply(toLms, adaptation(viewer.white, xyToXyz(D65_XY), "cat02"));
+  const toDisplayLms = multiply(toLms, adaptation(paperWhite, xyToXyz(D65_XY), "cat02"));
   const limit = chromaLimiter();
   const saturation = 1 + settings.saturation / 100;
   const shadows = settings.shadows / 100;
@@ -534,19 +509,15 @@ function displayWriter(viewer: Viewer, levels: Levels, settings: Settings): Colo
 
   return (xyz, target, index) => {
     const corrected = [0, 1, 2].map(
-      (k) => (xyz[k]! - levels.black * viewer.white[k]!) / range,
+      (k) => (xyz[k]! - levels.black * paperWhite[k]!) / range,
     ) as Vec3;
     const lms = apply(toDisplayLms, corrected);
     const lab = apply(toLab, [Math.cbrt(lms[0]), Math.cbrt(lms[1]), Math.cbrt(lms[2])]);
-    const before = Math.max(knee(lab[0], 0.7, 2.2), 0);
+    const before = Math.max(lab[0], 0);
     const inverse = 1 - before;
     const lightness =
       before + 0.9 * (shadows * before * inverse ** 3 + highlights * before ** 3 * inverse);
-    const scale = lightness / Math.max(lab[0], 1e-6);
-    const chroma =
-      Math.hypot(lab[1], lab[2]) *
-      saturation *
-      (shadows || highlights ? scale / (before / Math.max(lab[0], 1e-6) || 1) : 1);
+    const chroma = (Math.hypot(lab[1], lab[2]) * saturation * lightness) / Math.max(before, 1e-6);
     const hue = Math.atan2(lab[2], lab[1]);
     const most = Math.max(limit(lightness, hue), 1e-9);
     const fitted = knee(chroma / most, 0, 6) * most;
@@ -559,18 +530,9 @@ function displayWriter(viewer: Viewer, levels: Levels, settings: Settings): Colo
   };
 }
 
-/** Layer exposure of a gray card, `ev` stops from middle gray. */
-function grayExposure(film: FilmData, ev: number): Vec3 {
-  const [x, y] = film.info.referenceXy;
-  const luminance = MIDDLE_GRAY * 2 ** ev;
-
-  return exposeLayers(film, [(luminance * x) / y, luminance, (luminance * (1 - x - y)) / y]);
-}
-
-function grayDensity(film: FilmData, curves: FilmCurves, ev: number): Vec3 {
-  return grayExposure(film, ev).map((value, k) =>
-    sampleCurve(curves.final, Math.log10(value + 1e-10), k),
-  ) as Vec3;
+/** Density of a gray card, `ev` stops from normal exposure. */
+function grayDensity(curves: FilmCurves, ev: number): Vec3 {
+  return [0, 1, 2].map((layer) => sampleCurve(curves.final, ev * Math.log10(2), layer)) as Vec3;
 }
 
 interface LutResult {
@@ -588,10 +550,10 @@ function slideLut(
   const top = densityMaximum(film);
   const viewer = new Viewer(core, core.lights.D50, film.base, film.dyes);
   const levels = scanLevels(settings, viewer.xyz(top)[1], viewer.xyz([0, 0, 0])[1]);
-  const grayAt = (ev: number) => viewer.xyz(grayDensity(film, curves, ev))[1];
+  const grayAt = (ev: number) => viewer.xyz(grayDensity(curves, ev))[1];
   const target = levels.black + grayAt(0) * (levels.white - levels.black);
   const grayOffsetEv = solve(target, -3, 3, grayAt) + settings.brightness;
-  const write = displayWriter(viewer, levels, settings);
+  const write = displayWriter(viewer.white, levels, settings);
   const steps = top.map((value) => (value * DENSITY_HEADROOM) / (size - 1)) as Vec3;
   const view = viewer.lookup(dyeTables(film.dyes, steps, size));
   const lut = new Float32Array(size ** 3 * 4);
@@ -609,6 +571,78 @@ function slideLut(
   return { lut, grayOffsetEv };
 }
 
+/** Film as three sensors behind it see it: for each wavelength, the light that reaches them through the base. */
+function behindBase(film: FilmData, sensorAt: (w: number, sensor: number) => number): Float64Array {
+  return Float64Array.from(
+    { length: WAVELENGTHS * 3 },
+    (_, i) => sensorAt(Math.floor(i / 3), i % 3) * 10 ** -film.base[Math.floor(i / 3)]!,
+  );
+}
+
+/** What the sensors get through one film density. */
+function lightThrough(film: FilmData, sensors: Float64Array, density: Vec3): Vec3 {
+  const out: Vec3 = [0, 0, 0];
+
+  for (let w = 0; w < WAVELENGTHS; w++) {
+    const passed =
+      10 **
+      -(
+        density[0] * film.dyes[w * 3]! +
+        density[1] * film.dyes[w * 3 + 1]! +
+        density[2] * film.dyes[w * 3 + 2]!
+      );
+    out[0] += passed * sensors[w * 3]!;
+    out[1] += passed * sensors[w * 3 + 1]!;
+    out[2] += passed * sensors[w * 3 + 2]!;
+  }
+
+  return out;
+}
+
+/** The same for every density in the colour table. `write` gets the index of the entry and three amounts of light. */
+function lightThroughAll(
+  film: FilmData,
+  sensors: Float64Array,
+  size: number,
+  write: (index: number, red: number, green: number, blue: number) => void,
+): void {
+  const steps = densityMaximum(film).map(
+    (value) => (value * DENSITY_HEADROOM) / (size - 1),
+  ) as Vec3;
+  const [cyan, magenta, yellow] = dyeTables(film.dyes, steps, size) as [
+    Float32Array,
+    Float32Array,
+    Float32Array,
+  ];
+  const partial = new Float64Array(WAVELENGTHS * 3);
+
+  for (let y = 0; y < size; y++) {
+    for (let m = 0; m < size; m++) {
+      for (let w = 0; w < WAVELENGTHS; w++) {
+        const passed = yellow[y * WAVELENGTHS + w]! * magenta[m * WAVELENGTHS + w]!;
+        partial[w * 3] = passed * sensors[w * 3]!;
+        partial[w * 3 + 1] = passed * sensors[w * 3 + 1]!;
+        partial[w * 3 + 2] = passed * sensors[w * 3 + 2]!;
+      }
+
+      for (let c = 0; c < size; c++) {
+        let red = 0;
+        let green = 0;
+        let blue = 0;
+
+        for (let w = 0; w < WAVELENGTHS; w++) {
+          const passed = cyan[c * WAVELENGTHS + w]!;
+          red += passed * partial[w * 3]!;
+          green += passed * partial[w * 3 + 1]!;
+          blue += passed * partial[w * 3 + 2]!;
+        }
+
+        write(((y * size + m) * size + c) * 4, red, green, blue);
+      }
+    }
+  }
+}
+
 function printLut(
   film: FilmData,
   paper: PaperData,
@@ -617,42 +651,13 @@ function printLut(
   settings: Settings,
   size: number,
 ): LutResult {
-  const top = densityMaximum(film);
-  const neutral = film.info.filters[paper.info.id]!;
+  const neutral = film.info.filters[paper.info.id] ?? [0, 0, 0];
   const light = enlargerLight(core, [
     neutral[0] + settings.filterCyan,
     neutral[1] + settings.filterMagenta,
     neutral[2] + settings.filterYellow,
   ]);
-
-  // Exposure of the paper through a film density.
-  const seen = new Float64Array(WAVELENGTHS * 3);
-
-  for (let w = 0; w < WAVELENGTHS; w++) {
-    for (let k = 0; k < 3; k++) {
-      seen[w * 3 + k] = light[w]! * 10 ** -film.base[w]! * paper.sensitivity[w * 3 + k]!;
-    }
-  }
-
-  const exposePaper = (density: Vec3): Vec3 => {
-    const out: Vec3 = [0, 0, 0];
-
-    for (let w = 0; w < WAVELENGTHS; w++) {
-      const passed =
-        10 **
-        -(
-          density[0] * film.dyes[w * 3]! +
-          density[1] * film.dyes[w * 3 + 1]! +
-          density[2] * film.dyes[w * 3 + 2]!
-        );
-      out[0] += passed * seen[w * 3]!;
-      out[1] += passed * seen[w * 3 + 1]!;
-      out[2] += passed * seen[w * 3 + 2]!;
-    }
-
-    return out;
-  };
-
+  const layers = behindBase(film, (w, k) => light[w]! * paper.sensitivity[w * 3 + k]!);
   const curve = printCurve(paper, settings);
   const toStep = (PRINT_STEPS - 1) / (PRINT_LOG_MAX - PRINT_LOG_MIN);
   const paperDensity = (exposure: number, layer: number) => {
@@ -667,7 +672,11 @@ function printLut(
   };
 
   // A longer print exposure makes the print darker, so a brighter print is timed for a darker gray card.
-  const gray = exposePaper(grayDensity(film, curves, settings.filmExposure - settings.brightness));
+  const gray = lightThrough(
+    film,
+    layers,
+    grayDensity(curves, settings.filmExposure - settings.brightness),
+  );
   const baseTime = 1 / Math.cbrt(gray[0] * gray[1] * gray[2]);
   const viewer = new Viewer(core, core.lights[paper.info.light], paper.base, paper.dyes);
   const deepest = [0, 1, 2].map((k) => curve[(PRINT_STEPS - 1) * 3 + k]!) as Vec3;
@@ -676,54 +685,99 @@ function printLut(
     viewer.xyz(gray.map((value, k) => paperDensity(value * baseTime * 10 ** log, k)))[1];
   const target = levels.black + grayAt(0) * (levels.white - levels.black);
   const time = baseTime * 10 ** solve(target, -1, 1, grayAt);
-  const flash = exposePaper([0, 0, 0]).map(
+  const flash = lightThrough(film, layers, [0, 0, 0]).map(
     (value) => (value * time * settings.preflash) / 1000,
   ) as Vec3;
 
-  const write = displayWriter(viewer, levels, settings);
+  const write = displayWriter(viewer.white, levels, settings);
   const { tables, step } = paperTables(paper);
   const view = viewer.lookup(tables);
   const lut = new Float32Array(size ** 3 * 4);
   const xyz = new Float64Array(3);
-  const steps = top.map((value) => (value * DENSITY_HEADROOM) / (size - 1)) as Vec3;
-  const [cyan, magenta, yellow] = dyeTables(film.dyes, steps, size) as [
-    Float32Array,
-    Float32Array,
-    Float32Array,
-  ];
-  const partial = new Float64Array(WAVELENGTHS * 3);
+  lightThroughAll(film, layers, size, (index, red, green, blue) => {
+    view(
+      Math.round(paperDensity(red * time + flash[0], 0) / step),
+      Math.round(paperDensity(green * time + flash[1], 1) / step),
+      Math.round(paperDensity(blue * time + flash[2], 2) / step),
+      xyz,
+    );
+    write(xyz, lut, index);
+  });
 
-  for (let y = 0; y < size; y++) {
-    for (let m = 0; m < size; m++) {
-      for (let w = 0; w < WAVELENGTHS; w++) {
-        const passed = yellow[y * WAVELENGTHS + w]! * magenta[m * WAVELENGTHS + w]! * time;
-        partial[w * 3] = passed * seen[w * 3]!;
-        partial[w * 3 + 1] = passed * seen[w * 3 + 1]!;
-        partial[w * 3 + 2] = passed * seen[w * 3 + 2]!;
-      }
+  return { lut, grayOffsetEv: 0 };
+}
 
-      for (let c = 0; c < size; c++) {
-        let red = flash[0];
-        let green = flash[1];
-        let blue = flash[2];
+/**
+ * What a photo lab does with most negatives today: scan them. The numbers come from a colour chart on
+ * Portra 400, scanned on a Noritsu at three exposures.
+ */
+const SCANNER = {
+  /** The narrow red, green and blue light that reads the film: middle and width in nanometres. */
+  lights: [660, 540, 445],
+  lightWidth: 12,
+  /** Each dye also takes away some of the other colours. This separates them again. Rows add up to 1. */
+  matrix: [1.281, -0.43, 0.149, 0.193, 0.68, 0.127, 0.127, -0.028, 0.901] as Mat3,
+  /** From density above the gray card to screen value: an S-curve with a long, soft start. */
+  black: 0.032,
+  white: 1.013,
+  center: 0.201,
+  width: 0.15,
+  start: 0.485,
+  /** Screen value of a gray card. */
+  gray: 0.5,
+};
+/** Densities over which the contrast changes from that of shadows to that of highlights. */
+const SCAN_TONES = 0.3;
 
-        for (let w = 0; w < WAVELENGTHS; w++) {
-          const passed = cyan[c * WAVELENGTHS + w]!;
-          red += passed * partial[w * 3]!;
-          green += passed * partial[w * 3 + 1]!;
-          blue += passed * partial[w * 3 + 2]!;
-        }
+function scanValue(density: number): number {
+  const { black, white, center, width, start } = SCANNER;
 
-        view(
-          Math.round(paperDensity(red, 0) / step),
-          Math.round(paperDensity(green, 1) / step),
-          Math.round(paperDensity(blue, 2) / step),
-          xyz,
-        );
-        write(xyz, lut, ((y * size + m) * size + c) * 4);
-      }
-    }
-  }
+  return black + (white - black) / (1 + Math.exp((center - density) / width)) ** start;
+}
+
+function scanLut(film: FilmData, curves: FilmCurves, settings: Settings, size: number): LutResult {
+  const lights = behindBase(film, (w, k) =>
+    Math.exp(-0.5 * ((380 + w * 5 - SCANNER.lights[k]!) / SCANNER.lightWidth) ** 2),
+  );
+  // The scanner evens out how much light the film got, so a brighter scan is set for a darker gray card.
+  const gray = lightThrough(
+    film,
+    lights,
+    grayDensity(curves, settings.filmExposure - settings.brightness),
+  );
+  const contrast = contrastFactor(settings.contrast);
+  const shadows = contrast * contrastFactor(settings.shadowContrast);
+  const highlights = contrast * contrastFactor(settings.highlightContrast);
+  const toned = (density: number) => {
+    const t = Math.min(1, Math.max(0, density / (2 * SCAN_TONES) + 0.5));
+
+    return density * (shadows + (highlights - shadows) * t * t * (3 - 2 * t));
+  };
+  const clear = lightThrough(film, lights, [0, 0, 0]);
+  const start = solve(SCANNER.gray, -1, 1, scanValue);
+  const darkest = scanValue(start + toned(Math.log10(gray[1] / clear[1])));
+  const levels = scanLevels(settings, darkest, SCANNER.white);
+  const range = levels.white - levels.black;
+  // Stretching the levels must not move the gray card.
+  const middle = solve(levels.black + SCANNER.gray * range, -1, 1, scanValue);
+  const filters = film.info.mono
+    ? [0, 0, 0]
+    : [settings.filterCyan, settings.filterMagenta, settings.filterYellow];
+  const white = xyToXyz(D65_XY);
+  const write = displayWriter(white, { black: 0, white: 1 }, settings);
+  const lut = new Float32Array(size ** 3 * 4);
+  const target = new Float64Array(3);
+  lightThroughAll(film, lights, size, (index, ...light) => {
+    const density = light.map((value, k) => Math.log10(gray[k]! / value)) as Vec3;
+    const separated = apply(SCANNER.matrix, density);
+    const rgb = separated.map((value, k) => {
+      const screen = scanValue(middle + toned(value + filters[k]! / 100));
+
+      return decodeSrgb(Math.min(1, Math.max(0, (screen - levels.black) / range)));
+    }) as Vec3;
+    target.set(apply(RGB_TO_XYZ.srgb, rgb));
+    write(target, lut, index);
+  });
 
   return { lut, grayOffsetEv: 0 };
 }
@@ -739,10 +793,9 @@ function curveRows(film: FilmData, curves: FilmCurves): Float32Array<ArrayBuffer
     for (let k = 0; k < 3; k++) {
       rows[i * 4 + k] = curves.final[i * 3 + k]!;
       rows[(CURVE_SIZE + i) * 4 + k] = curves.uninhibited[i * 3 + k]!;
-      const variance =
+      rows[(CURVE_SIZE * 2 + i) * 4 + k] =
         film.grain[low * 3 + k]! * (1 - (sample - low)) +
         film.grain[(low + 1) * 3 + k]! * (sample - low);
-      rows[(CURVE_SIZE * 2 + i) * 4 + k] = Math.sqrt(Math.max(variance, 0));
     }
   }
 
@@ -778,7 +831,25 @@ export function filmGamma(film: FilmInfo, settings: Settings): number {
   // Slides are not printed, so their contrast slider changes the development instead.
   const slideContrast = film.type === "positive" ? contrastFactor(settings.contrast) : 1;
 
-  return filmTraits(film).development * (settings.development / 100) * slideContrast;
+  return (settings.development / 100) * slideContrast;
+}
+
+function makeLut(
+  film: FilmData,
+  core: CoreData,
+  curves: FilmCurves,
+  settings: Settings,
+  size: number,
+): LutResult {
+  const paper = paperFor(film.info, settings);
+
+  if (!paper) {
+    return slideLut(film, core, curves, settings, size);
+  }
+
+  return paper === LAB_SCAN
+    ? scanLut(film, curves, settings, size)
+    : printLut(film, core.papers[paper]!, core, curves, settings, size);
 }
 
 export function buildTables(
@@ -789,10 +860,7 @@ export function buildTables(
 ): Tables {
   const couplers = couplerMatrix(film, settings);
   const curves = filmCurves(film, couplers, filmGamma(film.info, settings));
-  const paper = paperFor(filmInfo(settings.film), settings);
-  const { lut, grayOffsetEv } = paper
-    ? printLut(film, core.papers[paper]!, core, curves, settings, size)
-    : slideLut(film, core, curves, settings, size);
+  const { lut, grayOffsetEv } = makeLut(film, core, curves, settings, size);
 
   return {
     key: tablesKey(settings, size),

@@ -12,32 +12,41 @@ defineExpose({ open: () => dialog.value!.showModal() });
     <h2 id="about-title">About Film Lab</h2>
     <p>
       Film Lab does not use filters or preset colour tables. It calculates what film does with
-      light: how each layer reacts to colour, how the dyes form, how the negative is printed on
-      paper, and how the print is scanned. The numbers come from the data sheets that Kodak and
-      Fujifilm publish.
+      light: how each layer reacts to colour, how the dyes form, and how a lab scans the negative or
+      prints it on paper. The numbers come from the data sheets that the film makers publish.
     </p>
     <h3>Your photos stay with you</h3>
     <p>Everything runs in your browser. No photo is ever uploaded, and there is no tracking.</p>
     <h3>How exact is it?</h3>
     <p>
-      The colours of most films follow measured data. Phones already edit their pictures, so the
-      result is close, not identical, to a real roll. RAW photos give the best match. CineStill 800T
-      has no public data: it is built from Kodak Vision3 500T, the film it is made from. Its glow,
-      the grain of cinema films and the colour strength of Velvia 50 are estimates.
+      Most films follow published data. The colours of the lab scan and the strength of the grain
+      were compared with real scans of Portra 400. Phones already edit their pictures, so the result
+      is close, not identical, to a real roll. RAW photos give the best match. No data is published
+      for CineStill: 800T is built from Kodak Vision3 500T, the film it is made from. CineStill
+      400D, Lomography 100, Superia 200 and Phoenix 200 are less exact than the others.
     </p>
     <h3>Credits and licences</h3>
     <p>
-      The model and most film data come from
+      The model and much of the film data come from
       <a
         href="https://github.com/andreavolpato/spektrafilm"
         target="_blank"
         rel="noopener noreferrer"
         >spektrafilm by Andrea Volpato</a
       >
-      (code GPL-3.0, data CC BY-SA 4.0). Changes: rewritten for the browser, added Velvia 50 and
-      CineStill 800T, grain set per film. Film Lab is free software under GPL-3.0, and its film data
-      is CC BY-SA 4.0. RAW decoding by LibRaw, HEIC decoding by libheif. The sample photos are in
-      the public domain (CC0).
+      (code GPL-3.0, data CC BY-SA 4.0). More films come from
+      <a href="https://github.com/noahhaasis/negs" target="_blank" rel="noopener noreferrer"
+        >Negs by Noah Haasis</a
+      >
+      and
+      <a href="https://fotufilm.com" target="_blank" rel="noopener noreferrer"
+        >Fotufilm by MUAStudio Inc.</a
+      >
+      (data CC BY-SA 4.0). Changes: rewritten for the browser, a lab scan, five more films, new
+      grain and dye coupler values.
+      <a href="/stocks/LICENSE.txt" target="_blank">Who made which film</a>. Film Lab is free
+      software under GPL-3.0, and its film data is CC BY-SA 4.0. RAW decoding by LibRaw, HEIC
+      decoding by libheif. The sample photos are in the public domain (CC0).
       <a href="/licenses.txt" target="_blank">All licences</a
       ><template v-if="sourceUrl"
         >, <a :href="sourceUrl" target="_blank" rel="noopener noreferrer">source code</a></template
@@ -45,7 +54,7 @@ defineExpose({ open: () => dialog.value!.showModal() });
     </p>
     <p class="small">
       Film names are trademarks of their owners and only say which film is simulated. Film Lab is
-      not connected to Kodak, Fujifilm or CineStill.
+      not connected to any film maker.
     </p>
     <form method="dialog"><button class="button">Close</button></form>
   </dialog>

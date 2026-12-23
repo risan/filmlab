@@ -29,11 +29,13 @@ export const BUILT_IN: Preset[] = [
   }),
   look("Faded album", {
     film: "kodak_ultramax_400",
+    paper: "kodak_ektacolor_edge",
     levels: 0,
     contrast: -25,
     preflash: 30,
     grain: 160,
   }),
+  look("Gritty black and white", { film: "kodak_tri_x_400", contrast: 25, grain: 150 }),
 ];
 
 const FILE_KIND = "filmlab-presets";

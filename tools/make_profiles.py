@@ -1,7 +1,9 @@
-"""Create the two stocks that spektrafilm does not ship, in spektrafilm's own profile format.
+"""Create the films that are not in spektrafilm or Negs, in spektrafilm's own profile format.
 
 - Fujifilm Velvia 50: built from the curves traced by digitize_velvia50.py.
-- CineStill 800T: Kodak Vision3 500T without its remjet layer, so without halation protection.
+- CineStill 800T: Kodak Vision3 500T without its remjet layer, so without halation protection. CineStill sells
+  it for C-41 chemistry, which develops it to a higher contrast.
+- Kodak T-MAX 400, Fomapan 100 and 400: built from the curves traced by digitize_black_white.py.
 
 Usage: python make_profiles.py   (needs spektrafilm installed; writes into tools/data/)
 """
@@ -16,15 +18,16 @@ from scipy.optimize import fsolve, least_squares
 from scipy.stats import norm
 from spektrafilm.config import STANDARD_OBSERVER_CMFS
 from spektrafilm.model.illuminants import standard_illuminant
-from spektrafilm.profiles.io import profile_from_dict
-from spektrafilm.utils.gamut_compression import InputGamutCompressSpec
-from spektrafilm.utils.spectral_upsampling import compute_hanatos2025_tc_lut, rgb_to_raw_hanatos2025
 
 DATA = Path(__file__).parent / "data"
 SPEKTRAFILM_PROFILES = Path(spektrafilm.__file__).parent / "data" / "profiles"
 WAVELENGTHS = np.arange(380, 781, 5.0)
 CMFS = STANDARD_OBSERVER_CMFS[:]
 MIDGRAY = 0.184
+# From the exposure that sets a black and white film's speed (density 0.1 above the base) to that of a gray card.
+SPEED_TO_GRAY = 1.1
+# Contrast of 500T in C-41 chemistry relative to its own; estimate.
+CINESTILL_CONTRAST = 1.1
 # ISO 5-3 Status A passbands, as Gaussians: peak and sigma in nm for red, green, blue.
 STATUS_A = [(620, 10), (530, 13), (440, 11)]
 
@@ -55,20 +58,38 @@ def viewed_xyz(density):
     return (light * 10**-density) @ CMFS / (light @ CMFS[:, 1]) / white
 
 
-def sublayer_cdfs(x, params):
+def sublayer_cdfs(x, params, rising=False):
     centers, amplitudes, sigmas = np.split(params, 3)
+    distance = (x[:, None] - centers) / sigmas
 
-    return amplitudes * norm.cdf(-(x[:, None] - centers) / sigmas)
+    return amplitudes * norm.cdf(distance if rising else -distance)
 
 
-def fit_sublayers(x, y):
+def fit_sublayers(x, y, rising=False):
     top = y.max()
     guess = np.concatenate([[-1.3, -0.7, -0.1], [top * 0.5, top * 0.3, top * 0.2], [0.35, 0.35, 0.4]])
     low = np.concatenate([[-3.0] * 3, [0.05] * 3, [0.12] * 3])
     high = np.concatenate([[1.5] * 3, [top] * 3, [1.0] * 3])
-    fit = least_squares(lambda p: sublayer_cdfs(x, p).sum(1) - y, guess, bounds=(low, high))
+    fit = least_squares(lambda p: sublayer_cdfs(x, p, rising).sum(1) - y, guess, bounds=(low, high))
 
     return fit.x, np.abs(fit.fun).max()
+
+
+def beyond_graph(wavelengths, x, y, ends):
+    """Reads a sensitivity curve. Outside the graph it keeps falling at least as steeply as `ends`."""
+    slope_low, slope_high = (y[8] - y[0]) / (x[8] - x[0]), (y[-1] - y[-9]) / (x[-1] - x[-9])
+    curve = np.interp(wavelengths, x, y)
+    curve = np.where(wavelengths < x[0], y[0] + (wavelengths - x[0]) * max(slope_low, ends), curve)
+
+    return np.where(wavelengths > x[-1], y[-1] + (wavelengths - x[-1]) * min(slope_high, -ends), curve)
+
+
+def balanced(log_sensitivity):
+    """The sheets give relative sensitivity only. Scale each layer so that gray exposes it to exactly 1."""
+    light = standard_illuminant("D55")[:]
+    gray = MIDGRAY * light / (light @ CMFS[:, 1])
+
+    return log_sensitivity - np.log10(gray @ 10**log_sensitivity)
 
 
 def velvia_50():
@@ -126,11 +147,7 @@ def velvia_50():
     log_sensitivity = np.zeros((81, 3))
 
     for column, name in enumerate(("red", "green", "blue")):
-        x, y = sorted_curve(sheet["log_sensitivity"][name])
-        slope_low, slope_high = (y[8] - y[0]) / (x[8] - x[0]), (y[-1] - y[-9]) / (x[-1] - x[-9])
-        curve = np.interp(WAVELENGTHS, x, y)
-        curve = np.where(WAVELENGTHS < x[0], y[0] + (WAVELENGTHS - x[0]) * max(slope_low, 0.03), curve)
-        log_sensitivity[:, column] = np.where(WAVELENGTHS > x[-1], y[-1] + (WAVELENGTHS - x[-1]) * min(slope_high, -0.03), curve)
+        log_sensitivity[:, column] = beyond_graph(WAVELENGTHS, *sorted_curve(sheet["log_sensitivity"][name]), ends=0.03)
 
     data = profile["data"]
     data["channel_density"] = dyes.tolist()
@@ -138,28 +155,11 @@ def velvia_50():
     data["midscale_neutral_density"] = (dyes @ neutral + base).tolist()
     data["density_curves"] = density.tolist()
     data["density_curves_layers"] = layers.tolist()
-    data["density_curves_model"] = {"model_type": "cdfs", **model}
-    data["log_sensitivity"] = log_sensitivity.tolist()
+    data["density_curves_model"] = {"model_type": "norm_cdfs", **model}
+    data["log_sensitivity"] = balanced(log_sensitivity).tolist()
     profile["info"] |= {"stock": "fujifilm_velvia_50", "name": "Fujifilm Velvia 50", "log_sensitivity_density_over_min": 1.0}
     profile["metadata"]["datasource"] = sheet["source"] + "; spectral window parameters from spektrafilm's Velvia 100 profile."
     write_profile(profile, "fujifilm_velvia_50")
-
-    # The sheet gives relative sensitivity only. Scale each layer so that gray exposes it to exactly 1.
-    loaded = profile_from_dict(profile)
-    raw = expose_gray(loaded)
-    data["log_sensitivity"] = (log_sensitivity - np.log10(raw)).tolist()
-    write_profile(profile, "fujifilm_velvia_50")
-    print("gray exposure after scaling", expose_gray(profile_from_dict(profile)))
-
-
-def expose_gray(profile):
-    adaptation = profile.hanatos2025_adaptation()
-    adaptation.apply_window, adaptation.apply_surface = True, False
-    sensitivity = np.nan_to_num(10**profile.data.log_sensitivity)
-    lut = compute_hanatos2025_tc_lut(sensitivity, adaptation, InputGamutCompressSpec())
-    gray = np.full((1, 1, 3), MIDGRAY)
-
-    return rgb_to_raw_hanatos2025(gray, sensitivity, "sRGB", False, profile.info.reference_illuminant, lut).ravel()
 
 
 def cinestill_800t():
@@ -167,13 +167,70 @@ def cinestill_800t():
     profile["info"] |= {
         "stock": "cinestill_800t",
         "name": "CineStill 800T",
+        "use": "still",
         "antihalation": "no",
         "target_print": "kodak_portra_endura",
     }
+    data = profile["data"]
+    exposure = np.asarray(data["log_exposure"], float)
+
+    for name in ("density_curves", "density_curves_layers"):
+        curves = np.asarray(data[name], float)
+        columns = curves.reshape(len(exposure), -1)
+        steeper = [np.interp(exposure * CINESTILL_CONTRAST, exposure, column) for column in columns.T]
+        data[name] = np.stack(steeper, axis=1).reshape(curves.shape).tolist()
+
+    for name in ("centers", "sigmas"):
+        model = data["density_curves_model"]
+        model[name] = (np.asarray(model[name]) / CINESTILL_CONTRAST).tolist()
+
     profile["metadata"]["datasource"] += "\nDerived from the Kodak Vision3 500T profile: same emulsion, remjet layer removed."
     write_profile(profile, "cinestill_800t")
+
+
+BLACK_WHITE = {
+    "kodak_tmax_400": ("Kodak T-MAX 400", "Kodak publication F-4043, February 2016: D-76, 8 minutes."),
+    "foma_fomapan_100": ("Fomapan 100 Classic", "Foma data sheet: Microphen, 5 minutes."),
+    "foma_fomapan_400": ("Fomapan 400 Action", "Foma data sheet: Microphen, 7 minutes."),
+}
+
+
+def black_white(stock):
+    sheet = json.loads((DATA / "black_white_curves.json").read_text())[stock]
+    name, source = BLACK_WHITE[stock]
+    log_h, density = sorted_curve(sheet["density"])
+    log_exposure = np.linspace(-3, 4, 256)
+    base = density.min()
+    speed = np.interp(0.1, density - base, log_h)
+    params, worst = fit_sublayers(log_h - speed - SPEED_TO_GRAY, density - base, rising=True)
+    layers = sublayer_cdfs(log_exposure, params, rising=True)
+    log_sensitivity = beyond_graph(WAVELENGTHS, *sorted_curve(sheet["log_sensitivity"]), ends=0.05)
+    print(f"{name}: speed point {speed:+.3f}, worst fit error {worst:.3f} D")
+    write_profile(
+        {
+            "info": {
+                "stock": stock, "name": name, "type": "negative", "use": "still", "channel_model": "bw",
+                "antihalation": "strong", "reference_illuminant": "D55", "viewing_illuminant": "D50",
+                "target_print": "ilford_mgrc_deluxe_grade2",
+            },
+            "data": {
+                "wavelengths": WAVELENGTHS.tolist(),
+                "log_sensitivity": balanced(log_sensitivity)[:, None].tolist(),
+                "channel_density": np.ones((81, 1)).tolist(),
+                "base_density": np.full(81, base).tolist(),
+                "log_exposure": log_exposure.tolist(),
+                "density_curves": layers.sum(1)[:, None].tolist(),
+                "density_curves_layers": layers[:, :, None].tolist(),
+            },
+            "metadata": {"datasource": source},
+        },
+        stock,
+    )
 
 
 if __name__ == "__main__":
     velvia_50()
     cinestill_800t()
+
+    for film in BLACK_WHITE:
+        black_white(film)

@@ -1,184 +1,291 @@
-"""Turn spektrafilm profiles into the small binary files the web app loads.
+"""Turn film and paper profiles into the small binary files the web app loads.
 
 Also writes reference colours computed by spektrafilm itself, which the app's tests compare against.
 
-Usage: python export_web_data.py [--reference]   (run make_profiles.py first)
+Usage: python export_web_data.py <negs/data> [--reference]   (run make_profiles.py first)
+
+Needs the "experimental" branch of spektrafilm (28bf883) and a copy of Negs (2e24950), whose `data` folder holds
+the profiles, grain, couplers and enlarger filters: https://github.com/noahhaasis/negs
 """
 
 import hashlib
 import json
 import shutil
 import sys
+import tomllib
 from pathlib import Path
 
 import numpy as np
 from scipy.ndimage import map_coordinates
+from scipy.stats import norm
 from spektrafilm import init_params, simulate
 from spektrafilm.config import STANDARD_OBSERVER_CMFS
 from spektrafilm.model.color_filters import custom_dichroic_filters
 from spektrafilm.model.illuminants import standard_illuminant
-from spektrafilm.profiles.io import load_profile, profile_from_dict
+from spektrafilm.data.profiles_loader import profile_from_dict
 from spektrafilm.runtime.params_builder import digest_params
+from spektrafilm.runtime.stages.filming import FilmingStage
+from spektrafilm.utils import spectral_upsampling
 from spektrafilm.utils.gamut_compression import InputGamutCompressSpec, OutputGamutCompressSpec
-from spektrafilm.utils.io import read_neutral_print_filters
-from spektrafilm.utils.spectral_upsampling import _illuminant_to_xy, compute_hanatos2025_tc_lut
+from spektrafilm.utils.spectral_upsampling import _illuminant_to_xy, compute_reflectance_tc_lut, get_lut_spectra
 
 ROOT = Path(__file__).parent.parent
+OWN = ROOT / "tools" / "data"
 PUBLIC = ROOT / "public" / "stocks"
 # Gets its final name, a hash of the content, when all files are there.
 NEXT = PUBLIC / "next"
 SOURCE = ROOT / "src" / "engine" / "data"
 FIXTURES = ROOT / "tests" / "fixtures"
-TC_SIZE = 128
+NEGS = Path(sys.argv[1])
+# Spectra that colours in nature could have. They decide how much light of each colour a layer gets. Compared with
+# real spectra, one method is good for skin and leaves but makes blue skies too red by 0.3 stops, the other errs the
+# opposite way. Their average is closest, also to a real scan of a colour chart. spektrafilm gets it under one name.
+SPECTRA, OTHER_SPECTRA = "arctic2026beta04", "mallett2019"
+spectral_upsampling.get_lut_spectra = lambda _: (get_lut_spectra(SPECTRA) + get_lut_spectra(OTHER_SPECTRA)) / 2
+TC_SIZE = 64
 OPAQUE = 30.0
+MIDGRAY = 0.184
 
 FILMS = [
-    "kodak_portra_400", "kodak_gold_200", "fujifilm_c200", "fujifilm_velvia_50", "fujifilm_provia_100f",
-    "kodak_ektar_100", "cinestill_800t", "fujifilm_xtra_400", "fujifilm_pro_400h",
-    "kodak_portra_160", "kodak_portra_800", "kodak_portra_800_push1", "kodak_portra_800_push2",
-    "kodak_ultramax_400", "kodak_ektachrome_100", "kodak_kodachrome_64", "fujifilm_velvia_100",
+    # Colour negative
+    "kodak_portra_400", "kodak_portra_160", "kodak_portra_800", "kodak_portra_800_push1", "kodak_portra_800_push2",
+    "kodak_portra_400nc", "kodak_portra_400vc", "kodak_gold_200", "kodak_ultramax_400", "kodak_ektar_100",
+    "kodak_kodacolor_100", "fujifilm_c200", "fujifilm_xtra_400", "fujifilm_superia_200", "fujifilm_superia_1600",
+    "fujifilm_reala_100", "fujifilm_pro_400h", "fujifilm_pro_160s", "fujifilm_pro_160c", "fujifilm_pro_800z",
+    "cinestill_800t", "cinestill_400d", "lomography_color_100", "harman_phoenix_200",
+    # Slide
+    "fujifilm_velvia_50", "fujifilm_velvia_100", "fujifilm_velvia_100f", "fujifilm_provia_100f",
+    "fujifilm_provia_400x", "fujifilm_astia_100f", "fujifilm_sensia_100", "kodak_ektachrome_100",
+    "kodak_kodachrome_25", "kodak_kodachrome_64", "kodak_kodachrome_200",
+    # Black and white
+    "kodak_tri_x_400", "kodak_tmax_100", "kodak_tmax_400", "ilford_hp5_plus", "ilford_fp4_plus",
+    "ilford_delta_3200", "fujifilm_acros_100_ii", "foma_fomapan_100", "foma_fomapan_400", "kodak_doublex",
+    # Cinema
     "kodak_vision3_50d", "kodak_vision3_250d", "kodak_vision3_200t", "kodak_vision3_500t", "kodak_verita_200d",
+    "fujifilm_eterna_250d", "fujifilm_eterna_500", "fujifilm_eterna_vivid_500",
 ]
 PAPERS = [
     "kodak_portra_endura", "kodak_endura_premier", "kodak_supra_endura", "kodak_ultra_endura",
     "kodak_ektacolor_edge", "fujifilm_crystal_archive_typeii", "kodak_2383", "kodak_2393",
+    "ilford_mgrc_deluxe_grade2",
 ]
-# spektrafilm's grain model constants, per red, green and blue layer and per sublayer.
-GRAIN_CHANNEL = np.array([1.6, 1.6, 3.2])
-GRAIN_SUBLAYER = np.array([2.0, 1.0, 0.5])
-GRAIN_UNIFORMITY = np.array([0.97, 0.99, 0.97])
-GRAIN_DENSITY_MIN = 0.03
-GRAIN_SAMPLES = 64
-# Diffuse RMS granularity (x1000, 48 um aperture, density 1.0 above minimum).
-# Fujifilm and Kodak slide films: printed in the data sheets.
-# Kodak negative films: the sheets print the Print Grain Index instead. Between 4.4x and 8.8x
-# magnification that index rises by 22 on the same film, and doubling the magnification doubles the
-# visible granularity, so 22 points are a factor of 2. Portra 400 (index 37) is set equal to
-# Fujifilm's ISO 400 negative films (RMS 4).
-# Cine films, pushed Portra 800 and CineStill 800T: no comparable number is published; estimates.
+# Names that the profiles have in Negs, where they differ from ours.
+IN_NEGS = {"kodak_tri_x_400": "kodak_trix400_d76_8min"}
+# Minutes of development, for profiles that offer several without naming the usual one.
+DEVELOPMENT = {"kodak_doublex": 6.5}
+
+
 def from_print_grain_index(index):
-    return 4.0 * 2 ** ((index - 37) / 22)
+    """Kodak's index for a 4x6 inch print, as RMS granularity.
+
+    Between 4.4x and 8.8x magnification it rises by 22 on the same film. Twice the magnification doubles the visible
+    granularity, so 22 points are a factor of 2. Portra 400 (index 37) has 4.5, close to other films of its speed.
+    """
+    return [4.5 * 2 ** ((index - 37) / 22)]
 
 
+# Diffuse RMS granularity (x1000, 48 um aperture) from the data sheets, where Negs has none or an estimate.
 GRANULARITY = {
-    "kodak_portra_400": 4.0,
-    "kodak_gold_200": from_print_grain_index(44),
-    "fujifilm_c200": 4.0,
-    "fujifilm_velvia_50": 9.0,
-    "fujifilm_provia_100f": 8.0,
-    "kodak_ektar_100": from_print_grain_index(16),
-    "cinestill_800t": 5.7,
-    "fujifilm_xtra_400": 4.0,
-    "fujifilm_pro_400h": 4.0,
-    "kodak_portra_160": from_print_grain_index(28),
+    "kodak_ektar_100": from_print_grain_index(16), "kodak_portra_160": from_print_grain_index(28),
+    "kodak_gold_200": from_print_grain_index(44), "kodak_ultramax_400": from_print_grain_index(46),
     "kodak_portra_800": from_print_grain_index(48),
-    "kodak_portra_800_push1": from_print_grain_index(48) * 1.15,
-    "kodak_portra_800_push2": from_print_grain_index(48) * 1.3,
-    "kodak_ultramax_400": from_print_grain_index(46),
-    "kodak_ektachrome_100": 8.0,
-    "kodak_kodachrome_64": 10.0,
-    "fujifilm_velvia_100": 8.0,
-    "kodak_vision3_50d": 2.6,
-    "kodak_vision3_250d": 3.8,
-    "kodak_vision3_200t": 3.6,
-    "kodak_vision3_500t": 5.0,
-    "kodak_verita_200d": 3.8,
+    "kodak_tmax_400": [10.0], "foma_fomapan_100": [13.5], "foma_fomapan_400": [17.5],
+    "kodak_verita_200d": [10.0, 14.2, 20.2],
 }
+# Data sheets give the granularity at a density of 1.0. For these cinema films Kodak prints it over the whole curve
+# instead, and the number is that of the strongest grain.
+PEAK_GRAIN = ("kodak_vision3", "kodak_verita", "cinestill_800t")
+# Grain size of the three parts of a colour negative layer. Chosen so that the grain of 500T halves from the shadows
+# to the middle tones, as in Kodak's graph and in scans of Portra 400.
+COLOR_NEGATIVE_GRAIN = {"particle_scale_sublayers": [1.0, 0.15, 0.05], "density_min": [0.05], "uniformity": [0.97]}
+# How strongly dye couplers work, relative to spektrafilm. Data sheets do not say. At 0.6 the colours of Portra 400
+# come closest to those measured on real prints and scans of a colour chart.
+NEGATIVE_COUPLERS = 0.6
+# Without fitted couplers Velvia 50 would be paler than Provia. In scans of the same scene it is 5 to 15 % stronger.
+VELVIA_50_COUPLERS = np.array([[0, 0, 0.07], [0.29, 0, 0.31], [0.11, 0.45, 0]])
+COUPLER_LIMIT = 0.84
+MAX_FIT_ERROR = 0.01
+GRAIN_SAMPLES = 64
 APERTURE_AREA = np.pi * 24**2
 
 
-def load_film(stock):
-    """A profile of our own from tools/data, or one that comes with spektrafilm."""
-    own = ROOT / "tools" / "data" / f"{stock}.json"
-
-    return profile_from_dict(json.loads(own.read_text())) if own.exists() else load_profile(stock)
+def presets(name):
+    return tomllib.loads((NEGS / "presets" / f"{name}.toml").read_text())
 
 
-def floats(array):
-    return np.ascontiguousarray(array, dtype="<f4").tobytes()
+GRAIN, COUPLER_PRESETS = presets("grain"), presets("couplers")
+FILTERS = json.loads((NEGS / "filters" / "neutral_print_filters.json").read_text())
 
 
-def exposure_lut(profile):
+def load(stock):
+    """A profile of our own from tools/data, or one from Negs."""
+    own = OWN / f"{stock}.json"
+    source = own if own.exists() else NEGS / "profiles" / f"{IN_NEGS.get(stock, stock)}.json"
+
+    profile = json.loads(source.read_text())
+    profile["info"]["name"] = profile["info"]["name"].removesuffix(" (experimental)")
+
+    return profile
+
+
+def array(values):
+    return np.asarray(values, float)
+
+
+def is_mono(profile):
+    return profile["info"].get("channel_model") == "bw"
+
+
+def development(profile):
+    """Column of the usual development time, for black and white films with several."""
+    data = profile["data"]
+    times = data.get("development_time") or []
+    usual = DEVELOPMENT.get(profile["info"]["stock"]) or data.get("default_development_time")
+
+    return times.index(usual) if usual in times else 0
+
+
+def three_layers(profile):
+    """Curves by layer. A black and white film becomes three equal layers, each with a third of the density."""
+    data = profile["data"]
+    curves, parts = array(data["density_curves"]), array(data["density_curves_layers"])
+    dyes, sensitivity = array(data["channel_density"]), array(data["log_sensitivity"])
+
+    if is_mono(profile):
+        column = development(profile)
+        curves, parts = curves[:, [column] * 3], parts[:, :, [column] * 3]
+        dyes, sensitivity = np.repeat(dyes[:, :1], 3, 1) / 3, np.repeat(sensitivity[:, :1], 3, 1)
+
+    return curves - np.nanmin(curves, axis=0), np.nan_to_num(parts), dyes, sensitivity
+
+
+def base_density(profile, dyes):
+    columns = array(profile["data"]["base_density"]).reshape(len(dyes), -1)
+    base = columns[:, min(development(profile), columns.shape[1] - 1)].copy()
+    base[np.isnan(dyes).any(1) | np.isnan(base)] = OPAQUE
+
+    return base
+
+
+def floats(values):
+    return np.ascontiguousarray(values, dtype="<f4").tobytes()
+
+
+def exposure_lut(profile, sensitivity):
     """Layer exposures for every chromaticity, on spektrafilm's square chromaticity grid."""
-    adaptation = profile.hanatos2025_adaptation()
-    adaptation.apply_window, adaptation.apply_surface = True, False
-    sensitivity = np.nan_to_num(10**profile.data.log_sensitivity)
-    lut = compute_hanatos2025_tc_lut(sensitivity, adaptation, InputGamutCompressSpec())
+    lut = compute_reflectance_tc_lut(
+        SPECTRA,
+        np.nan_to_num(10**sensitivity),
+        profile["info"]["reference_illuminant"],
+        gamut_compress=InputGamutCompressSpec(),
+    )
     grid = np.linspace(0, lut.shape[0] - 1, TC_SIZE)
     coords = np.stack(np.meshgrid(grid, grid, indexing="ij"))
     small = np.stack([map_coordinates(lut[..., k], coords, order=3, mode="nearest") for k in range(3)], axis=-1)
+    x, y = _illuminant_to_xy("D65")
 
-    return np.maximum(small, 0)
+    # The app multiplies this with X + Y + Z. A gray card must expose every layer to exactly 1.
+    return np.maximum(small, 0) * y / MIDGRAY
 
 
-def grain_variance(profile, density):
-    """Density variance times area (D^2 um^2) for a particle area of 1 um^2, sampled over layer density.
+def grain_deviation(stock, profile, density, parts):
+    """Standard deviation of density times the root of the area (D um), sampled over layer density.
 
-    A Poisson number of grains, each developed with probability p, gives a closed form for the noise that
-    spektrafilm draws at random.
+    A Poisson number of grains, each developed with some probability, gives a closed form for the noise that
+    spektrafilm draws at random. It is scaled to the published granularity.
     """
-    layers = np.asarray(profile.data.density_curves_layers)
-    top = np.nanmax(layers, axis=0)
-    variance = np.zeros((GRAIN_SAMPLES, 3))
+    kind, film_type = "bw" if is_mono(profile) else "color", profile["info"]["type"]
+    preset = GRAIN["defaults"][kind][film_type] | GRAIN.get(IN_NEGS.get(stock, stock), {})
+
+    if (kind, film_type) == ("color", "negative"):
+        preset |= COLOR_NEGATIVE_GRAIN
+
+    rms = GRANULARITY.get(stock, preset["rms_granularity"])
+    rms, uniformity, lowest = (np.resize(v, 3) for v in (rms, preset["uniformity"], preset["density_min"]))
+    sizes = array(preset["particle_scale_sublayers"])
+    # Negs splits some films into four parts, and the last two have the same grain size.
+    sizes = np.pad(sizes, (0, parts.shape[1] - len(sizes)), mode="edge")
+    top = parts.max(axis=0)
+    share = top / top.sum(axis=0)
+    layers, peaks = parts + share * lowest, top + share * lowest
+    variance = np.sum(sizes[:, None] / share * layers * (peaks - uniformity * layers), axis=1)
+    out = np.zeros((GRAIN_SAMPLES, 3))
 
     for k in range(3):
         order = np.argsort(density[:, k], kind="stable")
         levels = np.linspace(0, density[:, k].max(), GRAIN_SAMPLES)
+        curve = np.interp(levels, density[order, k], variance[order, k])
+        published = curve.max() if stock.startswith(PEAK_GRAIN) else np.interp(1.0, levels, curve)
+        out[:, k] = rms[k] / 1000 * np.sqrt(APERTURE_AREA * curve / published)
 
-        for s in range(3):
-            share = top[s, k] / top[:, k].sum()
-            low = share * GRAIN_DENSITY_MIN
-            layer = np.interp(levels, density[order, k], layers[order, s, k]) + low
-            peak = top[s, k] + low
-            developed = np.clip(layer / peak, 1e-6, 1 - 1e-6)
-            per_area = share / (GRAIN_CHANNEL[k] * GRAIN_SUBLAYER[s])
-            variance[:, k] += peak / per_area * layer * (1 - developed * GRAIN_UNIFORMITY[k])
-
-    return variance
+    return out
 
 
-def particle_area(stock, density, variance):
-    """Particle area in um^2 that gives the published granularity in the green layer."""
-    levels = np.linspace(0, density[:, 1].max(), GRAIN_SAMPLES)
+def emulsion(stock):
+    """CineStill 800T is made from Vision3 500T, which has data that CineStill does not publish."""
+    return "kodak_vision3_500t" if stock == "cinestill_800t" else stock
 
-    return (GRANULARITY[stock] / 1000) ** 2 * APERTURE_AREA / np.interp(1.0, levels, variance[:, 1])
+
+def coupler_preset(stock):
+    if stock == "fujifilm_velvia_50":
+        return VELVIA_50_COUPLERS
+
+    info = load(emulsion(stock))["info"]
+    defaults = COUPLER_PRESETS["defaults"]["color"][info["type"]]
+    light = "daylight" if info["reference_illuminant"].startswith("D") else "tungsten"
+    gammas = defaults["cine"][light] if info["use"] == "cine" else defaults
+    gammas = gammas | COUPLER_PRESETS.get(emulsion(stock), {})
+    (rr, gg, bb), (rg, rb) = gammas["gamma_samelayer_rgb"], gammas["gamma_interlayer_r_to_gb"]
+    (gr, gb), (br, bg) = gammas["gamma_interlayer_g_to_rb"], gammas["gamma_interlayer_b_to_rg"]
+    amount = NEGATIVE_COUPLERS if info["type"] == "negative" else 1
+
+    return amount * np.array([[rr, rg, rb], [gr, gg, gb], [br, bg, bb]])
+
+
+def coupler_matrix(stock, profile):
+    """How strongly developed layers hold back each other: rows give, columns receive.
+
+    Held back as fast as light builds it up, a layer would turn over in dark tones. Steep films get weaker
+    couplers for that reason. The app has the same limit for its sliders (COUPLER_LIMIT).
+    """
+    if is_mono(profile):
+        return np.zeros((3, 3))
+
+    matrix = coupler_preset(stock)
+    slopes = np.abs(np.gradient(three_layers(profile)[0], profile["data"]["log_exposure"], axis=0))
+
+    return matrix * min(1, COUPLER_LIMIT / (slopes @ matrix).max())
+
+
+def neutral_filters(stock, paper):
+    """Enlarger filters that print gray as gray."""
+    return np.round(FILTERS[paper]["TH-KG3"][emulsion(stock)], 3).tolist()
 
 
 def export_film(stock):
-    profile = load_film(stock)
-    data = profile.data
-    density = np.asarray(data.density_curves) - np.nanmin(data.density_curves, axis=0)
-    channel = np.asarray(data.channel_density, float)
-    base = np.asarray(data.base_density, float).copy()
-    base[np.isnan(channel).any(1) | np.isnan(base)] = OPAQUE
-
-    variance = grain_variance(profile, density)
+    profile = load(stock)
+    info, mono = profile["info"], is_mono(profile)
+    density, parts, dyes, sensitivity = three_layers(profile)
     blob = b"".join([
-        np.ascontiguousarray(exposure_lut(profile), dtype="<f2").tobytes(),
+        np.ascontiguousarray(exposure_lut(profile, sensitivity), dtype="<f2").tobytes(),
         floats(density),
-        floats(variance),
-        floats(np.nan_to_num(channel)),
-        floats(base),
-        floats(np.nan_to_num(data.log_sensitivity, nan=-9.0, neginf=-9.0)),
+        floats(grain_deviation(stock, profile, density, parts)),
+        floats(np.nan_to_num(dyes)),
+        floats(base_density(profile, dyes)),
+        floats(np.nan_to_num(sensitivity - np.nanmax(sensitivity), nan=-9.0, neginf=-9.0)),
     ])
     (NEXT / f"{stock}.bin").write_bytes(blob)
-    info = profile.info
-    filters = read_neutral_print_filters()
-    lookup = "kodak_vision3_500t" if stock == "cinestill_800t" else stock
+    printable = info["type"] == "negative" and not mono
 
     return {
         "id": stock,
-        "name": info.name,
-        "type": info.type,
-        "use": info.use,
-        "antihalation": info.antihalation,
-        "paper": info.target_print,
-        "granularity": round(GRANULARITY[stock], 2),
-        "grainArea": round(float(particle_area(stock, density, variance)), 5),
-        "referenceXy": _illuminant_to_xy(info.reference_illuminant).round(6).tolist(),
-        "filters": {} if info.type == "positive" else {
-            paper: np.round(filters[paper]["TH-KG3"][lookup], 4).tolist() for paper in PAPERS
-        },
+        "name": info["name"],
+        "type": info["type"],
+        "mono": mono,
+        "use": info["use"],
+        "antihalation": info["antihalation"],
+        "couplers": coupler_matrix(stock, profile).round(4).ravel().tolist(),
+        "filters": {paper: neutral_filters(stock, paper) for paper in PAPERS[:-1]} if printable else {},
     }
 
 
@@ -191,18 +298,18 @@ def export_core():
     parts.append(floats(custom_dichroic_filters.filters))
 
     for stock in PAPERS:
-        profile = load_profile(stock)
-        data, model = profile.data, profile.data.density_curves_model
-        channel = np.asarray(data.channel_density, float)
-        base = np.asarray(data.base_density, float).copy()
-        base[np.isnan(channel).any(1) | np.isnan(base)] = OPAQUE
+        profile = load(stock)
+        info, model = profile["info"], profile["data"]["density_curves_model"]
+        _, _, dyes, sensitivity = three_layers(profile)
         parts += [
-            floats(np.nan_to_num(10**data.log_sensitivity)),
-            floats(np.nan_to_num(channel)),
-            floats(base),
-            floats(model.centers), floats(model.amplitudes), floats(model.sigmas),
+            floats(np.nan_to_num(10**sensitivity)),
+            floats(np.nan_to_num(dyes)),
+            floats(base_density(profile, dyes)),
+            *(floats(np.resize(model[name], (3, 3))) for name in ("centers", "amplitudes", "sigmas")),
         ]
-        papers.append({"id": stock, "name": profile.info.name, "light": profile.info.viewing_illuminant})
+        papers.append({
+            "id": stock, "name": info["name"], "mono": is_mono(profile), "light": info["viewing_illuminant"],
+        })
 
     (NEXT / "core.bin").write_bytes(b"".join(parts))
 
@@ -211,7 +318,7 @@ def export_core():
 
 def reference_colors():
     """Scene colours: grays over nine stops, plus saturated and skin-like patches at three exposures."""
-    grays = [[0.184 * 2.0**ev] * 3 for ev in np.linspace(-5, 4, 19)]
+    grays = [[MIDGRAY * 2.0**ev] * 3 for ev in np.linspace(-5, 4, 19)]
     patches = [
         [0.40, 0.21, 0.14], [0.56, 0.31, 0.22], [0.12, 0.06, 0.04], [0.11, 0.19, 0.34], [0.10, 0.15, 0.05],
         [0.23, 0.22, 0.44], [0.13, 0.51, 0.41], [0.70, 0.20, 0.03], [0.05, 0.10, 0.39], [0.54, 0.08, 0.12],
@@ -223,42 +330,74 @@ def reference_colors():
     return np.array(colors)[None]
 
 
+def fit_error(profile):
+    """Largest difference between the curves in the table, which the app uses, and the fitted ones."""
+    data, model = profile["data"], profile["data"]["density_curves_model"]
+    centers, amplitudes, sigmas = (array(model[name]) for name in ("centers", "amplitudes", "sigmas"))
+    distance = (array(data["log_exposure"])[:, None, None] - centers) / sigmas
+    sign = 1 if profile["info"]["type"] == "negative" else -1
+    fitted = (amplitudes * norm.cdf(sign * distance)).sum(axis=2)
+
+    return np.abs(fitted - three_layers(profile)[0]).max()
+
+
 def export_reference():
     colors = reference_colors()
     out = {"input": np.round(colors[0], 6).tolist(), "cases": []}
+    # spektrafilm leaves it to its automatic exposure that a gray card exposes the layers to 1. That depends on the
+    # whole picture, so it is off here, and this fixed scale does the same.
+    scale = _illuminant_to_xy("D65")[1] / MIDGRAY
+    FilmingStage._midgray_autoexposure_scale = lambda *_: scale
 
     def run(film, paper, **change):
-        params = init_params(print_profile=paper or "kodak_portra_endura")
-        params.film = load_film(film)
+        params = init_params()
+        profile = load(film)
+        params.film = profile_from_dict(profile)
+        params.settings.rgb_to_raw_method = SPECTRA
         params.io.input_color_space, params.io.input_cctf_decoding = "sRGB", False
-        params.io.scan_film = paper is None
-        params.io.output_gamut_compress = OutputGamutCompressSpec(algorithm="oklch")
+        params.io.output_gamut_compress = OutputGamutCompressSpec(
+            algorithm="oklch", knee=(0.0, 1.0, 6.0), lightness_compression=None
+        )
         params.camera.auto_exposure = False
         params.camera.exposure_compensation_ev = change.get("film_ev", 0.0)
         params.debug.deactivate_spatial_effects = params.debug.deactivate_stochastic_effects = True
-        params.enlarger.m_filter_shift = change.get("magenta", 0.0)
-        params.enlarger.y_filter_shift = change.get("yellow", 0.0)
-        params.film_render.dir_couplers.amount = change.get("couplers", 1.0)
 
-        if stock_filters := (read_neutral_print_filters()[paper]["TH-KG3"]["kodak_vision3_500t"] if film == "cinestill_800t" else None):
+        if paper:
+            params.print = profile_from_dict(load(paper))
             params.settings.neutral_print_filters_from_database = False
-            params.enlarger.c_filter_neutral, params.enlarger.m_filter_neutral, params.enlarger.y_filter_neutral = stock_filters
+            cyan, magenta, yellow = neutral_filters(film, paper)
+            params.enlarger.c_filter_neutral = cyan
+            params.enlarger.m_filter_neutral = magenta + change.get("magenta", 0.0)
+            params.enlarger.y_filter_neutral = yellow + change.get("yellow", 0.0)
+        else:
+            params.workflow.route = "input > film > scan"
 
         params = digest_params(params)
-
-        if film == "fujifilm_velvia_50":
-            # Same estimate as VELVIA_50_COUPLERS in film-model.ts.
-            params.film_render.dir_couplers.gamma_samelayer_rgb = (0.0, 0.0, 0.0)
-            params.film_render.dir_couplers.gamma_interlayer_r_to_gb = (0.24, 0.12)
-            params.film_render.dir_couplers.gamma_interlayer_g_to_rb = (0.16, 0.12)
-            params.film_render.dir_couplers.gamma_interlayer_b_to_rg = (0.12, 0.12)
-
-        result = simulate(colors, params, digest_params_first=False)[0]
+        couplers = params.film_render.dir_couplers
+        m = coupler_matrix(film, profile)
+        couplers.amount = change.get("couplers", 1.0)
+        couplers.gamma_samelayer_rgb = tuple(np.diag(m))
+        couplers.gamma_interlayer_r_to_gb = (m[0, 1], m[0, 2])
+        couplers.gamma_interlayer_g_to_rb = (m[1, 0], m[1, 2])
+        couplers.gamma_interlayer_b_to_rg = (m[2, 0], m[2, 1])
+        # Leaves out that couplers run out in dense areas. It changes little, and the app does without it.
+        couplers.langmuir_donor_k_rgb = couplers.langmuir_receiver_k_rgb = (np.inf, np.inf, np.inf)
+        result = simulate(colors * scale, params, digest_params_first=False)[0]
         out["cases"].append({"film": film, "paper": paper, "change": change, "srgb": np.round(result, 5).tolist()})
 
     for film in FILMS:
-        info = load_film(film).info
-        run(film, None if info.type == "positive" else info.target_print)
+        profile = load(film)
+        info = profile["info"]
+
+        if is_mono(profile):
+            continue
+
+        # spektrafilm only uses fitted curves. Where they are not good enough, there is nothing to compare with.
+        if (error := fit_error(profile)) > MAX_FIT_ERROR:
+            print(f"{info['name']}: no reference, the fitted curves are off by {error:.3f} D")
+            continue
+
+        run(film, info["target_print"] if info["type"] == "negative" else None)
 
     run("kodak_portra_400", "kodak_portra_endura", film_ev=2.0)
     run("kodak_portra_400", "kodak_2383", magenta=8.0, yellow=-6.0)
@@ -269,6 +408,16 @@ def export_reference():
         json.dump(out, file)
 
     print("wrote", len(out["cases"]), "reference cases")
+
+
+def write_manifest(version, papers, films):
+    """One line per film and paper."""
+    facts = json.dumps({"version": version, "tcSize": TC_SIZE, "grainSamples": GRAIN_SAMPLES})[1:-1]
+    lists = [
+        f'"{name}": [\n' + ",\n".join(f"  {json.dumps(item)}" for item in items) + "\n]"
+        for name, items in (("papers", papers), ("films", films))
+    ]
+    (SOURCE / "manifest.json").write_text("{" + ",\n".join([facts, *lists]) + "}\n")
 
 
 def main():
@@ -287,12 +436,7 @@ def main():
         shutil.rmtree(old)
 
     NEXT.rename(PUBLIC / version)
-    manifest = {"version": version, "tcSize": TC_SIZE, "grainSamples": GRAIN_SAMPLES, "papers": papers, "films": films}
-
-    with open(SOURCE / "manifest.json", "w") as file:
-        json.dump(manifest, file, indent=2)
-        file.write("\n")
-
+    write_manifest(version, papers, films)
     print("exported", len(FILMS), "films,", len(PAPERS), "papers,", len(data) // 1024, "KB")
 
 

@@ -1,16 +1,25 @@
 <script setup lang="ts">
 import { computed, ref, useTemplateRef, watch } from "vue";
 import { DEFAULTS } from "../engine/settings";
-import { filmCard, FILM_CARDS } from "../films";
+import { FILM_GROUPS, filmCard, filmsIn, type FilmGroup } from "../films";
 import { active, change, settings } from "../store";
 import { clearSmall, drawSmall } from "./engine-host";
 
-const showAll = ref(!filmCard(settings.value.film).popular);
-const cards = computed(() =>
-  showAll.value ? FILM_CARDS : FILM_CARDS.filter((card) => card.popular),
-);
+const group = ref<FilmGroup>("Popular");
+const cards = computed(() => filmsIn(group.value));
 const canvases = useTemplateRef<HTMLCanvasElement[]>("canvases");
 let turn = 0;
+
+/** A preset or an undone step can bring a film from another group. */
+watch(
+  () => settings.value.film,
+  (id) => {
+    if (!cards.value.some((card) => card.id === id)) {
+      group.value = filmCard(id).group;
+    }
+  },
+  { immediate: true },
+);
 
 /** Shows the open photo on every film. Runs again when the photo or the list changes. */
 watch(
@@ -48,6 +57,18 @@ watch(
   <section aria-labelledby="film-title">
     <h2 id="film-title">{{ filmCard(settings.film).fullName }}</h2>
     <p class="about">{{ filmCard(settings.film).about }}</p>
+    <div class="groups" role="group" aria-label="Kind of film">
+      <button
+        v-for="name in FILM_GROUPS"
+        :key="name"
+        type="button"
+        class="group"
+        :aria-pressed="group === name"
+        @click="group = name"
+      >
+        {{ name }}
+      </button>
+    </div>
     <div class="films" role="group" aria-label="Film">
       <button
         v-for="card in cards"
@@ -68,9 +89,6 @@ watch(
         <span class="name">{{ card.name }}</span>
       </button>
     </div>
-    <button type="button" class="more" @click="showAll = !showAll">
-      {{ showAll ? "Show popular films only" : `Show all ${FILM_CARDS.length} films` }}
-    </button>
   </section>
 </template>
 
@@ -129,11 +147,27 @@ h2 {
   color: var(--panel);
 }
 
-.more {
-  min-height: 36px;
-  margin-top: 4px;
+.groups {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.group {
+  min-height: 32px;
+  padding: 0 10px;
+  border-radius: 6px;
+  box-shadow: inset 0 0 0 1px var(--line);
   color: var(--muted);
-  text-decoration: underline;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.group[aria-pressed="true"] {
+  background: var(--raised);
+  box-shadow: inset 0 0 0 1px var(--ink);
+  color: var(--ink);
 }
 
 @media (max-width: 899px) {
@@ -146,12 +180,22 @@ h2 {
     font-size: 16px;
   }
 
+  .groups,
   .films {
     display: flex;
+    flex-wrap: nowrap;
     overflow-x: auto;
     margin: 0 -16px;
     padding: 3px 16px;
     scrollbar-width: none;
+  }
+
+  .groups {
+    margin-bottom: 6px;
+  }
+
+  .group {
+    flex: none;
   }
 
   .film {

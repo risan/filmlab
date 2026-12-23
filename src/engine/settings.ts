@@ -80,14 +80,14 @@ export const DEFAULTS: Settings = {
   preflash: 0,
 
   grainSize: 100,
-  grainColor: 100,
+  grainColor: 50,
   halation: 100,
   halationSize: 100,
   halationWarmth: 0,
   softness: 100,
   format: "35mm",
 
-  levels: 100,
+  levels: 50,
 };
 
 /** Frame width in millimetres along the long edge of the photo. */

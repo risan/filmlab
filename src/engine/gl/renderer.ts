@@ -5,10 +5,11 @@ import {
   filmTraits,
   layerExposure,
   normalCdf,
+  paperFor,
   sceneMatrix,
 } from "../film-model";
 import { FORMATS, type Settings } from "../settings";
-import { filmInfo, TC_SIZE } from "../stocks";
+import { filmInfo, LAB_SCAN, TC_SIZE } from "../stocks";
 import type { FilmInfo, Tables, Vec3 } from "../types";
 import { Context, Program, type Target, type TargetFormat } from "./context";
 import type { PhotoLook, PhotoTexture } from "./photo";
@@ -62,12 +63,15 @@ const EMULSION = {
   wide: [23.4, 24.4, 22.9] as Vec3,
   wideShare: [0.294, 0.245, 0.252] as Vec3,
 };
-/** Three bounces between film base and emulsion, each half as strong as the last, as two bell curves. */
-const BOUNCE = { narrow: 1, wide: 1.55, wideShare: 0.43 };
 /** Width of a dye cloud, in micrometres. */
 const GRAIN_WIDTH = 4;
-/** Lab scanners sharpen the picture, which makes grain stand out more than on the film itself. Estimate. */
-const SCAN_SHARPENING = 1.4;
+/**
+ * In scans, the grain of the three layers looks the same up close. Only coarse blotches, this wide in micrometres,
+ * have a colour of their own. Measured in a lab scan of Portra 400.
+ */
+const BLOTCH_WIDTH = 60;
+/** Grain in the same scan is stronger than on the film itself. An enlarger does not sharpen like the scanner. */
+const SCAN_SHARPENING = 1.6;
 
 interface Physical {
   film: FilmInfo;
@@ -162,7 +166,7 @@ export class Renderer {
     settings: Settings,
   ): void {
     const film = filmInfo(settings.film);
-    const gain = layerExposure(settings, textures.tables.grayOffsetEv).map((ev) => 2 ** ev);
+    const gain = layerExposure(film, settings, textures.tables.grayOffsetEv).map((ev) => 2 ** ev);
     this.context.attach([target]);
     this.context.gl.viewport(0, 0, view.width, view.height);
     const program = this.programs.expose.use();
@@ -170,7 +174,7 @@ export class Renderer {
     program
       .texture("uExposure", textures.exposure)
       .float("uOrigin", view.x, view.y)
-      .matrix("uToXyz", sceneMatrix(look.space, film, settings))
+      .matrix("uToXyz", sceneMatrix(look.space, settings))
       .float("uGain", ...gain)
       .float("uFlatten", settings.flatten / 100)
       .float("uLights", settings.lights + filmTraits(film).lights)
@@ -325,7 +329,7 @@ export class Pipeline {
       settings.flatten,
       settings.lights,
       settings.format,
-      ...layerExposure(settings, textures.tables.grayOffsetEv),
+      ...layerExposure(film, settings, textures.tables.grayOffsetEv),
     ].join("|");
     const lightKey = [
       exposureKey,
@@ -397,7 +401,11 @@ export class Pipeline {
     const { gl } = context;
     const spread = Math.max(0.1, (GRAIN_WIDTH * settings.grainSize) / 100 / pixel);
     const cell = Math.max(1, spread);
-    const area = (cell * pixel) ** 2;
+    const blotch = Math.max(1, (BLOTCH_WIDTH * settings.grainSize) / 100 / pixel);
+    const paper = paperFor(film, settings);
+    const sharpening = paper === null || paper === LAB_SCAN ? SCAN_SHARPENING : 1;
+    const grain = ((settings.grain / 100) * sharpening) / pixel;
+    const ownShare = film.mono ? 0 : settings.grainColor / 100;
     context.attach([output]);
     gl.viewport(0, 0, view.width, view.height);
     const program = programs.finish.use();
@@ -411,11 +419,12 @@ export class Pipeline {
       .float("uDensityMax", ...textures.tables.densityMax.map((value) => value / DENSITY_HEADROOM))
       .float("uDensityScale", DENSITY_HEADROOM)
       .float("uLutSize", textures.tables.lutSize)
-      .float("uGrain", (settings.grain / 100) * SCAN_SHARPENING * Math.sqrt(film.grainArea / area))
-      .float("uGrainColor", settings.grainColor / 100)
+      .float("uGrain", (grain * Math.sqrt(1 - ownShare)) / cell)
       .float("uGrainCell", cell)
       .float("uGrainSpread", spread / cell)
       .int("uGrainReach", Math.min(2, Math.floor((spread / cell) * REACH)))
+      .float("uBlotch", (grain * Math.sqrt(ownShare)) / blotch)
+      .float("uBlotchCell", blotch)
       .seed("uSeed", shot.seed)
       .float("uStrength", settings.strength / 100)
       .float("uDither", this.outputFormat === "byte" ? 1 : 0)
@@ -578,13 +587,15 @@ export class Pipeline {
     exposureKey: string,
   ): Target {
     const frame = Math.max(frameWidth, frameHeight);
-    // Sigma as a share of the picture's long side.
-    const sigma =
-      (filmTraits(film).halationSigma * settings.halationSize) /
-      100 /
-      (FORMATS[settings.format]!.width * 1000);
+    const { halation } = filmTraits(film);
+    // Sigmas as a share of the picture's long side.
+    const scale = settings.halationSize / 100 / (FORMATS[settings.format]!.width * 1000);
     const long = Math.round(
-      Math.min(HALATION_MAP_LIMIT, frame, Math.max(64, HALATION_DETAIL / sigma)),
+      Math.min(
+        HALATION_MAP_LIMIT,
+        frame,
+        Math.max(64, HALATION_DETAIL / (halation.narrow * scale)),
+      ),
     );
     const key = [exposureKey, settings.halationSize, long].join("|");
 
@@ -613,14 +624,13 @@ export class Pipeline {
     const halve = programs.halve.use();
     setPicture(halve, "uInput", { ...start, ...double, target: large, scale: 2 }, start);
     halve.draw();
-    const { narrow, wide, wideShare } = BOUNCE;
     const same = (value: number): Vec3 => [value, value, value];
     const map = this.spread(
       { ...start, ...size, scale: 1, target: small },
       free,
-      same(narrow * sigma * long),
-      same(wide * sigma * long),
-      same(wideShare),
+      same(halation.narrow * scale * long),
+      same(halation.wide * scale * long),
+      same(halation.wideShare),
       0,
     );
     this.free(
@@ -710,10 +720,10 @@ export function tileMargin(settings: Settings, frame: Frame): number {
 }
 
 export function halationAmounts(film: FilmInfo, settings: Settings): Vec3 {
-  const [red, green, blue] = filmTraits(film).halation;
+  const [red, green, blue] = filmTraits(film).halation.amount;
   const strength = settings.halation / 100;
   // Red light travels deepest. A warmer glow means less green in it, a neutral glow means more.
-  const warmth = 2 ** (-settings.halationWarmth / 50);
+  const warmth = film.mono ? 1 : 2 ** (-settings.halationWarmth / 50);
 
   return [red * strength, green * strength * warmth, blue * strength * warmth];
 }

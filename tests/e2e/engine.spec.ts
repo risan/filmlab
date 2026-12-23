@@ -44,22 +44,23 @@ test("the graphics card gives the same colours as spektrafilm", async ({ page })
       ({ color }) => `rgb(${color.map((value) => Math.round(encode(value))).join(" ")})`,
     );
     const measured = await page.evaluate(
-      async ([id, list]) => {
+      async ([id, paper, list]) => {
         const { harness } = window;
         const file = await harness.paint(
           list.length * 16,
           16,
           list.map((color, i) => ({ x: i * 16, y: 0, width: 16, height: 16, color })),
         );
-        // The reference treats CineStill like the cinema film it is made from, so undo what we add to it.
-        const plain = id === "cinestill_800t" ? { development: 100 / 1.1, lights: -3 } : {};
-        await harness.develop(file, { ...harness.FLAT, film: id, levels: 0, flatten: 0, ...plain });
+        // Takes back the extra light that lamps get on CineStill. The reference has none.
+        const lights = id === "cinestill_800t" ? -2 : 0;
+        const plain = { ...harness.FLAT, levels: 0, flatten: 0, lights };
+        await harness.develop(file, { ...plain, film: id, paper: paper ?? "auto" });
 
         return list.map(
           (_, i) => harness.measure({ x: i * 16 + 4, y: 4, width: 8, height: 8 }).mean,
         );
       },
-      [film, colors] as const,
+      [film, expected.paper, colors] as const,
     );
     const errors = usable.map(({ index }, i) =>
       distance(measured[i]!, expected.srgb[index]!.map((value) => value * 255) as Rgb),

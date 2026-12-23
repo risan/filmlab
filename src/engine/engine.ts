@@ -99,7 +99,7 @@ const TILE = 1024;
 const MAX_CANVAS_PIXELS = 4_000_000;
 /** Largest part of a photo that is put on the graphics card for looking at details. */
 const MAX_DETAIL_PIXELS = 16_000_000;
-const THUMBNAIL_CACHE = 40;
+const THUMBNAIL_CACHE = 64;
 
 const nextTick = () => new Promise<void>((resolve) => setTimeout(resolve, 4));
 
