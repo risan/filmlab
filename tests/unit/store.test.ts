@@ -2,7 +2,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULTS } from "../../src/engine/settings";
 import * as store from "../../src/store";
 
-const { photos, active, activeId, shared, settings, change, undo, setOwnLook, canUndo } = store;
+const { photos, active, activeId, shared, settings, change, undo, redo, setOwnLook } = store;
+const { canUndo, canRedo } = store;
 
 beforeEach(() => {
   while (photos.value.length > 0) {
@@ -63,6 +64,55 @@ describe("looks and undo", () => {
   });
 });
 
+describe("redo", () => {
+  it("brings back what was undone, for all photos and for one", () => {
+    change({ contrast: 20 });
+    setOwnLook(true);
+    change({ warmth: 5 });
+    undo();
+    undo();
+    undo();
+    expect(shared.contrast).toBe(0);
+    expect(canRedo.value).toBe(true);
+    redo();
+    expect(shared.contrast).toBe(20);
+    expect(active.value!.own).toBeUndefined();
+    redo();
+    redo();
+    expect(active.value!.own).toMatchObject({ contrast: 20, warmth: 5 });
+    expect(shared.warmth).toBe(0);
+    expect(canRedo.value).toBe(false);
+    undo();
+    expect(active.value!.own!.warmth).toBe(0);
+  });
+
+  it("ends with a new change, but not with one that changes nothing", () => {
+    change({ contrast: 20 });
+    undo();
+    change({ contrast: 0 });
+    expect(canRedo.value).toBe(true);
+    expect(canUndo.value).toBe(false);
+    change({ grain: 50 });
+    expect(canRedo.value).toBe(false);
+  });
+
+  it("forgets the steps of a removed photo", () => {
+    setOwnLook(true);
+    undo();
+    store.removePhoto(active.value!.id);
+    expect(canRedo.value).toBe(false);
+  });
+});
+
+it("goes to the photo before and after, and stops at the ends", () => {
+  const [first, second] = photos.value;
+  store.showNext(-1);
+  expect(activeId.value).toBe(first!.id);
+  store.showNext(1);
+  store.showNext(1);
+  expect(activeId.value).toBe(second!.id);
+});
+
 describe("the look from last time", () => {
   const start = async (saved: Record<string, object>) => {
     vi.resetModules();
@@ -104,6 +154,27 @@ describe("storing presets", () => {
     vi.stubGlobal("localStorage", { setItem() {} });
     store.savePreset("Summer");
     expect(store.message.value).toBe("Updated “Summer”.");
+    vi.unstubAllGlobals();
+  });
+
+  it("brings a deleted preset back, next to those that were added since", () => {
+    vi.stubGlobal("localStorage", { setItem() {} });
+    store.setPresets([]);
+    store.savePreset("Summer");
+    store.deletePreset(store.presets.value[0]!);
+    expect(store.presets.value).toEqual([]);
+    store.savePreset("Winter");
+    // The message about the new preset has nothing to undo any more.
+    expect(store.messageAction.value).toBeUndefined();
+    store.deletePreset(store.presets.value[0]!);
+    const bringBack = store.messageAction.value!.run;
+    store.savePreset("Autumn");
+    bringBack();
+    expect(store.presets.value.map((preset) => preset.name).toSorted()).toEqual([
+      "Autumn",
+      "Winter",
+    ]);
+    store.setPresets([]);
     vi.unstubAllGlobals();
   });
 

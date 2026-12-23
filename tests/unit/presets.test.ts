@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { DEFAULTS, RANGES, sanitizeSettings } from "../../src/engine/settings";
 import { FILM_IDS, PAPER_IDS } from "../../src/engine/stocks";
 import { BUILT_IN, mergePresets, parsePresets, serializePresets } from "../../src/presets";
-import { BASIC, PRO } from "../../src/controls";
+import { DARKROOM, EDIT, FILM } from "../../src/controls";
 
 const file = (presets: unknown[], version = 2) =>
   JSON.stringify({ kind: "filmlab-presets", version, presets });
@@ -64,7 +64,7 @@ describe("presets", () => {
 
 describe("settings", () => {
   it("have defaults inside their ranges, and every number has exactly one slider", () => {
-    const keys = [...BASIC, ...PRO.flatMap((group) => group.controls)].map(
+    const keys = [...FILM, ...[...EDIT, ...DARKROOM].flatMap((group) => group.controls)].map(
       (control) => control.key,
     );
     expect([...keys].sort()).toEqual(Object.keys(RANGES).sort());

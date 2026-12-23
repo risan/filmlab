@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, useId } from "vue";
-import type { Control } from "../controls";
-import { DEFAULTS, RANGES } from "../engine/settings";
-import { change, dragging, endGesture, settings } from "../store";
+import type { Control } from "../../controls";
+import { DEFAULTS, RANGES } from "../../engine/settings";
+import { change, dragging, endGesture, settings } from "../../store";
+import AppIcon from "./AppIcon.vue";
 
 const { control } = defineProps<{ control: Control }>();
 const id = useId();
@@ -12,13 +13,15 @@ const neutral = computed(() => DEFAULTS[control.key]);
 const position = (at: number) =>
   ((at - range.value.min) / (range.value.max - range.value.min)) * 100;
 const track = computed(() => {
-  const [from, to] = [position(neutral.value), position(value.value)];
+  if (control.colors) {
+    return `linear-gradient(to right, ${control.colors.join(", ")})`;
+  }
 
-  return {
-    "--from": `${Math.min(from, to)}%`,
-    "--to": `${Math.max(from, to)}%`,
-    "--neutral": `${from}%`,
-  };
+  // Coloured from where the slider starts to where it is now.
+  const ends = [position(neutral.value), position(value.value)];
+  const [from, to] = [Math.min(...ends), Math.max(...ends)];
+
+  return `linear-gradient(to right, var(--track) ${from}%, var(--accent) ${from}% ${to}%, var(--track) ${to}%)`;
 });
 
 function set(event: Event, gesture?: string): void {
@@ -55,9 +58,10 @@ function type(event: Event): void {
       v-if="value !== neutral"
       type="button"
       class="reset"
+      :aria-label="`Reset ${control.label}`"
       @click="change({ [control.key]: neutral })"
     >
-      Reset<span class="visually-hidden"> {{ control.label }}</span>
+      <AppIcon name="reset" />
     </button>
     <span class="number">
       <input
@@ -79,7 +83,7 @@ function type(event: Event): void {
       :max="range.max"
       :step="range.step"
       :value="value"
-      :style="track"
+      :style="{ '--fill': track }"
       @input="drag"
       @change="finish"
       @pointerup="finish"
@@ -91,35 +95,47 @@ function type(event: Event): void {
 
 <style scoped>
 .slider {
+  --icon: 16px;
   display: grid;
   grid-template-columns: 1fr auto auto;
   align-items: center;
-  column-gap: 8px;
+  column-gap: var(--space-1);
 }
 
 .reset {
-  min-height: 24px;
-  padding: 0 4px;
+  display: grid;
+  width: var(--space-6);
+  height: var(--space-5);
+  place-items: center;
+  border-radius: var(--radius-small);
   color: var(--muted);
-  font-size: 13px;
-  text-decoration: underline;
+}
+
+.reset:hover {
+  color: var(--ink);
 }
 
 .number {
   display: inline-flex;
   align-items: baseline;
-  gap: 3px;
+  gap: var(--space-half);
   font-variant-numeric: tabular-nums;
 }
 
 .number input {
   width: 48px;
-  padding: 2px 0;
+  height: var(--space-5);
+  padding: 0 var(--space-half);
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--radius-small);
   background: none;
+  font: var(--type-field);
   text-align: right;
   appearance: textfield;
+}
+
+.number input:hover {
+  background: var(--raised);
 }
 
 .number input::-webkit-inner-spin-button {
@@ -128,13 +144,13 @@ function type(event: Event): void {
 
 .unit {
   color: var(--muted);
-  font-size: 13px;
+  font: var(--type-caption);
 }
 
 .range {
   grid-column: 1 / -1;
   width: 100%;
-  height: 28px;
+  height: var(--slider);
   margin: 0;
   background: none;
   appearance: none;
@@ -145,47 +161,31 @@ function type(event: Event): void {
 
 .range::-webkit-slider-runnable-track {
   height: 4px;
-  border-radius: 2px;
-  background: linear-gradient(
-    to right,
-    var(--track) var(--from),
-    var(--film) var(--from) var(--to),
-    var(--track) var(--to)
-  );
+  border-radius: var(--radius-round);
+  background: var(--fill);
 }
 
 .range::-moz-range-track {
   height: 4px;
-  border-radius: 2px;
-  background: linear-gradient(
-    to right,
-    var(--track) var(--from),
-    var(--film) var(--from) var(--to),
-    var(--track) var(--to)
-  );
+  border-radius: var(--radius-round);
+  background: var(--fill);
 }
 
 .range::-webkit-slider-thumb {
-  width: 18px;
-  height: 18px;
-  margin-top: -7px;
+  width: 16px;
+  height: 16px;
+  margin-top: -6px;
   border: 2px solid var(--panel);
-  border-radius: 50%;
+  border-radius: var(--radius-round);
   background: var(--ink);
   appearance: none;
 }
 
 .range::-moz-range-thumb {
-  width: 14px;
-  height: 14px;
+  width: 12px;
+  height: 12px;
   border: 2px solid var(--panel);
-  border-radius: 50%;
+  border-radius: var(--radius-round);
   background: var(--ink);
-}
-
-.hint {
-  grid-column: 1 / -1;
-  color: var(--muted);
-  font-size: 13px;
 }
 </style>

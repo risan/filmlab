@@ -15,7 +15,11 @@ import { UnsupportedError } from "../engine/gl/context";
 import { filmCard } from "../films";
 import { active, dragging, notify, photos, settings } from "../store";
 import { engine, engineError, setEngine } from "./engine-host";
+import AppIcon from "./kit/AppIcon.vue";
+import type { IconName } from "./kit/icons";
 import { advice, isOutdated } from "./problems";
+
+defineEmits<{ choose: [] }>();
 
 const canvas = useTemplateRef<HTMLCanvasElement>("canvas");
 const area = useTemplateRef<HTMLDivElement>("area");
@@ -32,14 +36,18 @@ const layout = shallowRef<Layout>();
 const density = ref(1);
 /** Fingers and mouse buttons that are down. The comparison handle keeps following the one that took it. */
 const pointers = new Map<number, { x: number; y: number; onHandle: boolean }>();
+/** Where the photo is being pressed to see the original. */
+let pressed: { x: number; y: number } | undefined;
 const darkMode = window.matchMedia("(prefers-color-scheme: dark)");
 let observer: ResizeObserver | undefined;
 
-const MODES: { id: CompareMode; label: string }[] = [
-  { id: "slider", label: "Slider" },
-  { id: "beside", label: "Side by side" },
-  { id: "off", label: "Result only" },
+const MODES: { id: CompareMode; label: string; icon: IconName }[] = [
+  { id: "slider", label: "Slider", icon: "slider" },
+  { id: "beside", label: "Side by side", icon: "beside" },
+  { id: "off", label: "Result only", icon: "single" },
 ];
+/** A finger or mouse that moves further than this, in pixels, wants to move the photo. */
+const STILL = 6;
 const MAX_ZOOM = 4;
 
 const frame = computed(() => {
@@ -105,7 +113,7 @@ onBeforeUnmount(() => {
 /** The canvas is opaque, which is faster, so it paints the page colour around the photo itself. */
 function matchBackground(): void {
   const hex = getComputedStyle(document.documentElement)
-    .getPropertyValue("--table")
+    .getPropertyValue("--canvas")
     .trim()
     .slice(1);
   const channel = (at: number) => Number.parseInt(hex.slice(at, at + 2), 16) / 255;
@@ -275,6 +283,21 @@ function press(event: PointerEvent): void {
   if ((handle || !zoom.value) && compare.value === "slider" && pointers.size === 1) {
     moveSplit(event);
   }
+
+  if (compare.value === "off" && pointers.size === 1 && event.button === 0) {
+    pressed = { x: event.clientX, y: event.clientY };
+    holding.value = true;
+  } else {
+    letGo();
+  }
+}
+
+/** Ends the look at the original, unless something else than a press on the photo started it. */
+function letGo(): void {
+  if (pressed) {
+    pressed = undefined;
+    holding.value = false;
+  }
 }
 
 function drag(event: PointerEvent): void {
@@ -282,6 +305,10 @@ function drag(event: PointerEvent): void {
 
   if (!last || !layout.value) {
     return;
+  }
+
+  if (pressed && Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) > STILL) {
+    letGo();
   }
 
   const others = [...pointers].filter(([id]) => id !== event.pointerId).map(([, point]) => point);
@@ -310,21 +337,22 @@ function drag(event: PointerEvent): void {
 
 function release(event: PointerEvent): void {
   pointers.delete(event.pointerId);
+  letGo();
 }
 
 function nudge(step: number): void {
   split.value = Math.min(1, Math.max(0, split.value + step));
 }
 
-function toggleZoom(event: MouseEvent): void {
+function toggleZoom(event?: MouseEvent): void {
   if (zoom.value) {
     fit();
   } else {
-    zoomTo(1, event.clientX, event.clientY);
+    zoomTo(1, event?.clientX, event?.clientY);
   }
 }
 
-defineExpose({ holding });
+defineExpose({ holding, toggleZoom });
 </script>
 
 <template>
@@ -332,7 +360,7 @@ defineExpose({ holding });
     <div
       ref="area"
       class="area"
-      :class="{ zoomed: zoom > 0 }"
+      :class="{ zoomed: zoom > 0, pressable: compare === 'off' }"
       @pointerdown="press"
       @pointermove="drag"
       @pointerup="release"
@@ -363,13 +391,13 @@ defineExpose({ holding });
             @keydown.left.prevent="nudge(-0.05)"
             @keydown.right.prevent="nudge(0.05)"
           >
-            <span class="grip"
-              ><svg viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M9 6 3.500 12 9 18M15 6l5.500 6L15 18" /></svg
-            ></span>
+            <span class="grip"><AppIcon name="handle" /></span>
           </div>
         </template>
         <span v-if="holding" class="tag left">Original</span>
+        <span v-else-if="compare === 'off'" class="tag left tip">
+          Press the photo to see the original
+        </span>
       </div>
       <template v-if="compare === 'beside' && layout && active && !failed && !holding">
         <span class="tag" :style="{ left: `${besideLeft + 10}px` }">Original</span>
@@ -393,9 +421,13 @@ defineExpose({ holding });
       </div>
       <p v-else-if="loading" class="loading" role="status">Opening photo…</p>
       <p v-else-if="active && filmPending" class="loading pending" role="status">Loading film…</p>
-      <p v-else-if="photos.length === 0" class="notice">
-        Drop photos here, or choose “Add photos”.
-      </p>
+      <div v-else-if="photos.length === 0" class="notice empty">
+        <AppIcon name="addPhotos" />
+        <p>Drop photos here, or choose them from your device.</p>
+        <button type="button" class="button primary" @pointerdown.stop @click="$emit('choose')">
+          Choose photos
+        </button>
+      </div>
     </div>
 
     <div class="bar">
@@ -404,10 +436,11 @@ defineExpose({ holding });
           v-for="mode in MODES"
           :key="mode.id"
           type="button"
+          :aria-label="mode.label"
           :aria-pressed="compare === mode.id"
           @click="compare = mode.id"
         >
-          {{ mode.label }}
+          <AppIcon :name="mode.icon" /><span class="wide-only">{{ mode.label }}</span>
         </button>
       </div>
       <button
@@ -424,7 +457,7 @@ defineExpose({ holding });
         @blur="holding = false"
         @contextmenu.prevent
       >
-        <span class="wide-only">Hold for&nbsp;</span>original
+        <AppIcon name="eye" /><span class="wide-only">Hold for original</span>
       </button>
       <div class="segments zoom" role="group" aria-label="Zoom">
         <button type="button" :aria-pressed="zoom === 0" :disabled="!active" @click="fit">
@@ -440,6 +473,7 @@ defineExpose({ holding });
 
 <style scoped>
 .viewer {
+  container: viewer / inline-size;
   display: flex;
   min-width: 0;
   min-height: 0;
@@ -450,10 +484,15 @@ defineExpose({ holding });
   position: relative;
   flex: 1;
   min-height: 0;
-  margin: 20px 20px 0;
+  margin: var(--space-4) var(--space-4) 0;
   overflow: hidden;
   touch-action: none;
   user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.area.pressable {
+  cursor: pointer;
 }
 
 .area.zoomed {
@@ -474,21 +513,33 @@ canvas {
 
 .tag {
   position: absolute;
-  bottom: 10px;
-  padding: 3px 8px;
-  border-radius: 4px;
-  background: rgb(0 0 0 / 0.6);
-  color: #fff;
-  font-size: 13px;
+  bottom: var(--space-3);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-small);
+  background: var(--photo-shade);
+  color: var(--on-photo);
+  font: var(--type-caption);
   pointer-events: none;
 }
 
 .tag.left {
-  left: 10px;
+  left: var(--space-3);
 }
 
 .tag.right {
-  right: 10px;
+  right: var(--space-3);
+}
+
+/* Explains itself, then gets out of the way. */
+.tip {
+  animation: disappear 0.4s 4s forwards;
+}
+
+@keyframes disappear {
+  to {
+    visibility: hidden;
+    opacity: 0;
+  }
 }
 
 .handle {
@@ -508,32 +559,23 @@ canvas {
   bottom: 0;
   left: 21px;
   width: 2px;
-  background: #fff;
-  box-shadow: 0 0 4px rgb(0 0 0 / 0.5);
+  background: var(--on-photo);
+  box-shadow: var(--photo-shadow);
   content: "";
 }
 
 .grip {
   position: absolute;
-  top: 50%;
+  top: calc(50% - 18px);
   left: 4px;
   display: grid;
   width: 36px;
   height: 36px;
-  margin-top: -18px;
   place-items: center;
-  border-radius: 50%;
-  background: #fff;
-  box-shadow: 0 1px 5px rgb(0 0 0 / 0.4);
-}
-
-.grip svg {
-  width: 22px;
-  fill: none;
-  stroke: #161616;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  stroke-width: 2;
+  border-radius: var(--radius-round);
+  background: var(--on-photo);
+  box-shadow: var(--photo-shadow);
+  color: var(--strip);
 }
 
 .notice,
@@ -549,9 +591,20 @@ canvas {
   pointer-events: none;
 }
 
+.empty {
+  --icon: 40px;
+  justify-items: center;
+  gap: var(--space-4);
+  color: var(--muted);
+}
+
+.empty button {
+  pointer-events: auto;
+}
+
 /* At the top, away from the slider handle. Most films are there at once, which is not worth a message. */
 .pending {
-  inset: 16px 0 auto;
+  inset: var(--space-4) 0 auto;
   width: max-content;
   animation: appear 0s 0.4s backwards;
 }
@@ -565,59 +618,45 @@ canvas {
 /* The old picture is still there, so the message needs its own background. */
 .unready {
   height: max-content;
-  padding: 20px;
+  padding: var(--space-5);
   border-radius: var(--radius);
   background: var(--panel);
-  gap: 12px;
+  gap: var(--space-3);
   pointer-events: auto;
 }
 
 .loading {
   height: max-content;
   width: max-content;
-  padding: 8px 14px;
+  padding: var(--space-2) var(--space-3);
   border-radius: var(--radius);
-  background: rgb(0 0 0 / 0.65);
-  color: #fff;
+  background: var(--photo-shade);
+  color: var(--on-photo);
 }
 
 .bar {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   justify-content: center;
-  gap: 10px;
-  padding: 14px 20px;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
 }
 
 .hold {
-  gap: 0;
   touch-action: none;
   user-select: none;
   -webkit-touch-callout: none;
 }
 
-@media (max-width: 899px) {
-  .area {
-    margin: 8px 8px 0;
-  }
-
+/* Too narrow for words next to the icons. */
+@container viewer (max-width: 639px) {
   .bar {
-    flex-wrap: nowrap;
     justify-content: space-between;
-    gap: 6px;
-    padding: 8px;
-    font-size: 13px;
-  }
-
-  .bar .segments button {
-    padding: 0 8px;
+    gap: var(--space-2);
   }
 
   .hold {
-    padding: 0 8px;
-    font-size: 13px;
-    text-transform: capitalize;
+    padding: 0 var(--space-3);
   }
 
   .wide-only {
@@ -625,10 +664,13 @@ canvas {
   }
 }
 
-/* Narrow phones zoom with two fingers or a double tap. */
-@media (max-width: 409px) {
-  .zoom {
-    display: none;
+@media (max-width: 899px) {
+  .area {
+    margin: var(--space-2) var(--space-2) 0;
+  }
+
+  .bar {
+    padding: var(--space-2);
   }
 }
 </style>

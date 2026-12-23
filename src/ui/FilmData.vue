@@ -134,6 +134,6 @@ const dyes = computed(() => {
 <style scoped>
 .charts {
   display: grid;
-  gap: 20px;
+  gap: var(--space-5);
 }
 </style>

@@ -25,6 +25,7 @@ export interface PhotoItem {
 const LOOK_KEY = "filmlab.look2";
 const FIRST_LOOK_KEY = "filmlab.look";
 const PRESETS_KEY = "filmlab.presets";
+const PANEL_KEY = "filmlab.panel";
 const HISTORY_LIMIT = 100;
 
 function readStorage(key: string): string | null {
@@ -73,7 +74,16 @@ export const photos = ref<PhotoItem[]>([]);
 export const activeId = ref<string>();
 export const shared = reactive<Settings>(savedLook());
 export const presets = shallowRef<Preset[]>(savedPresets());
+/** Something that the user can do about a message. */
+interface MessageAction {
+  label: string;
+  run: () => void;
+}
+
 export const message = ref("");
+export const messageAction = shallowRef<MessageAction>();
+/** Whether the panel with the controls is open. */
+export const panelOpen = ref(readStorage(PANEL_KEY) !== "closed");
 /** True while a slider is being dragged. */
 export const dragging = ref(false);
 
@@ -87,12 +97,16 @@ export function settingsOf(photo: PhotoItem): Settings {
 
 let messageTimer: ReturnType<typeof setTimeout> | undefined;
 
-export function notify(text: string): void {
+export function notify(text: string, action?: MessageAction): void {
   clearTimeout(messageTimer);
   message.value = text;
-  messageTimer = setTimeout(() => {
-    message.value = "";
-  }, 6000);
+  messageAction.value = action;
+  messageTimer = setTimeout(clearMessage, 6000);
+}
+
+export function clearMessage(): void {
+  message.value = "";
+  messageAction.value = undefined;
 }
 
 /** How things were before a change. Without a photo, it is about the shared look. */
@@ -103,10 +117,14 @@ interface Step {
 }
 
 const past = ref<Step[]>([]);
+/** What was undone, for redo. Any new change makes it meaningless. */
+const future = ref<Step[]>([]);
 export const canUndo = computed(() => past.value.length > 0);
+export const canRedo = computed(() => future.value.length > 0);
 let openChange: string | undefined;
 
 function remember(step: Step): void {
+  future.value = [];
   past.value.push(step);
 
   if (past.value.length > HISTORY_LIMIT) {
@@ -116,23 +134,30 @@ function remember(step: Step): void {
 
 /** Changes the look. Changes with the same `gesture` count as one step for undo. */
 export function change(values: Partial<Settings>, gesture?: string): void {
+  const current = settings.value;
+
+  if ((Object.keys(values) as (keyof Settings)[]).every((key) => values[key] === current[key])) {
+    return;
+  }
+
   if (!gesture || gesture !== openChange) {
     remember({
       photoId: active.value?.own ? active.value.id : undefined,
-      settings: { ...toRaw(settings.value) },
+      settings: { ...toRaw(current) },
     });
   }
 
   openChange = gesture;
-  Object.assign(settings.value, values);
+  Object.assign(current, values);
 }
 
 export function endGesture(): void {
   openChange = undefined;
 }
 
-export function undo(): void {
-  const step = past.value.pop();
+/** Takes the last step of one list back, and puts the way back to now on the other list. */
+function travel(from: Step[], to: Step[]): void {
+  const step = from.pop();
   endGesture();
 
   if (!step) {
@@ -140,6 +165,7 @@ export function undo(): void {
   }
 
   if (!step.photoId) {
+    to.push({ settings: { ...toRaw(shared) } });
     Object.assign(shared, step.settings);
 
     return;
@@ -148,10 +174,19 @@ export function undo(): void {
   const photo = photos.value.find((item) => item.id === step.photoId);
 
   if (photo) {
+    to.push({ photoId: photo.id, settings: photo.own && { ...toRaw(photo.own) } });
     photo.own = step.settings;
-    // Shows what was undone.
+    // Shows what was changed.
     activeId.value = photo.id;
   }
+}
+
+export function undo(): void {
+  travel(past.value, future.value);
+}
+
+export function redo(): void {
+  travel(future.value, past.value);
 }
 
 export function setOwnLook(own: boolean): void {
@@ -166,6 +201,7 @@ export function setOwnLook(own: boolean): void {
   photo.own = own ? { ...toRaw(shared) } : undefined;
 }
 
+watch(panelOpen, (open) => writeStorage(PANEL_KEY, open ? "open" : "closed"));
 watch(shared, () => writeStorage(LOOK_KEY, JSON.stringify(shared)));
 
 /** Changes the list, and says so only when it was really stored. */
@@ -184,6 +220,18 @@ export function setPresets(list: Preset[], done = ""): void {
   } else if (done) {
     notify(done);
   }
+}
+
+export function deletePreset(preset: Preset): void {
+  const before = presets.value;
+  setPresets(before.filter((other) => other !== preset));
+  notify(`Deleted “${preset.name}”.`, {
+    label: "Undo delete",
+    run: () => {
+      // Presets that were added since then stay.
+      setPresets(mergePresets([preset], presets.value));
+    },
+  });
 }
 
 export function savePreset(name: string): void {
@@ -217,6 +265,12 @@ export async function importPresets(file: File): Promise<void> {
   } catch {
     notify("This is not a preset file. Choose a .json file that was exported here.");
   }
+}
+
+/** Opens the photo before or after the current one. */
+export function showNext(step: 1 | -1): void {
+  const index = photos.value.findIndex((photo) => photo.id === activeId.value);
+  activeId.value = (photos.value[index + step] ?? photos.value[index])?.id;
 }
 
 let thumbnailQueue = Promise.resolve();
@@ -294,6 +348,7 @@ export function removePhoto(id: string): void {
 
   photos.value.splice(index, 1);
   past.value = past.value.filter((step) => step.photoId !== id);
+  future.value = future.value.filter((step) => step.photoId !== id);
 
   if (activeId.value === id) {
     activeId.value = (photos.value[index] ?? photos.value[index - 1])?.id;

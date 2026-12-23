@@ -187,22 +187,21 @@ figure {
 }
 
 h3 {
-  font-size: 15px;
-  font-weight: 600;
+  font: var(--type-label);
 }
 
 figcaption p,
 .key {
   color: var(--muted);
-  font-size: 13px;
+  font: var(--type-caption);
 }
 
 .key {
   display: flex;
   flex-wrap: wrap;
-  gap: 2px 14px;
-  margin-top: 6px;
-  min-height: 19px;
+  gap: var(--space-half) var(--space-3);
+  margin-top: var(--space-2);
+  min-height: var(--space-4);
   font-variant-numeric: tabular-nums;
 }
 
@@ -214,7 +213,7 @@ figcaption p,
   display: inline-block;
   width: 12px;
   height: 2px;
-  margin-right: 5px;
+  margin-right: var(--space-1);
   vertical-align: middle;
 }
 
@@ -235,7 +234,8 @@ svg {
 
 .grid text {
   fill: var(--muted);
-  font-size: 10px;
+  font: var(--type-micro);
+  font-weight: 400;
 }
 
 .line {
@@ -256,20 +256,20 @@ svg {
 
 summary {
   color: var(--muted);
-  font-size: 13px;
+  font: var(--type-caption);
   cursor: pointer;
 }
 
 table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 13px;
+  font: var(--type-caption);
   font-variant-numeric: tabular-nums;
 }
 
 th,
 td {
-  padding: 2px 4px;
+  padding: var(--space-half) var(--space-1);
   border-bottom: 1px solid var(--line);
   font-weight: 400;
   text-align: right;

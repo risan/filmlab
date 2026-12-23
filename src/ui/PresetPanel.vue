@@ -4,7 +4,9 @@ import { DEFAULTS, type Settings } from "../engine/settings";
 import { filmCard } from "../films";
 import { download } from "../io/export";
 import { BUILT_IN, serializePresets, type Preset } from "../presets";
-import { change, importPresets, presets, savePreset, setPresets, settings } from "../store";
+import { change, deletePreset, importPresets, presets, savePreset, settings } from "../store";
+import AppIcon from "./kit/AppIcon.vue";
+import MakerBadge from "./kit/MakerBadge.vue";
 
 const name = ref("");
 const picker = useTemplateRef<HTMLInputElement>("picker");
@@ -21,10 +23,6 @@ function save(): void {
     savePreset(text);
     name.value = "";
   }
-}
-
-function remove(preset: Preset): void {
-  setPresets(presets.value.filter((other) => other !== preset));
 }
 
 function exportAll(): void {
@@ -47,20 +45,23 @@ async function pick(event: Event): Promise<void> {
 </script>
 
 <template>
+  <h2>Presets</h2>
+  <p class="intro">A preset keeps the film and every slider, to use them on other photos.</p>
+  <form class="save" @submit.prevent="save">
+    <label for="preset-name" class="visually-hidden">Preset name</label>
+    <input
+      id="preset-name"
+      v-model="name"
+      class="field"
+      maxlength="60"
+      placeholder="Name this look"
+      autocomplete="off"
+    />
+    <button type="submit" class="button" :disabled="!name.trim()">Save preset</button>
+  </form>
+
   <section>
-    <h2>Your presets</h2>
-    <form class="save" @submit.prevent="save">
-      <label for="preset-name" class="visually-hidden">Preset name</label>
-      <input
-        id="preset-name"
-        v-model="name"
-        class="field"
-        maxlength="60"
-        placeholder="Name this look"
-        autocomplete="off"
-      />
-      <button type="submit" class="button" :disabled="!name.trim()">Save preset</button>
-    </form>
+    <h3>Your presets</h3>
     <ul v-if="presets.length > 0">
       <li v-for="preset in presets" :key="preset.name">
         <button
@@ -69,21 +70,26 @@ async function pick(event: Event): Promise<void> {
           :aria-pressed="isActive(preset)"
           @click="change({ ...preset.settings })"
         >
-          <i :style="{ background: filmCard(preset.settings.film).color }"></i>
+          <MakerBadge :maker="filmCard(preset.settings.film).maker" />
           <span>{{ preset.name }}<small>{{ filmCard(preset.settings.film).name }}</small></span>
         </button>
-        <button type="button" class="delete" @click="remove(preset)">
-          Delete<span class="visually-hidden"> {{ preset.name }}</span>
+        <button
+          type="button"
+          class="icon-button"
+          :aria-label="`Delete ${preset.name}`"
+          @click="deletePreset(preset)"
+        >
+          <AppIcon name="trash" />
         </button>
       </li>
     </ul>
-    <p v-else class="hint">
-      Saves the film and every slider. Presets stay in this browser until you export them.
-    </p>
+    <p v-else class="hint">None yet. They stay in this browser until you export them.</p>
     <div class="files">
-      <button type="button" class="button" @click="picker!.click()">Import file</button>
+      <button type="button" class="button" @click="picker!.click()">
+        <AppIcon name="importFile" />Import file
+      </button>
       <button type="button" class="button" :disabled="presets.length === 0" @click="exportAll">
-        Export file
+        <AppIcon name="exportFile" />Export file
       </button>
       <input
         ref="picker"
@@ -94,8 +100,10 @@ async function pick(event: Event): Promise<void> {
         @change="pick"
       />
     </div>
+  </section>
 
-    <h2>Ideas</h2>
+  <section>
+    <h3>Ideas</h3>
     <ul>
       <li v-for="preset in BUILT_IN" :key="preset.name">
         <button
@@ -104,7 +112,7 @@ async function pick(event: Event): Promise<void> {
           :aria-pressed="isActive(preset)"
           @click="change({ ...preset.settings })"
         >
-          <i :style="{ background: filmCard(preset.settings.film).color }"></i>
+          <MakerBadge :maker="filmCard(preset.settings.film).maker" />
           <span>{{ preset.name }}<small>{{ filmCard(preset.settings.film).name }}</small></span>
         </button>
       </li>
@@ -113,26 +121,31 @@ async function pick(event: Event): Promise<void> {
 </template>
 
 <style scoped>
-h2 {
-  margin-bottom: 8px;
-  font-size: 16px;
-  font-weight: 650;
+.intro {
+  margin-top: var(--space-half);
+  color: var(--muted);
 }
 
 .save,
 .files {
   display: flex;
-  gap: 8px;
+  gap: var(--space-2);
 }
 
-.files {
-  margin: 12px 0 24px;
+.save {
+  margin-top: var(--space-4);
+}
+
+section {
+  display: grid;
+  gap: var(--space-3);
+  margin-top: var(--space-6);
 }
 
 ul {
   display: grid;
-  gap: 6px;
-  margin: 10px 0 0;
+  gap: var(--space-2);
+  margin: 0;
   padding: 0;
   list-style: none;
 }
@@ -140,49 +153,34 @@ ul {
 li {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-1);
 }
 
 .preset {
   display: flex;
+  min-width: 0;
   flex: 1;
   align-items: center;
-  gap: 10px;
-  min-height: 46px;
-  padding: 4px 12px 4px 0;
-  overflow: hidden;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
   border-radius: var(--radius);
   background: var(--raised);
-  box-shadow: inset 0 0 0 1px var(--line);
+  font: var(--type-label);
+  overflow-wrap: anywhere;
   text-align: left;
 }
 
-.preset[aria-pressed="true"] {
-  box-shadow: inset 0 0 0 2px var(--ink);
+.preset:hover {
+  background: var(--hover);
 }
 
-.preset i {
-  align-self: stretch;
-  width: 6px;
-  margin: -4px 0;
+.preset[aria-pressed="true"] {
+  box-shadow: inset 0 0 0 2px var(--accent);
 }
 
 small {
   display: block;
   color: var(--muted);
-  font-size: 13px;
-}
-
-.delete {
-  min-height: 40px;
-  color: var(--muted);
-  font-size: 13px;
-  text-decoration: underline;
-}
-
-.hint {
-  margin-top: 10px;
-  color: var(--muted);
-  font-size: 13px;
+  font: var(--type-caption);
 }
 </style>

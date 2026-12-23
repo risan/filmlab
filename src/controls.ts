@@ -1,5 +1,5 @@
 import { unusedControls } from "./engine/film-model";
-import type { NumericKey, Settings } from "./engine/settings";
+import { DEFAULTS, type NumericKey, type Settings } from "./engine/settings";
 
 /** How a slider is presented. Ranges and defaults live with the engine's settings. */
 export interface Control {
@@ -7,15 +7,24 @@ export interface Control {
   label: string;
   hint?: string;
   unit?: string;
+  /** Colours from left to right that show what the slider does. */
+  colors?: string[];
 }
 
 export interface ControlGroup {
   title: string;
-  about: string;
+  about?: string;
   controls: Control[];
   /** Has the choice between a lab scan and photo papers. */
   paper?: boolean;
 }
+
+export const isChanged = (settings: Settings, keys: (keyof Settings)[]): boolean =>
+  keys.some((key) => settings[key] !== DEFAULTS[key]);
+
+/** The values that bring the given settings back to where they started. */
+export const startValues = (keys: (keyof Settings)[]): Partial<Settings> =>
+  Object.fromEntries(keys.map((key) => [key, DEFAULTS[key]]));
 
 /** Controls that would do nothing for the current film are not shown. */
 export function shownControls(controls: Control[], settings: Settings): Control[] {
@@ -24,21 +33,36 @@ export function shownControls(controls: Control[], settings: Settings): Control[
   return controls.filter(({ key }) => !unused.has(key));
 }
 
-export const BASIC: Control[] = [
+/** Belongs to the choice of the film. */
+export const FILM: Control[] = [
   { key: "strength", label: "Strength", unit: "%" },
-  { key: "brightness", label: "Brightness" },
-  { key: "contrast", label: "Contrast" },
-  { key: "highlights", label: "Highlights" },
-  { key: "shadows", label: "Shadows" },
-  { key: "saturation", label: "Saturation" },
-  { key: "warmth", label: "Warmth" },
   { key: "grain", label: "Grain", unit: "%" },
 ];
 
-export const PRO: ControlGroup[] = [
+export const EDIT: ControlGroup[] = [
   {
-    title: "Photo",
-    about: "Prepares the phone photo before it reaches the film.",
+    title: "Light",
+    controls: [
+      { key: "brightness", label: "Brightness" },
+      { key: "contrast", label: "Contrast" },
+      { key: "highlights", label: "Highlights" },
+      { key: "shadows", label: "Shadows" },
+    ],
+  },
+  {
+    title: "Colour",
+    controls: [
+      { key: "warmth", label: "Warmth", colors: ["#4a7fd6", "#8f8f8f", "#e8962e"] },
+      { key: "tint", label: "Tint", colors: ["#3f9e5a", "#8f8f8f", "#c8559f"] },
+      { key: "saturation", label: "Saturation", colors: ["#8f8f8f", "#a0826e", "#e0522a"] },
+    ],
+  },
+];
+
+export const DARKROOM: ControlGroup[] = [
+  {
+    title: "Light of the scene",
+    about: "Turns the finished phone photo back into the light that the film would have seen.",
     controls: [
       {
         key: "flatten",
@@ -46,7 +70,6 @@ export const PRO: ControlGroup[] = [
         unit: "%",
         hint: "Phones add contrast. Film needs the light of the real scene. Not used for RAW.",
       },
-      { key: "tint", label: "Tint", hint: "Left is greener, right is pinker." },
       {
         key: "lights",
         label: "Brighter lamps",
@@ -104,7 +127,7 @@ export const PRO: ControlGroup[] = [
   },
   {
     title: "Grain",
-    about: "The amount comes from each film's data sheet. Set it under Look.",
+    about: "The amount comes from each film's data sheet. Set it under Film.",
     controls: [
       { key: "grainSize", label: "Size", unit: "%" },
       {

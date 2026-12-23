@@ -6,12 +6,12 @@ test("fits every phone screen, and every control can be reached", async ({ page 
 
   for (const size of [page.viewportSize()!, { width: 360, height: 640 }]) {
     await page.setViewportSize(size);
-    const names = ["Undo", "Add photos", "Save", "Result only", "Hold for original"];
+    const names = ["Undo", "Redo", "Add photos", "Save", "Result only", "Hold for original"];
 
-    // The smallest phones zoom with two fingers only.
-    for (const name of size.width > 360 ? [...names, "100%"] : names) {
+    for (const name of [...names, "100%", "Controls"]) {
       const box = (await page.getByRole("button", { name, exact: true }).boundingBox())!;
       expect(box.x + box.width, name).toBeLessThanOrEqual(size.width);
+      expect(box.height, name).toBeGreaterThanOrEqual(40);
     }
 
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
@@ -24,6 +24,14 @@ test("fits every phone screen, and every control can be reached", async ({ page 
   const strength = page.getByRole("slider", { name: "Strength" });
   await strength.scrollIntoViewIfNeeded();
   await expect(strength).toBeInViewport();
+  // Folded away, the photo gets the room, and a tab brings the controls back.
+  const height = async () => (await page.locator(".area").boundingBox())!.height;
+  const before = await height();
+  await page.getByRole("button", { name: "Controls" }).tap();
+  await expect(strength).toBeHidden();
+  expect(await height()).toBeGreaterThan(before + 150);
+  await page.getByRole("tab", { name: "Edit" }).tap();
+  await expect(page.getByRole("slider", { name: "Contrast" })).toBeVisible();
 });
 
 test("two fingers zoom into the photo", async ({ page }) => {
@@ -73,7 +81,7 @@ test("shows the photo and the controls on a phone held sideways", async ({ page 
       .poll(async () => (await page.locator(".area .frame").boundingBox())!.height)
       .toBeGreaterThan(130);
     await expect(page.getByRole("slider", { name: "Compare original and film" })).toBeInViewport();
-    await expect(page.getByRole("tab", { name: "Look" })).toBeInViewport();
+    await expect(page.getByRole("tab", { name: "Film" })).toBeInViewport();
   }
 });
 
