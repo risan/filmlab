@@ -52,8 +52,8 @@ details[open] > summary .icon {
 
 .changed {
   position: relative;
-  width: 6px;
-  height: 6px;
+  width: var(--space-2);
+  height: var(--space-2);
   border-radius: var(--radius-round);
   background: var(--accent);
 }

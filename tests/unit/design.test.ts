@@ -71,7 +71,7 @@ it("spaces and line heights are multiples of 4", () => {
   }
 });
 
-it("components take colours, text styles and spaces from the design system", () => {
+it("components and pages take colours, text styles and spaces from the design system", () => {
   const files = readdirSync("src/ui", { recursive: true, encoding: "utf8" }).filter((file) =>
     file.endsWith(".vue"),
   );
@@ -85,15 +85,33 @@ it("components take colours, text styles and spaces from the design system", () 
       return (
         /#[\da-f]{3,8}\b|\brgb\(|\bhsl\(/i.test(plain) ||
         (/^(padding|margin|gap|row-gap|column-gap)/.test(name!) &&
-          // Half of a size next to it, to put something in the middle of a line.
-          !(name === "margin-left" || name === "margin-top") &&
+          // Half of the size next to it, to put something in the middle of a line.
+          name !== "margin-top" &&
           /\d(px|rem|em)/.test(plain)) ||
+        // Sizes of a single part can be written in place, but on the same grid. Lines are thinner than that.
+        [
+          ...(/^(min-|max-)?(width|height)$|^(--icon|--badge)$/.test(name!) ? plain : "").matchAll(
+            /([\d.]+)px/g,
+          ),
+        ].some(([, size]) => Number(size) > 2 && Number(size) % 4 !== 0) ||
         (name === "font-size" && value !== "0") ||
         (name === "font" && !value!.startsWith("var(--type-"))
       );
     });
     expect(
       loose.map(([line]) => line.trim()),
+      file,
+    ).toEqual([]);
+  }
+
+  // These pages must also work without the stylesheet.
+  const colors = Object.values(themes).flatMap((theme) => Object.values(theme));
+
+  for (const file of ["index.html", "public/404.html", "public/manifest.webmanifest"]) {
+    const used = readFileSync(file, "utf8").match(/#[\da-f]{6}\b/gi) ?? [];
+    expect(used.length, file).toBeGreaterThan(0);
+    expect(
+      used.filter((color) => !colors.includes(color)),
       file,
     ).toEqual([]);
   }

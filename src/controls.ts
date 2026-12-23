@@ -1,5 +1,5 @@
 import { unusedControls } from "./engine/film-model";
-import { DEFAULTS, type NumericKey, type Settings } from "./engine/settings";
+import { AUTO_PAPER, DEFAULTS, type NumericKey, type Settings } from "./engine/settings";
 
 /** How a slider is presented. Ranges and defaults live with the engine's settings. */
 export interface Control {
@@ -7,8 +7,8 @@ export interface Control {
   label: string;
   hint?: string;
   unit?: string;
-  /** Colours from left to right that show what the slider does. */
-  colors?: string[];
+  /** CSS colours from left to right that show what the slider does. */
+  colors?: string;
 }
 
 export interface ControlGroup {
@@ -22,9 +22,7 @@ export interface ControlGroup {
 export const isChanged = (settings: Settings, keys: (keyof Settings)[]): boolean =>
   keys.some((key) => settings[key] !== DEFAULTS[key]);
 
-/** The values that bring the given settings back to where they started. */
-export const startValues = (keys: (keyof Settings)[]): Partial<Settings> =>
-  Object.fromEntries(keys.map((key) => [key, DEFAULTS[key]]));
+export const keysOf = (controls: Control[]): NumericKey[] => controls.map(({ key }) => key);
 
 /** Controls that would do nothing for the current film are not shown. */
 export function shownControls(controls: Control[], settings: Settings): Control[] {
@@ -52,9 +50,9 @@ export const EDIT: ControlGroup[] = [
   {
     title: "Colour",
     controls: [
-      { key: "warmth", label: "Warmth", colors: ["#4a7fd6", "#8f8f8f", "#e8962e"] },
-      { key: "tint", label: "Tint", colors: ["#3f9e5a", "#8f8f8f", "#c8559f"] },
-      { key: "saturation", label: "Saturation", colors: ["#8f8f8f", "#a0826e", "#e0522a"] },
+      { key: "warmth", label: "Warmth", colors: "var(--track-warmth)" },
+      { key: "tint", label: "Tint", colors: "var(--track-tint)" },
+      { key: "saturation", label: "Saturation", colors: "var(--track-saturation)" },
     ],
   },
 ];
@@ -171,3 +169,16 @@ export const DARKROOM: ControlGroup[] = [
     ],
   },
 ];
+
+/**
+ * The values that bring a whole group back to its start. Also those of hidden controls: a reset can bring them back
+ * into view, for example when the usual paper returns.
+ */
+export function resetValues(title: string): Partial<Settings> {
+  const { controls, paper } = [...EDIT, ...DARKROOM].find((group) => group.title === title)!;
+
+  return {
+    ...Object.fromEntries(keysOf(controls).map((key) => [key, DEFAULTS[key]])),
+    ...(paper && { paper: AUTO_PAPER }),
+  };
+}

@@ -111,7 +111,7 @@ li {
 }
 
 .remove {
-  --icon: 14px;
+  --icon: 16px;
   position: absolute;
   top: var(--space-1);
   right: var(--space-1);

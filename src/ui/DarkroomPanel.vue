@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import { DARKROOM, isChanged, shownControls, startValues, type ControlGroup } from "../controls";
+import { DARKROOM, isChanged, keysOf, resetValues, shownControls } from "../controls";
 import { paperFor, papersFor, usualPaper } from "../engine/film-model";
 import { AUTO_PAPER, FORMATS } from "../engine/settings";
 import { filmInfo, LAB_SCAN } from "../engine/stocks";
@@ -24,22 +24,12 @@ const groups = computed(() =>
   DARKROOM.map((group) => {
     const controls = shownControls(group.controls, settings.value);
     const changed =
-      isChanged(
-        settings.value,
-        controls.map(({ key }) => key),
-      ) ||
+      isChanged(settings.value, keysOf(controls)) ||
       (group.paper && chosenOutput.value !== AUTO_PAPER);
 
     return { ...group, controls, changed };
   }).filter((group) => group.controls.length),
 );
-
-function reset({ controls, paper }: ControlGroup): void {
-  change({
-    ...startValues(controls.map(({ key }) => key)),
-    ...(paper && { paper: AUTO_PAPER }),
-  });
-}
 </script>
 
 <template>
@@ -64,7 +54,7 @@ function reset({ controls, paper }: ControlGroup): void {
     :title="group.title"
     :about="group.about"
     :changed="group.changed"
-    @reset="reset(group)"
+    @reset="change(resetValues(group.title))"
   >
     <div v-if="group.paper" class="choice">
       <label for="paper">Scan or paper</label>

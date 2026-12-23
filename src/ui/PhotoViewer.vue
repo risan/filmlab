@@ -25,7 +25,10 @@ const canvas = useTemplateRef<HTMLCanvasElement>("canvas");
 const area = useTemplateRef<HTMLDivElement>("area");
 const compare = ref<CompareMode>("slider");
 const split = ref(0.5);
-const holding = ref(false);
+/** What shows the original right now: a key, a press on the photo or the button. Each one only ends its own look. */
+type Holder = "key" | "photo" | "button";
+const holders = reactive(new Set<Holder>());
+const holding = computed(() => holders.size > 0);
 const zoom = ref(0);
 const center = reactive({ x: 0.5, y: 0.5 });
 const loading = ref(false);
@@ -73,6 +76,8 @@ const besideLeft = computed(() =>
 );
 
 onMounted(() => {
+  window.addEventListener("blur", releaseAll);
+
   try {
     const created = new Engine(canvas.value!);
     created.onLayout = (next) => {
@@ -106,6 +111,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  window.removeEventListener("blur", releaseAll);
   observer?.disconnect();
   darkMode.removeEventListener("change", matchBackground);
 });
@@ -286,18 +292,29 @@ function press(event: PointerEvent): void {
 
   if (compare.value === "off" && pointers.size === 1 && event.button === 0) {
     pressed = { x: event.clientX, y: event.clientY };
-    holding.value = true;
+    hold("photo", true);
   } else {
     letGo();
   }
 }
 
-/** Ends the look at the original, unless something else than a press on the photo started it. */
-function letGo(): void {
-  if (pressed) {
-    pressed = undefined;
-    holding.value = false;
+function hold(holder: Holder, on: boolean): void {
+  if (on) {
+    holders.add(holder);
+  } else {
+    holders.delete(holder);
   }
+}
+
+function letGo(): void {
+  pressed = undefined;
+  hold("photo", false);
+}
+
+/** In another window, nobody tells this page that a key or a finger was lifted. */
+function releaseAll(): void {
+  pressed = undefined;
+  holders.clear();
 }
 
 function drag(event: PointerEvent): void {
@@ -352,7 +369,7 @@ function toggleZoom(event?: MouseEvent): void {
   }
 }
 
-defineExpose({ holding, toggleZoom });
+defineExpose({ hold, toggleZoom });
 </script>
 
 <template>
@@ -365,6 +382,7 @@ defineExpose({ holding, toggleZoom });
       @pointermove="drag"
       @pointerup="release"
       @pointercancel="release"
+      @lostpointercapture="release"
       @wheel.prevent="wheel"
       @dblclick="toggleZoom"
     >
@@ -448,13 +466,13 @@ defineExpose({ holding, toggleZoom });
         class="button hold"
         aria-label="Hold for original"
         :disabled="!active"
-        @pointerdown="holding = true"
-        @pointerup="holding = false"
-        @pointerleave="holding = false"
-        @pointercancel="holding = false"
-        @keydown.space.prevent="holding = true"
-        @keyup.space.prevent="holding = false"
-        @blur="holding = false"
+        @pointerdown="hold('button', true)"
+        @pointerup="hold('button', false)"
+        @pointerleave="hold('button', false)"
+        @pointercancel="hold('button', false)"
+        @keydown.space.prevent="hold('button', true)"
+        @keyup.space.prevent="hold('button', false)"
+        @blur="hold('button', false)"
         @contextmenu.prevent
       >
         <AppIcon name="eye" /><span class="wide-only">Hold for original</span>
@@ -547,7 +565,7 @@ canvas {
   top: 0;
   bottom: 0;
   width: 44px;
-  margin-left: -22px;
+  transform: translateX(-50%);
   cursor: ew-resize;
   pointer-events: auto;
   touch-action: none;
@@ -557,7 +575,7 @@ canvas {
   position: absolute;
   top: 0;
   bottom: 0;
-  left: 21px;
+  left: calc(50% - 1px);
   width: 2px;
   background: var(--on-photo);
   box-shadow: var(--photo-shadow);
@@ -566,11 +584,11 @@ canvas {
 
 .grip {
   position: absolute;
-  top: calc(50% - 18px);
-  left: 4px;
+  inset: 0;
   display: grid;
   width: 36px;
   height: 36px;
+  margin: auto;
   place-items: center;
   border-radius: var(--radius-round);
   background: var(--on-photo);
@@ -661,6 +679,14 @@ canvas {
 
   .wide-only {
     display: none;
+  }
+}
+
+/* The smallest phones, and small ones held sideways. */
+@container viewer (max-width: 359px) {
+  .segments button,
+  .hold {
+    padding: 0 var(--space-2);
   }
 }
 

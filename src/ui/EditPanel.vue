@@ -1,11 +1,10 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import { EDIT, isChanged, shownControls, startValues, type ControlGroup } from "../controls";
+import { EDIT, isChanged, keysOf, resetValues, shownControls } from "../controls";
 import { change, settings } from "../store";
 import PanelSection from "./kit/PanelSection.vue";
 import SliderRow from "./kit/SliderRow.vue";
 
-const keysOf = ({ controls }: ControlGroup) => controls.map(({ key }) => key);
 const groups = computed(() =>
   EDIT.map((group) => ({ ...group, controls: shownControls(group.controls, settings.value) })),
 );
@@ -18,9 +17,9 @@ const groups = computed(() =>
       v-for="group in groups"
       :key="group.title"
       :title="group.title"
-      :changed="isChanged(settings, keysOf(group))"
+      :changed="isChanged(settings, keysOf(group.controls))"
       open
-      @reset="change(startValues(keysOf(group)))"
+      @reset="change(resetValues(group.title))"
     >
       <SliderRow v-for="control in group.controls" :key="control.key" :control="control" />
     </PanelSection>

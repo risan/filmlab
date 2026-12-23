@@ -19,6 +19,7 @@ import {
   canUndo,
   change,
   clearMessage,
+  followStorage,
   message,
   messageAction,
   panelOpen,
@@ -129,20 +130,30 @@ const KEYS: Record<string, () => void> = {
   arrowleft: () => showNext(-1),
   arrowright: () => showNext(1),
   "?": () => helpDialog.value!.open(),
+  o: () => viewer.value!.hold("key", true),
 };
+
+/** Also when Ctrl is down by now, or a window has opened: the key is up in any case. */
+function keyUp(event: KeyboardEvent): void {
+  if (event.key.toLowerCase() === "o") {
+    viewer.value!.hold("key", false);
+  }
+}
+
+const isTyping = (target: EventTarget | null) =>
+  target instanceof HTMLInputElement && target.type !== "range";
 
 function shortcut(event: KeyboardEvent): void {
   const target = event.target as HTMLElement;
-  const typing =
-    target instanceof HTMLSelectElement ||
-    (target instanceof HTMLInputElement && target.type !== "range");
+  const key = event.key.toLowerCase();
+  const command = event.ctrlKey || event.metaKey;
+  // Letters choose from a list, but have no meaning there together with Ctrl.
+  const choosing = target instanceof HTMLSelectElement && !command;
 
-  if (typing || event.altKey || isBlocked()) {
+  if (isTyping(target) || choosing || event.altKey || isBlocked()) {
     return;
   }
 
-  const key = event.key.toLowerCase();
-  const command = event.ctrlKey || event.metaKey;
   const action = command ? COMMANDS[event.shiftKey ? `shift+${key}` : key] : KEYS[key];
   // Sliders, tabs and the comparison handle use the arrow keys themselves.
   const taken = key.startsWith("arrow") && (event.defaultPrevented || target.closest("input"));
@@ -153,11 +164,10 @@ function shortcut(event: KeyboardEvent): void {
   }
 }
 
-function hold(event: KeyboardEvent): void {
-  if (event.key.toLowerCase() === "o" && !event.ctrlKey && !event.metaKey) {
-    const typing = event.target instanceof HTMLInputElement && event.target.type !== "range";
-    viewer.value!.holding = event.type === "keydown" && !typing && !isBlocked();
-  }
+/** Runs the action of a message. What the action itself has to say must stay on screen. */
+function answer(run: () => void): void {
+  clearMessage();
+  run();
 }
 
 const EVENTS: [keyof WindowEventMap, (event: never) => void][] = [
@@ -166,8 +176,8 @@ const EVENTS: [keyof WindowEventMap, (event: never) => void][] = [
   ["drop", drop],
   ["paste", paste],
   ["keydown", shortcut],
-  ["keydown", hold],
-  ["keyup", hold],
+  ["keyup", keyUp],
+  ["storage", followStorage],
 ];
 
 onMounted(() => {
@@ -222,16 +232,17 @@ onBeforeUnmount(() => {
         @click="picker!.click()"
       >
         <AppIcon name="addPhotos" />
-        <span>Add<span class="wide-only"> photos</span></span>
+        <span class="word">Add<span class="wide-only"> photos</span></span>
       </button>
       <button
         type="button"
         class="button"
         :class="{ primary: !onlySamples && photos.length > 0 }"
         :disabled="!active"
+        aria-label="Save"
         @click="saveDialog!.open()"
       >
-        <AppIcon name="save" />Save
+        <AppIcon name="save" /><span class="word">Save</span>
       </button>
       <button
         type="button"
@@ -266,8 +277,8 @@ onBeforeUnmount(() => {
         class="tabs"
         role="tablist"
         aria-label="Controls"
-        @keydown.left.prevent="moveTab($event, -1)"
-        @keydown.right.prevent="moveTab($event, 1)"
+        @keydown.left.exact.prevent="moveTab($event, -1)"
+        @keydown.right.exact.prevent="moveTab($event, 1)"
       >
         <button
           v-for="item in TABS"
@@ -328,14 +339,7 @@ onBeforeUnmount(() => {
 
     <div v-if="message" class="message">
       <span role="status">{{ message }}</span>
-      <button
-        v-if="messageAction"
-        type="button"
-        @click="
-          messageAction.run();
-          clearMessage();
-        "
-      >
+      <button v-if="messageAction" type="button" @click="answer(messageAction.run)">
         {{ messageAction.label }}
       </button>
     </div>
@@ -472,7 +476,8 @@ aside {
   bottom: var(--space-6);
   left: 50%;
   display: flex;
-  gap: var(--space-4);
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
   width: max-content;
   max-width: calc(100vw - 2 * var(--space-4));
   padding: var(--space-3) var(--space-4);
@@ -480,6 +485,11 @@ aside {
   background: var(--ink);
   color: var(--panel);
   transform: translateX(-50%);
+}
+
+.message span {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .message button {
@@ -503,7 +513,10 @@ aside {
 
 @media (max-width: 899px) {
   .app {
-    grid-template: "header" auto "main" minmax(0, 1fr) "aside" minmax(240px, 42dvh) / minmax(0, 1fr);
+    grid-template: "header" auto "main" minmax(0, 1fr) "aside" minmax(
+        min(240px, 50dvh),
+        42dvh
+      ) / minmax(0, 1fr);
   }
 
   /* The tabs stay, so one tap opens the controls again. */
@@ -563,7 +576,7 @@ aside {
 }
 
 /* A phone on its side is too low to stack everything, so the controls go next to the photo. */
-@media (max-width: 899px) and (max-height: 500px) {
+@media (min-width: 560px) and (max-width: 899px) and (max-height: 500px) {
   .app,
   .app.closed {
     grid-template: "header header" auto "main aside" minmax(0, 1fr) / minmax(0, 1fr) auto;
@@ -602,7 +615,18 @@ aside {
 /* The smallest phones have no room for the name next to all buttons. The logo stays. */
 @media (max-width: 449px) {
   h1 {
+    gap: 0;
     font-size: 0;
+  }
+}
+
+@media (max-width: 359px) {
+  header .button {
+    padding: 0 var(--space-3);
+  }
+
+  .word {
+    display: none;
   }
 }
 </style>

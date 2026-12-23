@@ -58,6 +58,11 @@
   --photo-shadow: 0 0 4px rgb(0 0 0 / 0.5);
   --backdrop: rgb(0 0 0 / 0.55);
 
+  /* Behind sliders that change a colour, from left to right. */
+  --track-warmth: #4a7fd6, #8f8f8f, #e8962e;
+  --track-tint: #3f9e5a, #8f8f8f, #c8559f;
+  --track-saturation: #8f8f8f, #a0826e, #e0522a;
+
   --layer-red: #c8372d;
   --layer-green: #1a8754;
   --layer-blue: #2f62c9;

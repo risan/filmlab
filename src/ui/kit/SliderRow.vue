@@ -14,7 +14,7 @@ const position = (at: number) =>
   ((at - range.value.min) / (range.value.max - range.value.min)) * 100;
 const track = computed(() => {
   if (control.colors) {
-    return `linear-gradient(to right, ${control.colors.join(", ")})`;
+    return `linear-gradient(to right, ${control.colors})`;
   }
 
   // Coloured from where the slider starts to where it is now.

@@ -204,32 +204,52 @@ export function setOwnLook(own: boolean): void {
 watch(panelOpen, (open) => writeStorage(PANEL_KEY, open ? "open" : "closed"));
 watch(shared, () => writeStorage(LOOK_KEY, JSON.stringify(shared)));
 
+/** Another tab changed the presets. Writing an older list would throw its changes away. */
+export function followStorage(event: Pick<StorageEvent, "key">): void {
+  // Without a key, everything was removed.
+  if (event.key === PRESETS_KEY || event.key === null) {
+    presets.value = savedPresets();
+  }
+}
+
 /** Changes the list, and says so only when it was really stored. */
-export function setPresets(list: Preset[], done = ""): void {
+export function setPresets(list: Preset[], done = ""): boolean {
   // A longer list could be stored, but not read again.
   if (list.length > MAX_PRESETS) {
     notify(`There is room for ${MAX_PRESETS} presets. Delete some first.`);
 
-    return;
+    return false;
   }
 
   presets.value = list;
 
   if (!writeStorage(PRESETS_KEY, serializePresets(list))) {
     notify("Your browser did not store the presets. Export them to a file to keep them.");
-  } else if (done) {
+
+    return false;
+  }
+
+  if (done) {
     notify(done);
   }
+
+  return true;
 }
 
 export function deletePreset(preset: Preset): void {
-  const before = presets.value;
-  setPresets(before.filter((other) => other !== preset));
+  const index = presets.value.indexOf(preset);
+
+  if (!setPresets(presets.value.filter((other) => other !== preset))) {
+    return;
+  }
+
   notify(`Deleted “${preset.name}”.`, {
     label: "Undo delete",
     run: () => {
-      // Presets that were added since then stay.
-      setPresets(mergePresets([preset], presets.value));
+      // A newer preset with the same name stays.
+      if (!presets.value.some(({ name }) => name === preset.name)) {
+        setPresets(presets.value.toSpliced(index, 0, preset));
+      }
     },
   });
 }

@@ -86,6 +86,7 @@ watch(
         :key="card.id"
         type="button"
         class="film"
+        :aria-label="card.fullName"
         :aria-pressed="settings.film === card.id"
         @click="change({ film: card.id })"
       >
@@ -98,7 +99,7 @@ watch(
         ></canvas>
         <span class="name">
           <MakerBadge :maker="card.maker" />
-          <span><span class="visually-hidden">{{ card.maker }}&nbsp;</span>{{ card.name }}</span>
+          <span>{{ card.name }}</span>
         </span>
       </button>
     </template>
@@ -170,8 +171,6 @@ watch(
 }
 
 .film {
-  /* Keeps the hidden name of the maker inside. Otherwise it makes the page as wide as the whole row. */
-  position: relative;
   display: flex;
   flex-direction: column;
   overflow: hidden;

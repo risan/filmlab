@@ -18,27 +18,25 @@ import CurveChart, { type Series } from "./CurveChart.vue";
 const film = shallowRef<FilmData>();
 const failed = shallowRef(false);
 
-watch(
-  () => settings.value.film,
-  async (id) => {
-    failed.value = false;
-    // The curves of another film must not stay under the new name while this one is loading.
-    film.value = undefined;
+async function load(id: string): Promise<void> {
+  failed.value = false;
+  // The curves of another film must not stay under the new name while this one is loading.
+  film.value = undefined;
 
-    try {
-      const data = await loadFilm(id);
+  try {
+    const data = await loadFilm(id);
 
-      if (settings.value.film === id) {
-        film.value = data;
-      }
-    } catch {
-      if (settings.value.film === id) {
-        failed.value = true;
-      }
+    if (settings.value.film === id) {
+      film.value = data;
     }
-  },
-  { immediate: true },
-);
+  } catch {
+    if (settings.value.film === id) {
+      failed.value = true;
+    }
+  }
+}
+
+watch(() => settings.value.film, load, { immediate: true });
 
 const LAYERS = [
   { name: "Red", color: "var(--layer-red)" },
@@ -96,9 +94,10 @@ const dyes = computed(() => {
 </script>
 
 <template>
-  <p v-if="failed" role="alert">
-    The film data could not be loaded. Check your connection and choose the film again.
-  </p>
+  <div v-if="failed" class="failed" role="alert">
+    <p>The film data could not be loaded. Check your connection.</p>
+    <button type="button" class="button" @click="load(settings.film)">Load film data</button>
+  </div>
   <div v-else-if="film" class="charts">
     <CurveChart
       title="Characteristic curves"
@@ -132,6 +131,12 @@ const dyes = computed(() => {
 </template>
 
 <style scoped>
+.failed {
+  display: grid;
+  gap: var(--space-3);
+  justify-items: start;
+}
+
 .charts {
   display: grid;
   gap: var(--space-5);

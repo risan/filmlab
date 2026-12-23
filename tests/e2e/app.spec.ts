@@ -150,29 +150,6 @@ test("compares by slider, side by side, and by holding a button", async ({ page 
     .poll(async () => difference(await colorAt(page, 0.3, 0.3), original))
     .toBeGreaterThan(12);
 
-  // Pressing the photo does the same, also at full size.
-  const area = (await page.locator(".area").boundingBox())!;
-
-  for (const zoom of ["Fit", "100%"]) {
-    await page.getByRole("button", { name: zoom }).click();
-    await page.mouse.move(area.x + area.width * 0.5, area.y + area.height * 0.4);
-    const film = await colorAt(page, 0.3, 0.3);
-    await page.mouse.down();
-    await expect
-      .poll(async () => difference(await colorAt(page, 0.3, 0.3), film))
-      .toBeGreaterThan(8);
-    await expect(page.getByText("Original", { exact: true })).toBeVisible();
-    await page.mouse.up();
-    await expect.poll(async () => difference(await colorAt(page, 0.3, 0.3), film)).toBeLessThan(6);
-  }
-
-  // Dragging moves the large photo, and is not a look at the original.
-  await page.mouse.down();
-  await page.mouse.move(area.x + area.width * 0.4, area.y + area.height * 0.3, { steps: 3 });
-  await expect(page.getByText("Original", { exact: true })).toBeHidden();
-  await page.mouse.up();
-  await page.getByRole("button", { name: "Fit" }).click();
-
   await page.getByRole("button", { name: "Side by side" }).click();
   await expect
     .poll(async () => difference(await colorAt(page, 0.15, 0.4), original))
@@ -180,6 +157,61 @@ test("compares by slider, side by side, and by holding a button", async ({ page 
   await expect
     .poll(async () => difference(await colorAt(page, 0.65, 0.4), original))
     .toBeGreaterThan(12);
+});
+
+test("pressing the photo shows the original, and still moves and zooms it", async ({ page }) => {
+  await openApp(page);
+  await addPhotos(page, "rotated.jpg");
+  await page.getByRole("button", { name: "Result only" }).click();
+  await setSlider(page, "Grain", "0");
+  const area = page.locator(".area");
+  const box = (await area.boundingBox())!;
+  const at = (x: number, y: number) => [box.x + box.width * x, box.y + box.height * y] as const;
+  const original = page.getByText("Original", { exact: true });
+  const fromOriginal = async () => difference(await colorAt(page, 0.3, 0.3), [200, 60, 50]);
+  await expect.poll(fromOriginal).toBeGreaterThan(12);
+  await page.mouse.move(...at(0.3, 0.6));
+  await page.mouse.down();
+  await expect.poll(fromOriginal).toBeLessThan(6);
+  await page.mouse.up();
+  await expect.poll(fromOriginal).toBeGreaterThan(12);
+
+  // The same at full size, where a drag still moves the photo.
+  await page.mouse.dblclick(...at(0.3, 0.3));
+  await expect(area).toHaveClass(/zoomed/);
+  await page.mouse.down();
+  await expect.poll(fromOriginal).toBeLessThan(6);
+  await page.mouse.up();
+  const before = await colorAt(page, 0.3, 0.3);
+  await page.mouse.move(...at(0.9, 0.9));
+  await page.mouse.down();
+  await page.mouse.move(...at(0.05, 0.05), { steps: 5 });
+  await expect(original).toBeHidden();
+  await expect
+    .poll(async () => difference(await colorAt(page, 0.3, 0.3), before))
+    .toBeGreaterThan(20);
+  await page.mouse.up();
+  await page.mouse.dblclick(...at(0.5, 0.5));
+  await expect(area).not.toHaveClass(/zoomed/);
+
+  // The key works too. Each way to look at the original only ends itself.
+  await page.keyboard.down("o");
+  await expect.poll(fromOriginal).toBeLessThan(6);
+  await page.mouse.click(...at(0.5, 0.5));
+  await expect(original).toBeVisible();
+  await page.keyboard.down("Control");
+  await page.keyboard.up("o");
+  await page.keyboard.up("Control");
+  await expect(original).toBeHidden();
+  await expect.poll(fromOriginal).toBeGreaterThan(12);
+  await page.getByRole("button", { name: "Hold for original" }).click();
+  await page.mouse.move(...at(0.5, 0.5));
+  await page.mouse.down();
+  await expect(original).toBeVisible();
+  // In another window, nobody hears that the button is up again.
+  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+  await expect(original).toBeHidden();
+  await page.mouse.up();
 });
 
 test("sliders change the picture, undo and reset bring it back", async ({ page }) => {
@@ -420,6 +452,34 @@ test("the controls can be hidden, and stay hidden after a reload", async ({ page
   await expect(controls).toBeVisible();
 });
 
+test("undo works right after a choice from a list, and resets reach hidden sliders", async ({
+  page,
+}) => {
+  await openApp(page);
+  await openTab(page, "Darkroom");
+  const format = page.getByLabel("Film format");
+  const start = await format.inputValue();
+  await format.selectOption({ index: 0 });
+  await expect(format).not.toHaveValue(start);
+  await page.keyboard.press("Control+z");
+  await expect(format).toHaveValue(start);
+  await page.keyboard.press("Control+Shift+z");
+  await expect(format).not.toHaveValue(start);
+
+  // Black and white film is printed on paper, and only paper can be preflashed.
+  await openTab(page, "Film");
+  await page.getByRole("button", { name: "Black and white" }).click();
+  await page.getByRole("button", { name: "Kodak Tri-X 400" }).click();
+  await openTab(page, "Darkroom");
+  await page.getByText("Scan or print", { exact: true }).click();
+  await setSlider(page, "Preflash", "30");
+  await page.getByLabel("Scan or paper").selectOption("Lab scan");
+  await expect(slider(page, "Preflash")).toBeHidden();
+  await page.getByRole("button", { name: "Reset scan or print" }).click();
+  await expect(slider(page, "Preflash")).toHaveValue("0");
+  await expect(page.getByRole("button", { name: "Reset scan or print" })).toBeHidden();
+});
+
 test("keys work, but not while somebody types or a window is open", async ({ page }) => {
   await openApp(page);
   const current = page.locator(".roll [aria-current]");
@@ -461,6 +521,16 @@ test("search engines find the text without running the app", async ({ request })
   for (const path of ["/share.jpg", "/apple-touch-icon.png", "/icon-192.png", "/icon-512.png"]) {
     const type = (await request.get(path)).headers()["content-type"];
     expect(type, path).toMatch(/^image\//);
+  }
+
+  const manifest = await (
+    await request.get(/rel="manifest" href="([^"]+)"/.exec(html)![1]!)
+  ).json();
+  expect(manifest).toMatchObject({ name: "Film Lab", start_url: "/", display: "standalone" });
+  expect(manifest.icons.length).toBeGreaterThan(1);
+
+  for (const { src, type } of manifest.icons) {
+    expect((await request.get(src)).headers()["content-type"], src).toContain(type);
   }
 
   expect(await (await request.get("/robots.txt")).text()).toContain(`${site}/sitemap.xml`);
@@ -547,7 +617,13 @@ test("a film that cannot be loaded says so and can be tried again", async ({ pag
   await expect(notice).toContainText("This film could not be loaded");
   // The picture still shows the film from before, and says so.
   await expect(page.getByRole("img", { name: "desert.jpg on Portra 400" })).toBeVisible();
+  await openTab(page, "Darkroom");
+  await page.getByText("Film data", { exact: true }).click();
+  const reload = page.getByRole("button", { name: "Load film data" });
+  await expect(reload).toBeVisible();
   await page.unroute("**/kodak_ektar_100.bin");
+  await reload.click();
+  await expect(page.getByRole("img", { name: /^Characteristic curves/ })).toBeVisible();
   await notice.getByRole("button", { name: "Try again" }).click();
   await expect(notice).toBeHidden();
   await expect(page.getByRole("img", { name: "desert.jpg on Ektar 100" })).toBeVisible();
