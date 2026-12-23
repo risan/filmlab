@@ -29,7 +29,7 @@ function remove(preset: Preset): void {
 
 function exportAll(): void {
   download({
-    name: "filmsim-presets.json",
+    name: "filmlab-presets.json",
     blob: new Blob([serializePresets(presets.value)], { type: "application/json" }),
   });
 }

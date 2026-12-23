@@ -5,7 +5,7 @@ import { BUILT_IN, mergePresets, parsePresets, serializePresets } from "../../sr
 import { BASIC, PRO } from "../../src/controls";
 
 const file = (presets: unknown[], version = 1) =>
-  JSON.stringify({ kind: "filmsim-presets", version, presets });
+  JSON.stringify({ kind: "filmlab-presets", version, presets });
 
 describe("presets", () => {
   it("survive a round trip through a file", () => {

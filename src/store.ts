@@ -22,8 +22,8 @@ export interface PhotoItem {
   own?: Settings;
 }
 
-const LOOK_KEY = "filmsim.look";
-const PRESETS_KEY = "filmsim.presets";
+const LOOK_KEY = "filmlab.look";
+const PRESETS_KEY = "filmlab.presets";
 const HISTORY_LIMIT = 100;
 
 function readStorage(key: string): string | null {

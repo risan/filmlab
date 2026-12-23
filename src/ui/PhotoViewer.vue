@@ -84,7 +84,7 @@ onMounted(() => {
     console.error(error);
     engineError.value =
       error instanceof UnsupportedError
-        ? "Filmsim needs WebGL2, which this browser does not offer. Update your browser, or turn on hardware acceleration in its settings."
+        ? "Film Lab needs WebGL2, which this browser does not offer. Update your browser, or turn on hardware acceleration in its settings."
         : "The graphics card could not be started. Reload the page to try again.";
 
     return;

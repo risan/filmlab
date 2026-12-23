@@ -36,7 +36,7 @@ export const BUILT_IN: Preset[] = [
   }),
 ];
 
-const FILE_KIND = "filmsim-presets";
+const FILE_KIND = "filmlab-presets";
 const FILE_VERSION = 1;
 const MAX_NAME = 60;
 export const MAX_PRESETS = 1000;

@@ -5,7 +5,7 @@ const ADVICE: Record<string, string> = {
   [UNSUPPORTED_COLORS]:
     "This browser cannot read HDR or other special colours. Use Safari, or save the photo as JPEG first.",
   [FILM_OUTDATED]:
-    "Filmsim was updated in the meantime. Save your photos, then reload this page to use this film.",
+    "Film Lab was updated in the meantime. Save your photos, then reload this page to use this film.",
   [FILM_UNAVAILABLE]: "This film could not be loaded. Check your internet connection.",
 };
 

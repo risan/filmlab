@@ -153,7 +153,7 @@ export class Batch {
     const full = this.parts.filter((part) => part.size > 0);
 
     return full.map((part, i) => ({
-      name: full.length === 1 ? "filmsim.zip" : `filmsim-${i + 1}.zip`,
+      name: full.length === 1 ? "filmlab.zip" : `filmlab-${i + 1}.zip`,
       blob: part.finish(),
     }));
   }

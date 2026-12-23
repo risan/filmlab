@@ -147,7 +147,7 @@ test("edits and saves HEIC, RAW and JPEG together", async ({ page }) => {
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await page.getByLabel("Size").selectOption({ label: "1080 pixels on the long side" });
   const { name, data } = await save(page, "Save 3 photos");
-  expect(name).toBe("filmsim.zip");
+  expect(name).toBe("filmlab.zip");
   const content = data.toString("latin1");
   expect(content).toContain("photo Portra 400.jpg");
   expect(content).toContain("photo Ektar 100.jpg");
@@ -183,7 +183,7 @@ test("presets are saved, exported, imported and kept after a reload", async ({ p
   await page.getByLabel("Preset name").fill("Summer");
   await page.getByRole("button", { name: "Save preset" }).click();
   const { name, data } = await save(page, "Export file");
-  expect(name).toBe("filmsim-presets.json");
+  expect(name).toBe("filmlab-presets.json");
   await page.getByRole("button", { name: "Delete Summer" }).click();
   await expect(page.getByRole("button", { name: "Summer" })).toBeHidden();
   await page

@@ -143,16 +143,12 @@ describe("film model behaviour", () => {
 
   const gray: Vec3 = [0.184, 0.184, 0.184];
 
-  it("keeps middle gray neutral and in place on every film, with and without scan levels", () => {
-    for (const film of new Set(reference.cases.map((item) => item.film))) {
-      for (const levels of [0, 100]) {
-        const [result] = simulate([gray], { ...DEFAULTS, film, levels });
-        const spread = Math.max(...result!) - Math.min(...result!);
-        expect(spread, `${film} levels ${levels}`).toBeLessThan(0.025);
-        expect(Math.abs(result![1] - encodeSrgb(0.184)), `${film} levels ${levels}`).toBeLessThan(
-          0.03,
-        );
-      }
+  it.each(FILMS)("keeps middle gray neutral and in place on $name", ({ id }) => {
+    for (const levels of [0, 100]) {
+      const [result] = simulate([gray], { ...DEFAULTS, film: id, levels });
+      const spread = Math.max(...result!) - Math.min(...result!);
+      expect(spread, `levels ${levels}`).toBeLessThan(0.025);
+      expect(Math.abs(result![1] - encodeSrgb(0.184)), `levels ${levels}`).toBeLessThan(0.03);
     }
   });
 
@@ -167,14 +163,15 @@ describe("film model behaviour", () => {
     }
   });
 
-  it("never makes a lighter gray darker, also with the strongest couplers and development", () => {
-    const ramp = Array.from({ length: 40 }, (_, i): Vec3 => {
-      const value = 0.002 * 1.17 ** i;
+  it.each(FILMS)(
+    "never makes a lighter gray darker on $name, also with the strongest settings",
+    ({ id }) => {
+      const ramp = Array.from({ length: 40 }, (_, i): Vec3 => {
+        const value = 0.002 * 1.17 ** i;
 
-      return [value, value, value];
-    });
+        return [value, value, value];
+      });
 
-    for (const { id } of FILMS) {
       const settings = {
         ...DEFAULTS,
         film: id,
@@ -186,8 +183,8 @@ describe("film model behaviour", () => {
       for (let i = 1; i < light.length; i++) {
         expect(light[i]! - light[i - 1]!, `${id} step ${i}`).toBeGreaterThan(-0.004);
       }
-    }
-  });
+    },
+  );
 
   it("gives Velvia 50 the strong leaves and skies of Velvia 100", () => {
     const { toLms, toLab } = oklabMatrices();

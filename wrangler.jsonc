@@ -1,7 +1,8 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "filmsim",
+  "name": "filmlab",
   "compatibility_date": "2026-10-01",
+  "routes": [{ "pattern": "filmlab.risanb.com", "custom_domain": true }],
   // Static files only: Cloudflare serves them for free, and there is no server code.
   "assets": {
     "directory": "./dist",

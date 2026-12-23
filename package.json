@@ -1,5 +1,5 @@
 {
-  "name": "filmsim",
+  "name": "filmlab",
   "version": "1.0.0",
   "private": true,
   "description": "Film stock simulation that runs entirely in the browser",

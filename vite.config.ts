@@ -8,7 +8,7 @@ import { defineConfig } from "vitest/config";
  * licenses/, for code inside the WebAssembly files whose licence does not come with the package.
  */
 const PARTS: [name: string, folder: string, files: string[], inside?: string[]][] = [
-  ["Filmsim", ".", ["LICENSE", "public/stocks/LICENSE.txt"]],
+  ["Film Lab", ".", ["LICENSE", "public/stocks/LICENSE.txt"]],
   ["Vue", "node_modules/vue", ["LICENSE"]],
   ["Archivo font", "node_modules/@fontsource-variable/archivo", ["LICENSE"]],
   [

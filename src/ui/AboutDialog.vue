@@ -9,12 +9,12 @@ defineExpose({ open: () => dialog.value!.showModal() });
 
 <template>
   <dialog ref="dialog" aria-labelledby="about-title">
-    <h2 id="about-title">About Filmsim</h2>
+    <h2 id="about-title">About Film Lab</h2>
     <p>
-      Filmsim does not use filters or preset colour tables. It calculates what film does with light:
-      how each layer reacts to colour, how the dyes form, how the negative is printed on paper, and
-      how the print is scanned. The numbers come from the data sheets that Kodak and Fujifilm
-      publish.
+      Film Lab does not use filters or preset colour tables. It calculates what film does with
+      light: how each layer reacts to colour, how the dyes form, how the negative is printed on
+      paper, and how the print is scanned. The numbers come from the data sheets that Kodak and
+      Fujifilm publish.
     </p>
     <h3>Your photos stay with you</h3>
     <p>Everything runs in your browser. No photo is ever uploaded, and there is no tracking.</p>
@@ -35,7 +35,7 @@ defineExpose({ open: () => dialog.value!.showModal() });
         >spektrafilm by Andrea Volpato</a
       >
       (code GPL-3.0, data CC BY-SA 4.0). Changes: rewritten for the browser, added Velvia 50 and
-      CineStill 800T, grain set per film. Filmsim is free software under GPL-3.0, and its film data
+      CineStill 800T, grain set per film. Film Lab is free software under GPL-3.0, and its film data
       is CC BY-SA 4.0. RAW decoding by LibRaw, HEIC decoding by libheif. The sample photos are in
       the public domain (CC0).
       <a href="/licenses.txt" target="_blank">All licences</a
@@ -44,8 +44,8 @@ defineExpose({ open: () => dialog.value!.showModal() });
       >.
     </p>
     <p class="small">
-      Film names are trademarks of their owners and only say which film is simulated. Filmsim is not
-      connected to Kodak, Fujifilm or CineStill.
+      Film names are trademarks of their owners and only say which film is simulated. Film Lab is
+      not connected to Kodak, Fujifilm or CineStill.
     </p>
     <form method="dialog"><button class="button">Close</button></form>
   </dialog>

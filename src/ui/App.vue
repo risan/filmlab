@@ -119,7 +119,7 @@ onBeforeUnmount(() => {
 <template>
   <div class="app" :style="{ '--film': filmCard(settings.film).color }">
     <header>
-      <h1>Filmsim</h1>
+      <h1>Film Lab</h1>
       <button type="button" class="about" @click="aboutDialog!.open()">About</button>
       <span class="space"></span>
       <button type="button" class="button undo" :disabled="!canUndo" @click="undo">Undo</button>

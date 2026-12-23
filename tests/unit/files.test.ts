@@ -241,7 +241,7 @@ describe("saving a batch", () => {
 
     expect(names).toEqual(["a.jpg", "A (2).jpg", "a (3).jpg", "b.jpg"]);
     const parts = batch.finish();
-    expect(parts.map((part) => part.name)).toEqual(["filmsim-1.zip", "filmsim-2.zip"]);
+    expect(parts.map((part) => part.name)).toEqual(["filmlab-1.zip", "filmlab-2.zip"]);
     const contents = await Promise.all(parts.map(async ({ blob }) => blob.text()));
     expect(contents[0]).toContain("A (2).jpg");
     expect(contents[1]).toContain("b.jpg");

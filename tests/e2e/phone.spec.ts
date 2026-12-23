@@ -69,7 +69,7 @@ test("shares finished photos, and drops them when the choices change", async ({ 
     page.waitForEvent("download"),
     page.getByRole("button", { name: "Download", exact: true }).click(),
   ]);
-  expect(download.suggestedFilename()).toBe("filmsim.zip");
+  expect(download.suggestedFilename()).toBe("filmlab.zip");
   await page.getByRole("button", { name: "This photo", exact: true }).click();
   await expect(page.getByRole("button", { name: "Share or save to Photos" })).toBeHidden();
   await expect(page.getByRole("button", { name: "Save photo" })).toBeVisible();

@@ -1,4 +1,4 @@
-# Filmsim
+# Film Lab
 
 Turns phone photos into film photos, in the browser. It simulates what film does with light, using the
 numbers that Kodak and Fujifilm publish. No photo ever leaves the device.
