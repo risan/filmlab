@@ -10,19 +10,9 @@ import {
 import { FORMATS, type Settings } from "../settings";
 import { filmInfo, TC_SIZE } from "../stocks";
 import type { FilmInfo, Tables, Vec3 } from "../types";
-import { Context, kernelRadius, Program, type Target, type TargetFormat } from "./context";
+import { Context, Program, type Target, type TargetFormat } from "./context";
 import type { PhotoLook, PhotoTexture } from "./photo";
-import {
-  BLUR,
-  EXPOSE,
-  FINISH,
-  HALVE,
-  INHIBIT,
-  MAX_BLUR_RADIUS,
-  PRESENT,
-  SPREAD_ACROSS,
-  SPREAD_DOWN,
-} from "./shaders";
+import { BLUR, BLUR_RADIUS, EXPOSE, FINISH, HALVE, INHIBIT, PRESENT, SPREAD } from "./shaders";
 
 /** The photo at the size it is drawn, and the part of it that is needed. */
 export interface View {
@@ -54,12 +44,20 @@ export interface TableTextures {
 export type SplitMode = { kind: "single"; split: number } | { kind: "beside" };
 
 const HALATION_MAP_LIMIT = 1024;
+/** A bell curve reaches this many sigmas. The rest is too weak to see. */
+const REACH = 3;
+/** Pictures are made this much smaller at most. */
+const SMALLEST_SCALE = 1 / 16;
+/** Blurs that are narrower than this, in pixels, are left out. */
+const NARROWEST = 0.1;
+/** Pixels of the halation map per sigma of its blur. With fewer, small lamps lose their glow. */
+const HALATION_DETAIL = 2;
 
 /**
  * Light spread inside the emulsion, in micrometres: a sharp core plus a long tail, written as two bell curves
  * with the same total width.
  */
-const SPREAD = {
+const EMULSION = {
   narrow: [7.3, 7.3, 6.8] as Vec3,
   wide: [23.4, 24.4, 22.9] as Vec3,
   wideShare: [0.294, 0.245, 0.252] as Vec3,
@@ -77,15 +75,6 @@ interface Physical {
   pixel: number;
 }
 
-interface ExposeInput {
-  photo: PhotoTexture;
-  look: PhotoLook;
-  frameWidth: number;
-  frameHeight: number;
-  x: number;
-  y: number;
-}
-
 /** Owns the GPU programs. Every picture is drawn through a Pipeline. */
 export class Renderer {
   readonly context: Context;
@@ -96,10 +85,9 @@ export class Renderer {
     const { gl } = this.context;
     this.programs = {
       expose: new Program(gl, EXPOSE),
-      spreadAcross: new Program(gl, SPREAD_ACROSS),
-      spreadDown: new Program(gl, SPREAD_DOWN),
       blur: new Program(gl, BLUR),
       halve: new Program(gl, HALVE),
+      spread: new Program(gl, SPREAD),
       inhibit: new Program(gl, INHIBIT),
       finish: new Program(gl, FINISH),
       present: new Program(gl, PRESENT),
@@ -114,7 +102,12 @@ export class Renderer {
     return this.context.create(
       () => ({
         tables,
-        exposure: this.context.halfTable(TC_SIZE, tables.exposure),
+        exposure: this.context.pixels(
+          tables.exposure,
+          TC_SIZE,
+          { x: 0, y: 0, width: TC_SIZE, height: TC_SIZE },
+          false,
+        ),
         curves: this.context.table(CURVE_SIZE, 3, tables.curves),
         lut: this.context.cube(tables.lutSize, tables.lut),
       }),
@@ -159,29 +152,29 @@ export class Renderer {
       .matrix("uToSrgb", multiply(XYZ_TO_SRGB, RGB_TO_XYZ[look.space]));
   }
 
+  /** Turns `photo`, all of the shot or a part of it, into the exposure of the film layers. */
   expose(
     target: Target,
-    width: number,
-    height: number,
-    input: ExposeInput,
+    view: View,
+    { look }: Shot,
+    photo: PhotoTexture,
     textures: TableTextures,
     settings: Settings,
   ): void {
-    const { gl } = this.context;
     const film = filmInfo(settings.film);
     const gain = layerExposure(settings, textures.tables.grayOffsetEv).map((ev) => 2 ** ev);
     this.context.attach([target]);
-    gl.viewport(0, 0, width, height);
+    this.context.gl.viewport(0, 0, view.width, view.height);
     const program = this.programs.expose.use();
-    this.setPhoto(program, input.photo, input.look, input.frameWidth, input.frameHeight);
+    this.setPhoto(program, photo, look, view.frameWidth, view.frameHeight);
     program
       .texture("uExposure", textures.exposure)
-      .float("uOrigin", input.x, input.y)
-      .matrix("uToXyz", sceneMatrix(input.look.space, film, settings))
+      .float("uOrigin", view.x, view.y)
+      .matrix("uToXyz", sceneMatrix(look.space, film, settings))
       .float("uGain", ...gain)
       .float("uFlatten", settings.flatten / 100)
       .float("uLights", settings.lights + filmTraits(film).lights)
-      .float("uClip", input.look.clip)
+      .float("uClip", look.clip)
       .draw();
   }
 
@@ -224,55 +217,71 @@ export class Renderer {
   }
 }
 
-type Working = Record<"light" | "spread" | "first" | "second", Target>;
+type Size = Pick<View, "width" | "height">;
+type Frame = Pick<View, "frameWidth" | "frameHeight">;
+
+/**
+ * A picture in the corner of a texture. Strongly blurred ones are kept at a smaller size. Their pixels always
+ * lie on the same grid over the whole photo, so a picture stays the same when another part of it is drawn.
+ */
+interface Picture extends Size {
+  target: Target;
+  /** 1 for full size, 0.5 for half and so on. */
+  scale: number;
+  /** Place of the first pixel in the whole photo, counted in pixels of this scale. */
+  x: number;
+  y: number;
+}
 
 /** Runs the steps of the film simulation and keeps the results, so a change only repeats what it affects. */
 export class Pipeline {
-  /**
-   * Working memory. Each picture is used twice: `first` and `second` hold the sideways blur and later the
-   * exposure and the inhibition; `light` is free again once its light has spread.
-   */
-  private targets?: Working;
-  private halation?: { key: string; map: Target };
+  /** Four pictures of working memory. One holds `light`; the other steps share the rest. */
+  private targets: Target[] = [];
   private output?: Target;
-  private lightKey = "";
-  private inhibitKey = "";
+  private outputKey = "";
+  /** Exposure of the layers after light has spread in the emulsion. */
+  private light?: { key: string; target: Target };
+  private developed?: { key: string; exposure: Target; inhibition: Picture };
+  private halation?: { key: string; map: Target };
   /** Everything above and all temporary pictures, so nothing is left behind when a step fails. */
   private readonly owned = new Set<Target>();
 
   constructor(
     private readonly renderer: Renderer,
-    private readonly outputFormat: "byte" | "half" = "byte",
+    private readonly outputFormat: TargetFormat = "byte",
   ) {}
 
   dispose(): void {
-    this.dropTargets();
     this.free(...this.owned);
     this.halation = undefined;
     this.output = undefined;
   }
 
-  private target(width: number, height: number, format: TargetFormat): Target {
+  private target({ width, height }: Size, format: TargetFormat = "half"): Target {
     const target = this.renderer.context.target(width, height, format);
     this.owned.add(target);
 
     return target;
   }
 
-  private free(...targets: (Target | undefined)[]): void {
+  private free(...targets: Target[]): void {
     for (const target of targets) {
-      if (target) {
-        this.owned.delete(target);
-        this.renderer.context.delete(target.texture);
-      }
+      this.owned.delete(target);
+      this.renderer.context.delete(target.texture);
     }
   }
 
-  private dropTargets(): void {
-    this.free(...Object.values(this.targets ?? {}));
-    this.targets = undefined;
-    this.lightKey = "";
-    this.inhibitKey = "";
+  private allocate(size: Size): void {
+    this.free(...this.targets, ...(this.output ? [this.output] : []));
+    this.light = undefined;
+    this.developed = undefined;
+    this.outputKey = "";
+    this.output = this.target(size, this.outputFormat);
+    this.targets = [];
+
+    for (let i = 0; i < 4; i++) {
+      this.targets.push(this.target(size));
+    }
   }
 
   /**
@@ -284,7 +293,7 @@ export class Pipeline {
     textures: TableTextures,
     settings: Settings,
     view: View,
-    capacity = { width: view.width, height: view.height },
+    capacity: Size = view,
   ): Target {
     try {
       return this.run(shot, textures, settings, view, capacity);
@@ -299,34 +308,15 @@ export class Pipeline {
     textures: TableTextures,
     settings: Settings,
     view: View,
-    capacity: { width: number; height: number },
+    capacity: Size,
   ): Target {
-    const { context, programs } = this.renderer;
-    const { gl } = context;
-    const { width, height } = view;
     const film = filmInfo(settings.film);
-    const pixel =
-      (FORMATS[settings.format]!.width * 1000) / Math.max(view.frameWidth, view.frameHeight);
-    const physical: Physical = { film, pixel };
+    const physical: Physical = { film, pixel: pixelSize(settings, view) };
 
-    if (
-      !this.output ||
-      !this.targets ||
-      this.output.width !== capacity.width ||
-      this.output.height !== capacity.height
-    ) {
-      this.free(this.output);
-      this.dropTargets();
-      const half = () => this.target(capacity.width, capacity.height, "half");
-      this.output = this.target(capacity.width, capacity.height, this.outputFormat);
-      this.targets = { light: half(), spread: half(), first: half(), second: half() };
+    if (this.output?.width !== capacity.width || this.output.height !== capacity.height) {
+      this.allocate(capacity);
     }
 
-    const { targets } = this;
-
-    const place = [shot.id, view.frameWidth, view.frameHeight, view.x, view.y, width, height].join(
-      "|",
-    );
     const exposureKey = [
       shot.id,
       settings.film,
@@ -337,15 +327,25 @@ export class Pipeline {
       settings.format,
       ...layerExposure(settings, textures.tables.grayOffsetEv),
     ].join("|");
-    const lightKey = [place, exposureKey, settings.softness].join("|");
-    const lightChanged = lightKey !== this.lightKey;
+    const lightKey = [
+      exposureKey,
+      view.frameWidth,
+      view.frameHeight,
+      view.x,
+      view.y,
+      view.width,
+      view.height,
+      settings.softness,
+    ].join("|");
 
-    if (lightChanged) {
-      this.drawLight(targets, shot, textures, settings, view, physical);
-      this.lightKey = lightKey;
+    if (lightKey !== this.light?.key) {
+      this.light = {
+        key: lightKey,
+        target: this.drawLight(shot, textures, settings, view, physical),
+      };
     }
 
-    const inhibitKey = [
+    const developKey = [
       lightKey,
       settings.halation,
       settings.halationSize,
@@ -356,22 +356,56 @@ export class Pipeline {
       film.type === "positive" ? settings.contrast : 0,
     ].join("|");
 
-    if (inhibitKey !== this.inhibitKey) {
-      this.drawInhibition(targets, shot, textures, settings, view, physical, exposureKey);
-      this.inhibitKey = inhibitKey;
+    if (developKey !== this.developed?.key) {
+      this.developed = {
+        key: developKey,
+        ...this.develop(this.light.target, shot, textures, settings, view, physical, exposureKey),
+      };
     }
 
+    const outputKey = [
+      developKey,
+      textures.tables.key,
+      settings.grain,
+      settings.grainSize,
+      settings.grainColor,
+      settings.strength,
+      shot.seed,
+    ].join("|");
+
+    if (outputKey !== this.outputKey) {
+      this.finish(this.output!, this.developed, shot, textures, settings, view, physical);
+      this.outputKey = outputKey;
+    }
+
+    // The caller may read the pixels, also when nothing had to be drawn.
+    this.renderer.context.attach([this.output!]);
+
+    return this.output!;
+  }
+
+  private finish(
+    output: Target,
+    { exposure, inhibition }: { exposure: Target; inhibition: Picture },
+    shot: Shot,
+    textures: TableTextures,
+    settings: Settings,
+    view: View,
+    { film, pixel }: Physical,
+  ): void {
+    const { context, programs } = this.renderer;
+    const { gl } = context;
     const spread = Math.max(0.1, (GRAIN_WIDTH * settings.grainSize) / 100 / pixel);
     const cell = Math.max(1, spread);
     const area = (cell * pixel) ** 2;
-    context.attach([this.output]);
-    gl.viewport(0, 0, width, height);
-    const finish = programs.finish.use();
-    this.renderer.setPhoto(finish, shot.photo, shot.look, view.frameWidth, view.frameHeight);
-    finish
+    context.attach([output]);
+    gl.viewport(0, 0, view.width, view.height);
+    const program = programs.finish.use();
+    this.renderer.setPhoto(program, shot.photo, shot.look, view.frameWidth, view.frameHeight);
+    setPicture(program, "uInhibition", inhibition, view);
+    program
       .texture("uCurves", textures.curves)
-      .texture("uLogExposure", targets.first.texture)
-      .texture("uInhibition", targets.second.texture)
+      .texture("uLogExposure", exposure.texture)
       .texture("uLut", textures.lut, gl.TEXTURE_3D)
       .float("uOrigin", view.x, view.y)
       .float("uDensityMax", ...textures.tables.densityMax.map((value) => value / DENSITY_HEADROOM))
@@ -381,104 +415,138 @@ export class Pipeline {
       .float("uGrainColor", settings.grainColor / 100)
       .float("uGrainCell", cell)
       .float("uGrainSpread", spread / cell)
+      .int("uGrainReach", Math.min(2, Math.floor((spread / cell) * REACH)))
       .seed("uSeed", shot.seed)
       .float("uStrength", settings.strength / 100)
       .float("uDither", this.outputFormat === "byte" ? 1 : 0)
       .draw();
-
-    return this.output;
   }
 
   private drawLight(
-    targets: Working,
     shot: Shot,
     textures: TableTextures,
     settings: Settings,
     view: View,
     { pixel }: Physical,
-  ): void {
-    this.renderer.expose(
-      targets.light,
-      view.width,
-      view.height,
-      { ...view, photo: shot.photo, look: shot.look },
-      textures,
-      settings,
-    );
-    // Negative softness sharpens against the normal amount of spread.
-    const scale = (settings.softness < 0 ? 1 : settings.softness / 100) / pixel;
-    this.spread(
-      {
-        input: targets.light,
-        output: targets.spread,
-        first: targets.first,
-        second: targets.second,
-      },
-      view,
-      SPREAD.narrow.map((value) => value * scale) as Vec3,
-      SPREAD.wide.map((value) => value * scale) as Vec3,
-      SPREAD.wideShare,
+  ): Target {
+    const [target, ...free] = this.targets as [Target, Target, Target, Target];
+    this.renderer.expose(target, view, shot, shot.photo, textures, settings);
+    const { narrow, wide } = emulsionBlur(settings, pixel);
+
+    return this.spread(
+      { ...view, target, scale: 1 },
+      free,
+      narrow,
+      wide,
+      EMULSION.wideShare,
       Math.max(0, -settings.softness / 100),
     );
   }
 
+  /** Spreads light as a narrow and a wide bell curve. Draws into one of the `free` textures and returns it. */
   private spread(
-    { input, output, first, second }: Record<"input" | "output" | "first" | "second", Target>,
-    size: { width: number; height: number },
-    narrowSigma: Vec3,
-    wideSigma: Vec3,
+    light: Picture,
+    free: [Target, Target, Target],
+    narrowSigmas: Vec3,
+    wideSigmas: Vec3,
     wideShare: Vec3,
     sharpen: number,
-  ): void {
+  ): Target {
     const { context, programs } = this.renderer;
     const { gl } = context;
-    const radius = kernelRadius(wideSigma, MAX_BLUR_RADIUS);
-    const narrowKernel = blurKernel(narrowSigma, radius);
-    const wideKernel = blurKernel(wideSigma, radius);
-    gl.viewport(0, 0, size.width, size.height);
-    context.attach([first, second]);
-    programs.spreadAcross
-      .use()
-      .texture("uInput", input.texture)
-      .int("uSize", size.width, size.height)
-      .int("uRadius", radius)
-      .vectors("uNarrow", narrowKernel)
-      .vectors("uWide", wideKernel)
-      .draw();
+    const narrow = this.blur(light, free[0], free[1], narrowSigmas);
+    const [first, second] = free.filter((target) => target !== narrow.target) as [Target, Target];
+    const wide = this.blur(narrow, first, second, missingBlur(narrowSigmas, wideSigmas));
+    const output = free.find((target) => target !== narrow.target && target !== wide.target)!;
     context.attach([output]);
-    programs.spreadDown
-      .use()
-      .texture("uInput", first.texture)
-      .texture("uInputWide", second.texture)
-      .texture("uSharp", input.texture)
-      .int("uSize", size.width, size.height)
-      .int("uRadius", radius)
-      .vectors("uNarrow", narrowKernel)
-      .vectors("uWide", wideKernel)
+    gl.viewport(0, 0, light.width, light.height);
+    const program = programs.spread.use().texture("uInput", light.target.texture);
+    setPicture(program, "uNarrow", narrow, light);
+    setPicture(program, "uWide", wide, light);
+    program
       .float("uWideShare", ...wideShare)
       .float("uSharpen", sharpen)
       .draw();
+
+    return output;
   }
 
-  private drawInhibition(
-    targets: Working,
+  /** Draws into the two free textures by turns, and returns the last result. `sigmas` are in full-size pixels. */
+  private blur(input: Picture, free: Target, next: Target, sigmas: Vec3): Picture {
+    const { context, programs } = this.renderer;
+    const { gl } = context;
+    const { scale, radius } = blurPlan(sigmas, input.scale);
+    let result = input;
+    const draw = (program: Program, area: Omit<Picture, "target">) => {
+      context.attach([free]);
+      gl.viewport(0, 0, area.width, area.height);
+      program.draw();
+      result = { ...area, target: free };
+      [free, next] = [next, free];
+    };
+
+    if (radius === 0) {
+      return input;
+    }
+
+    while (result.scale > scale) {
+      const { x, y, width, height } = result;
+      const left = Math.floor(x / 2);
+      const top = Math.floor(y / 2);
+      const program = programs.halve.use();
+      setPicture(program, "uInput", result, { x: left, y: top, scale: result.scale / 2 });
+      draw(program, {
+        x: left,
+        y: top,
+        width: Math.ceil((x + width) / 2) - left,
+        height: Math.ceil((y + height) / 2) - top,
+        scale: result.scale / 2,
+      });
+    }
+
+    const kernel = blurKernel(sigmas.map((sigma) => sigma * scale) as Vec3, radius);
+
+    for (const direction of [
+      [1, 0],
+      [0, 1],
+    ]) {
+      const program = programs.blur
+        .use()
+        .texture("uInput", result.target.texture)
+        .int("uSize", result.width, result.height)
+        .int("uDirection", ...direction)
+        .int("uRadius", radius)
+        .vectors("uKernel", kernel);
+      draw(program, result);
+    }
+
+    return result;
+  }
+
+  /** Adds halation, and finds how much the developed layers hold back each other. */
+  private develop(
+    light: Target,
     shot: Shot,
     textures: TableTextures,
     settings: Settings,
     view: View,
-    physical: Physical,
+    { film, pixel }: Physical,
     exposureKey: string,
-  ): void {
+  ): { exposure: Target; inhibition: Picture } {
     const { context, programs } = this.renderer;
-    const { gl } = context;
-    const { film, pixel } = physical;
-    const halation = this.halationMap(shot, textures, settings, view, physical, exposureKey);
-    const amounts = halationAmounts(film, settings);
-    context.attach([targets.first, targets.second]);
-    gl.viewport(0, 0, view.width, view.height);
-    const program = programs.inhibit
+    const halation = this.halationMap(shot, textures, settings, view, film, exposureKey);
+    const [exposure, target, free] = this.targets.filter((item) => item !== light) as [
+      Target,
+      Target,
+      Target,
+    ];
+    context.attach([exposure, target]);
+    context.gl.viewport(0, 0, view.width, view.height);
+    // Rows give and columns receive, so the shader needs the transposed matrix.
+    const m = textures.tables.couplers;
+    programs.inhibit
       .use()
-      .texture("uInput", targets.spread.texture)
+      .texture("uInput", light.texture)
       .texture("uHalation", halation.texture)
       .texture("uCurves", textures.curves)
       .float(
@@ -488,125 +556,157 @@ export class Pipeline {
         1 / view.frameWidth,
         1 / view.frameHeight,
       )
-      .float("uHalationAmount", ...amounts)
+      .float("uHalationAmount", ...halationAmounts(film, settings))
       .float("uDensityMax", ...textures.tables.densityMax.map((value) => value / DENSITY_HEADROOM))
-      .int("uPositive", film.type === "positive" ? 1 : 0);
-    // Rows give and columns receive, so the shader needs the transposed matrix.
-    const m = textures.tables.couplers;
-    program.matrix("uCouplers", [m[0], m[3], m[6], m[1], m[4], m[7], m[2], m[5], m[8]]).draw();
-
+      .int("uPositive", film.type === "positive" ? 1 : 0)
+      .matrix("uCouplers", [m[0], m[3], m[6], m[1], m[4], m[7], m[2], m[5], m[8]])
+      .draw();
     const sigma = settings.couplerRadius / pixel;
 
-    if (sigma < 0.2) {
-      return;
-    }
-
-    const radius = kernelRadius([sigma, sigma, sigma], MAX_BLUR_RADIUS);
-    const kernel = blurKernel([sigma, sigma, sigma], radius);
-
-    for (const [from, to, x, y] of [
-      [targets.second, targets.light, 1, 0],
-      [targets.light, targets.second, 0, 1],
-    ] as const) {
-      context.attach([to]);
-      programs.blur
-        .use()
-        .texture("uInput", from.texture)
-        .int("uSize", view.width, view.height)
-        .int("uRadius", radius)
-        .int("uDirection", x, y)
-        .vectors("uNarrow", kernel)
-        .draw();
-    }
+    return {
+      exposure,
+      inhibition: this.blur({ ...view, target, scale: 1 }, free, target, [sigma, sigma, sigma]),
+    };
   }
 
   private halationMap(
     shot: Shot,
     textures: TableTextures,
     settings: Settings,
-    view: View,
-    { film }: Physical,
+    { frameWidth, frameHeight }: View,
+    film: FilmInfo,
     exposureKey: string,
   ): Target {
-    const key = [
-      exposureKey,
-      settings.halationSize,
-      Math.min(HALATION_MAP_LIMIT, Math.max(view.frameWidth, view.frameHeight)),
-    ].join("|");
+    const frame = Math.max(frameWidth, frameHeight);
+    // Sigma as a share of the picture's long side.
+    const sigma =
+      (filmTraits(film).halationSigma * settings.halationSize) /
+      100 /
+      (FORMATS[settings.format]!.width * 1000);
+    const long = Math.round(
+      Math.min(HALATION_MAP_LIMIT, frame, Math.max(64, HALATION_DETAIL / sigma)),
+    );
+    const key = [exposureKey, settings.halationSize, long].join("|");
 
     if (this.halation?.key === key) {
       return this.halation.map;
     }
 
     const { context, programs } = this.renderer;
-    const { gl } = context;
-    const sigma = (filmTraits(film).halationSigma * settings.halationSize) / 100;
-    const frame = FORMATS[settings.format]!.width * 1000;
-    const long = Math.round(
-      Math.min(
-        HALATION_MAP_LIMIT,
-        Math.max(view.frameWidth, view.frameHeight),
-        Math.max(64, (frame / sigma) * 2),
-      ),
-    );
-    const ratio = long / Math.max(view.frameWidth, view.frameHeight);
-    const width = Math.max(1, Math.round(view.frameWidth * ratio));
-    const height = Math.max(1, Math.round(view.frameHeight * ratio));
-    const [large, small, first, second, map] = [2, 1, 1, 1, 1].map((n) =>
-      this.target(width * n, height * n, "half"),
-    ) as [Target, Target, Target, Target, Target];
-
-    this.renderer.expose(
-      large,
-      width * 2,
-      height * 2,
-      {
-        photo: shot.overview,
-        look: shot.look,
-        frameWidth: width * 2,
-        frameHeight: height * 2,
-        x: 0,
-        y: 0,
-      },
-      textures,
-      settings,
-    );
+    const size = {
+      width: Math.max(1, Math.round((frameWidth * long) / frame)),
+      height: Math.max(1, Math.round((frameHeight * long) / frame)),
+    };
+    const double = { width: size.width * 2, height: size.height * 2 };
+    const large = this.target(double);
+    const [small, ...free] = Array.from({ length: 4 }, () => this.target(size)) as [
+      Target,
+      Target,
+      Target,
+      Target,
+    ];
+    const whole = { x: 0, y: 0, frameWidth: double.width, frameHeight: double.height, ...double };
+    this.renderer.expose(large, whole, shot, shot.overview, textures, settings);
     context.attach([small]);
-    gl.viewport(0, 0, width, height);
-    programs.halve
-      .use()
-      .texture("uInput", large.texture)
-      .float("uTexel", 1 / width, 1 / height)
-      .draw();
-    const pixels = (sigma * long) / frame;
-    const sigmas = (scale: number) => [pixels * scale, pixels * scale, pixels * scale] as Vec3;
-    const share: Vec3 = [BOUNCE.wideShare, BOUNCE.wideShare, BOUNCE.wideShare];
-    this.spread(
-      { input: small, output: map, first, second },
-      { width, height },
-      sigmas(BOUNCE.narrow),
-      sigmas(BOUNCE.wide),
-      share,
+    context.gl.viewport(0, 0, size.width, size.height);
+    const start = { x: 0, y: 0 };
+    const halve = programs.halve.use();
+    setPicture(halve, "uInput", { ...start, ...double, target: large, scale: 2 }, start);
+    halve.draw();
+    const { narrow, wide, wideShare } = BOUNCE;
+    const same = (value: number): Vec3 => [value, value, value];
+    const map = this.spread(
+      { ...start, ...size, scale: 1, target: small },
+      free,
+      same(narrow * sigma * long),
+      same(wide * sigma * long),
+      same(wideShare),
       0,
     );
-    this.free(large, small, first, second, this.halation?.map);
+    this.free(
+      large,
+      small,
+      ...free.filter((target) => target !== map),
+      ...(this.halation ? [this.halation.map] : []),
+    );
     this.halation = { key, map };
 
     return map;
   }
 }
 
-/** Pixels around a tile that influence it. */
-export function tileMargin(settings: Settings, frameWidth: number, frameHeight: number): number {
-  const pixel = (FORMATS[settings.format]!.width * 1000) / Math.max(frameWidth, frameHeight);
-  const softness = settings.softness < 0 ? 1 : settings.softness / 100;
-  const spread = kernelRadius(
-    SPREAD.wide.map((value) => (value * softness) / pixel) as Vec3,
-    MAX_BLUR_RADIUS,
-  );
-  const coupler = settings.couplerRadius / pixel;
+/** Lets a shader read a picture while it draws something that starts at `x` and `y`. */
+function setPicture(
+  program: Program,
+  name: string,
+  picture: Picture,
+  { x, y, scale = 1 }: Pick<Picture, "x" | "y"> & { scale?: number },
+): void {
+  const step = picture.scale / scale;
+  program
+    .texture(name, picture.target.texture)
+    .float(`${name}Size`, picture.width, picture.height)
+    .float(`${name}Map`, step, x * step - picture.x, y * step - picture.y);
+}
 
-  return spread + kernelRadius([coupler, coupler, coupler], MAX_BLUR_RADIUS) + 1;
+/** Blurring twice adds up. This is what a narrow curve still needs to become the wide one. */
+function missingBlur(narrow: Vec3, wide: Vec3): Vec3 {
+  return wide.map((sigma, k) => Math.sqrt(sigma ** 2 - narrow[k]! ** 2)) as Vec3;
+}
+
+/** The scale at which a picture is blurred, and how many pixels of that scale the blur reaches. */
+function blurPlan(sigmas: Vec3, scale: number): { scale: number; radius: number } {
+  const widest = Math.max(...sigmas);
+
+  if (widest < NARROWEST) {
+    return { scale, radius: 0 };
+  }
+
+  while (widest * scale * REACH > BLUR_RADIUS && scale > SMALLEST_SCALE) {
+    scale /= 2;
+  }
+
+  return { scale, radius: Math.min(BLUR_RADIUS, Math.ceil(widest * scale * REACH)) };
+}
+
+/** How far away a pixel can be and still count, after one or more blurs in a row. */
+function blurReach(blurs: Vec3[]): number {
+  let scale = 1;
+  let reach = 0;
+
+  for (const sigmas of blurs) {
+    const plan = blurPlan(sigmas, scale);
+    scale = plan.scale;
+    reach += plan.radius / scale;
+  }
+
+  // Each pixel of a smaller picture stands for several, and reading between two of them adds one more.
+  return scale < 1 ? reach + 2 / scale : reach;
+}
+
+/** Light spread in the emulsion as sigmas in pixels: the narrow and the wide curve. */
+function emulsionBlur(settings: Settings, pixel: number): { narrow: Vec3; wide: Vec3 } {
+  // Negative softness sharpens against the normal amount of spread.
+  const scale = (settings.softness < 0 ? 1 : settings.softness / 100) / pixel;
+
+  return {
+    narrow: EMULSION.narrow.map((value) => value * scale) as Vec3,
+    wide: EMULSION.wide.map((value) => value * scale) as Vec3,
+  };
+}
+
+/** Size of one pixel on the film, in micrometres. */
+function pixelSize(settings: Settings, { frameWidth, frameHeight }: Frame): number {
+  return (FORMATS[settings.format]!.width * 1000) / Math.max(frameWidth, frameHeight);
+}
+
+/** Pixels around a tile that influence it. */
+export function tileMargin(settings: Settings, frame: Frame): number {
+  const pixel = pixelSize(settings, frame);
+  const { narrow, wide } = emulsionBlur(settings, pixel);
+  const sigma = settings.couplerRadius / pixel;
+
+  return blurReach([narrow, missingBlur(narrow, wide)]) + blurReach([[sigma, sigma, sigma]]);
 }
 
 export function halationAmounts(film: FilmInfo, settings: Settings): Vec3 {
@@ -620,7 +720,7 @@ export function halationAmounts(film: FilmInfo, settings: Settings): Vec3 {
 
 /** Share of a bell curve that falls on each pixel, for three channels. */
 export function blurKernel(sigmas: Vec3, radius: number): Float32Array {
-  const kernel = new Float32Array((MAX_BLUR_RADIUS + 1) * 3);
+  const kernel = new Float32Array((BLUR_RADIUS + 1) * 3);
 
   sigmas.forEach((sigma, channel) => {
     let total = 0;

@@ -17,7 +17,7 @@ numbers that Kodak and Fujifilm publish. No photo ever leaves the device.
 npm install
 npm run dev        # development server
 npm test           # unit tests, also compares colours with spektrafilm
-npm run test:e2e   # browser tests; needs `npm run build` first and `npx playwright install chromium` once
+npm run test:e2e   # browser tests; needs `npx playwright install chromium` once
 ```
 
 ## Publish it

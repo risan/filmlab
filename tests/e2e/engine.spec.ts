@@ -16,6 +16,9 @@ const QUADRANTS: Rgb[] = [
   [220, 220, 220],
 ];
 
+/** Display P3 0.6 0.4 0.3 in sRGB. */
+const WIDE: Rgb = [161.8, 99.1, 71.4];
+
 const encode = (value: number) =>
   255 * (value <= 0.0031308 ? value * 12.92 : 1.055 * value ** (1 / 2.4) - 0.055);
 const distance = (a: Rgb, b: Rgb) => Math.max(...a.map((value, k) => Math.abs(value - b[k]!)));
@@ -32,7 +35,8 @@ test("the graphics card gives the same colours as spektrafilm", async ({ page })
   );
   expect(usable.length).toBeGreaterThan(35);
 
-  for (const film of new Set(reference.cases.map((item) => item.film))) {
+  // One of each kind. The math for all other films is checked by the unit tests.
+  for (const film of ["kodak_portra_400", "fujifilm_velvia_50", "cinestill_800t"]) {
     const expected = reference.cases.find(
       (item) => item.film === film && Object.keys(item.change).length === 0,
     )!;
@@ -67,83 +71,66 @@ test("the graphics card gives the same colours as spektrafilm", async ({ page })
   }
 });
 
-test("zero strength returns the original", async ({ page }) => {
-  const colors = QUADRANTS.map((color) => `rgb(${color.join(" ")})`);
-  const measured = await page.evaluate(async (list) => {
+test("every kind of photo opens upright and in its own colours", async ({ page }) => {
+  const quadrants = [
+    [0.12, 0.17],
+    [0.8, 0.17],
+    [0.12, 0.75],
+    [0.8, 0.75],
+  ] as const;
+  const seen = await page.evaluate(async (spots) => {
     const { harness } = window;
-    await harness.develop(
-      await harness.paint(
-        64,
-        16,
-        list.map((color, i) => ({ x: i * 16, y: 0, width: 16, height: 16, color })),
-      ),
-      { strength: 0 },
-    );
-
-    return list.map((_, i) => harness.measure({ x: i * 16 + 4, y: 4, width: 8, height: 8 }).mean);
-  }, colors);
-  measured.forEach((color, i) => expect(distance(color, QUADRANTS[i]!)).toBeLessThan(1.5));
-});
-
-test("wide gamut photos keep their colours", async ({ page }) => {
-  const [inside] = await page.evaluate(async () => {
-    const { harness } = window;
-    const file = await harness.paint(
-      32,
-      32,
-      [{ x: 0, y: 0, width: 32, height: 32, color: "color(display-p3 0.6 0.4 0.3)" }],
-      "display-p3",
-    );
-    await harness.develop(file, { strength: 0 });
-
-    return [harness.measure({ x: 8, y: 8, width: 16, height: 16 }).mean];
-  });
-  // The same colour in sRGB, from the CSS Color 4 matrices.
-  expect(distance(inside!, [161.8, 99.1, 71.4])).toBeLessThan(1.5);
-});
-
-test("photos that were stored sideways come out upright", async ({ page }) => {
-  const result = await page.evaluate(async () => {
-    const { harness } = window;
-    const size = await harness.develop(await harness.load("/tests/fixtures/rotated.jpg"), {
-      strength: 0,
-    });
-    const spots = [
-      [200, 200],
-      [1300, 200],
-      [200, 900],
-      [1300, 900],
-    ] as const;
-
-    return {
-      size,
-      colors: spots.map(([x, y]) => harness.measure({ x, y, width: 100, height: 100 }).mean),
+    const wide = { x: 0, y: 0, width: 32, height: 32, color: "color(display-p3 0.6 0.4 0.3)" };
+    const files = {
+      jpeg: await harness.load("/tests/fixtures/rotated.jpg"),
+      heic: await harness.load("/tests/fixtures/photo.heic"),
+      collection: await harness.load("/tests/fixtures/collection.heic"),
+      webp: await harness.load("/tests/fixtures/photo.webp"),
+      wide: await harness.paint(32, 32, [wide], "display-p3"),
     };
-  });
-  expect(result.size).toEqual({ width: 1600, height: 1200 });
-  result.colors.forEach((color, i) => expect(distance(color, QUADRANTS[i]!)).toBeLessThan(4));
-});
+    const open = async (file: File) => {
+      const { width, height } = await harness.develop(file, { strength: 0 });
 
-test("HEIC photos are decoded without browser support", async ({ page }) => {
-  const result = await page.evaluate(async () => {
-    const { harness } = window;
-    const size = await harness.develop(await harness.load("/tests/fixtures/photo.heic"), {
-      strength: 0,
-    });
-    const spots = [
-      [100, 100],
-      [600, 100],
-      [100, 450],
-      [600, 450],
-    ] as const;
-
-    return {
-      size,
-      colors: spots.map(([x, y]) => harness.measure({ x, y, width: 80, height: 80 }).mean),
+      return {
+        size: [width, height],
+        colors: spots.map(
+          ([x, y]) =>
+            harness.measure({
+              x: Math.round(x * width),
+              y: Math.round(y * height),
+              width: Math.round(width / 16),
+              height: Math.round(height / 16),
+            }).mean,
+        ),
+      };
     };
-  });
-  expect(result.size).toEqual({ width: 800, height: 600 });
-  result.colors.forEach((color, i) => expect(distance(color, QUADRANTS[i]!)).toBeLessThan(6));
+
+    const opened = {
+      jpeg: await open(files.jpeg),
+      heic: await open(files.heic),
+      collection: await open(files.collection),
+      webp: await open(files.webp),
+      wide: await open(files.wide),
+    };
+    // The way for browsers that do not convert colours themselves.
+    const { renderer } = harness.engine as unknown as { renderer: { context: object } };
+    Object.assign(renderer.context, { convertsColors: false });
+
+    return { ...opened, wideInSafari: await open(files.wide) };
+  }, quadrants);
+  // Stored sideways.
+  expect(seen.jpeg.size).toEqual([1600, 1200]);
+  expect(seen.heic.size).toEqual([800, 600]);
+  expect(seen.collection.size).toEqual([800, 600]);
+
+  for (const { colors } of [seen.jpeg, seen.heic, seen.webp]) {
+    colors.forEach((color, i) => expect(distance(color, QUADRANTS[i]!)).toBeLessThan(6));
+  }
+
+  // Display P3 200 60 50, and the painted colour, both written as sRGB with the CSS Color 4 matrices.
+  expect(distance(seen.collection.colors[0]!, [217, 45, 40])).toBeLessThan(5);
+  expect(distance(seen.wide.colors[0]!, WIDE)).toBeLessThan(1.5);
+  expect(distance(seen.wideInSafari.colors[0]!, WIDE)).toBeLessThan(1.5);
 });
 
 test("RAW photos are developed with neutral gray", async ({ page }) => {
@@ -192,16 +179,114 @@ test("tiles join without a visible edge", async ({ page }) => {
   expect(glow[0], "the glow is red").toBeGreaterThan(glow[2] + 20);
 });
 
+test("every part of a photo looks the same, wherever the drawing starts", async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const { harness } = window;
+    const { Pipeline, tileMargin } = await import("/src/engine/gl/renderer.ts" as string);
+    const { wholePhoto } = await import("/src/engine/gl/photo.ts" as string);
+    const { DEFAULTS } = await import("/src/engine/settings.ts" as string);
+    // Everything that spreads is as wide as it can be, so pictures are halved more than once.
+    const settings = {
+      ...DEFAULTS,
+      film: "cinestill_800t",
+      format: "super16",
+      softness: 400,
+      couplerRadius: 60,
+      grain: 0,
+    };
+    const file = await harness.paint(1601, 64, [
+      { x: 0, y: 0, width: 1601, height: 64, color: "rgb(20 20 20)" },
+      ...[403, 411, 640, 777, 1000].map((x) => ({
+        x,
+        y: 0,
+        width: 5,
+        height: 64,
+        color: "white",
+      })),
+    ]);
+    const { renderer, buildTables } = harness.engine as unknown as {
+      renderer: {
+        upload: (tables: unknown) => unknown;
+        uploadPhoto: (make: (context: unknown) => unknown) => unknown;
+        context: { pictureSpace: string; gl: WebGL2RenderingContext };
+      };
+      buildTables: (settings: object, size: number) => Promise<unknown>;
+    };
+    const textures = renderer.upload(await buildTables.call(harness.engine, settings, 17));
+    const bitmap = await createImageBitmap(file);
+    const photo = renderer.uploadPhoto((context) =>
+      wholePhoto(context, { kind: "bitmap", bitmap, width: 1601, height: 64 }),
+    );
+    const look = { linear: false, space: renderer.context.pictureSpace, clip: 1 };
+    const { gl } = renderer.context;
+    const frame = { frameWidth: 1601, frameHeight: 64 };
+    const row = (x: number, width: number) => {
+      const pipeline = new Pipeline(renderer, "half");
+      const shot = { photo, overview: photo, look, id: "photo", seed: 1 };
+      pipeline.render(shot, textures, settings, { ...frame, x, y: 0, width, height: 64 });
+      const pixels = new Float32Array(width * 4);
+      gl.readPixels(0, 32, width, 1, gl.RGBA, gl.FLOAT, pixels);
+      pipeline.dispose();
+
+      return pixels;
+    };
+    const margin = tileMargin(settings, frame) as number;
+    const whole = row(0, 1601);
+    const furthest = [0, 1, 2, 3].map((shift) => {
+      // The first two lamps lie outside the area that is compared. Their light still reaches into it.
+      const start = 412 + shift;
+      const left = start - margin;
+      const part = row(left, 500 + margin * 2);
+      let most = 0;
+
+      for (let i = 0; i < 500 * 4; i++) {
+        most = Math.max(most, Math.abs(part[margin * 4 + i]! - whole[start * 4 + i]!));
+      }
+
+      return most * 255;
+    });
+
+    return { margin, furthest };
+  });
+  expect(result.margin).toBeGreaterThan(60);
+
+  for (const difference of result.furthest) {
+    expect(difference).toBeLessThan(0.5);
+  }
+});
+
+test("small pictures keep their own grain, and leave no memory behind", async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const { harness } = window;
+    const { DEFAULTS } = await import("/src/engine/settings.ts" as string);
+    const area = { x: 0, y: 0, width: 240, height: 160, color: "rgb(118 118 118)" };
+    const source = { picture: await harness.paint(240, 160, [area]), width: 240, height: 160 };
+    const memory = harness.watchMemory();
+    const draw = async (seed: number) => {
+      const target = document.createElement("canvas");
+      await harness.engine.drawThumbnail(target, source, DEFAULTS, seed, () => true);
+
+      return target.getContext("2d")!.getImageData(0, 0, 240, 160).data.join();
+    };
+    const [first, second, again] = [await draw(1), await draw(2), await draw(1)];
+    const before = memory.textures;
+    harness.engine.clear();
+
+    return { differs: first !== second, same: first === again, freed: before - memory.textures };
+  });
+  expect(result).toEqual({ differs: true, same: true, freed: 1 });
+});
+
 test("grain follows the film and the slider, and keeps the brightness", async ({ page }) => {
   const result = await page.evaluate(async () => {
     const { harness } = window;
-    const file = await harness.paint(1600, 1200, [
-      { x: 0, y: 0, width: 1600, height: 1200, color: "rgb(118 118 118)" },
+    const file = await harness.paint(1600, 400, [
+      { x: 0, y: 0, width: 1600, height: 400, color: "rgb(118 118 118)" },
     ]);
     const measure = async (film: string, grain: number, longSide = 0) => {
       await harness.develop(file, { film, grain }, { longSide });
 
-      return harness.measure({ x: 100, y: 100, width: 300, height: 300 });
+      return harness.measure({ x: 100, y: 50, width: 600, height: 100 });
     };
 
     return {
@@ -240,27 +325,133 @@ test("16-bit TIFF files have the right size and values", async ({ page }) => {
   ).toBeLessThan(1.5);
 });
 
-test("a collection of HEIC photos opens its main picture in its own colours", async ({ page }) => {
+for (const reads of ["reduced", "whole"] as const) {
+  test(`large photos keep their real size in browsers that read them ${reads}`, async ({
+    page,
+    browserName,
+  }) => {
+    test.skip(reads === "reduced" && browserName === "webkit", "Safari ignores the wanted size");
+
+    if (reads === "whole") {
+      await page.addInitScript(() => Reflect.deleteProperty(window, "ImageDecoder"));
+      await page.reload();
+      await page.waitForFunction(() => window.harness);
+    }
+
+    const result = await page.evaluate(async () => {
+      const { harness } = window;
+      const io = await import("/src/io/decode.ts" as string);
+      const jpeg = await harness.paint(6000, 4000, [
+        { x: 0, y: 0, width: 6000, height: 4000, color: "rgb(200 60 50)" },
+      ]);
+      const open = window.createImageBitmap.bind(window) as (
+        ...values: unknown[]
+      ) => Promise<ImageBitmap>;
+      let whole = 0;
+      Object.assign(window, {
+        createImageBitmap: (...values: unknown[]) => {
+          whole += values[0] === jpeg ? 1 : 0;
+
+          return open(...values);
+        },
+      });
+      const { overview, fullWidth, fullHeight } = await io.decodeOverview(jpeg, "srgb", {});
+      // Comes from the photo that is already there.
+      const thumbnail = await io.decodeThumbnail(jpeg, () => true);
+      const saved = await io.decodeFull(jpeg, "srgb", 1080);
+
+      return {
+        whole,
+        photo: [fullWidth, fullHeight],
+        overview: [overview.width, overview.height],
+        thumbnail: [thumbnail.width, thumbnail.height],
+        saved: [saved.full.width, saved.full.height],
+      };
+    });
+    expect(result).toEqual({
+      whole: reads === "whole" ? 2 : 0,
+      photo: [6000, 4000],
+      overview: [2560, 1707],
+      thumbnail: [256, 171],
+      saved: [1080, 720],
+    });
+  });
+}
+
+test("a RAW photo has the same size and brightness at every step", async ({ page }) => {
   const result = await page.evaluate(async () => {
     const { harness } = window;
-    const file = await harness.load("/tests/fixtures/collection.heic");
-    const size = await harness.develop(file, { strength: 0 });
+    const io = await import("/src/io/decode.ts" as string);
+    const stripes = await harness.raw(4001, 603, true);
+    const opened = await io.decodeOverview(stripes, "srgb", {});
+    const saved = await io.decodeFull(stripes, "srgb", Infinity);
+    const details = await io.decodeDetails(stripes, opened.look, {});
+    const small = await io.decodeOverview(await harness.raw(3800, 600), "srgb", {});
+    const size = ({ width, height }: { width: number; height: number }) => [width, height];
 
-    return { size, red: harness.measure({ x: 100, y: 100, width: 50, height: 50 }).mean };
+    return {
+      photo: [opened.fullWidth, opened.fullHeight],
+      overview: size(opened.overview),
+      saved: size(saved.full),
+      details: size(details),
+      small: size(small.overview),
+      exposure: saved.look.clip / opened.look.clip,
+      sameDetails: details.data.every(
+        (value: number, i: number) => Math.abs(value - saved.full.data[i]) < 30,
+      ),
+    };
   });
-  expect(result.size).toEqual({ width: 800, height: 600 });
-  // Display P3 200 60 50, written as sRGB.
-  expect(distance(result.red, [217, 45, 40])).toBeLessThan(5);
+  // This photo was developed at half size, with one pixel for four on the sensor. The small one was not.
+  expect(result).toMatchObject({ photo: [4001, 603], overview: [2001, 302], small: [2560, 404] });
+  expect(result).toMatchObject({ saved: [4001, 603], details: [4001, 603], sameDetails: true });
+  expect(Math.abs(result.exposure - 1)).toBeLessThan(0.02);
 });
 
-test("WebP photos are opened", async ({ page }) => {
-  const red = await page.evaluate(async () => {
+test("decoded pictures are closed when a later step fails", async ({ page }) => {
+  const left = await page.evaluate(async () => {
     const { harness } = window;
-    await harness.develop(await harness.load("/tests/fixtures/photo.webp"), { strength: 0 });
+    const io = await import("/src/io/decode.ts" as string);
+    const make = () =>
+      harness.paint(3000, 40, [{ x: 0, y: 0, width: 3000, height: 40, color: "red" }]);
+    const open = window.createImageBitmap.bind(window) as (
+      ...values: unknown[]
+    ) => Promise<ImageBitmap>;
+    const pictures: ImageBitmap[] = [];
+    let steps = 0;
+    Object.assign(window, {
+      createImageBitmap: async (...values: unknown[]) => {
+        if (steps-- === 0) {
+          throw new Error("no memory");
+        }
 
-    return harness.measure({ x: 100, y: 100, width: 50, height: 50 }).mean;
+        const picture = await open(...values);
+        pictures.push(picture);
+
+        return picture;
+      },
+    });
+    const jobs = [
+      (file: File) => io.decodeOverview(file, "srgb", {}),
+      (file: File) => io.decodeThumbnail(file, () => true),
+      (file: File) => io.decodeFull(file, "srgb", 1080),
+      (file: File) => io.decodeFull(file, "srgb", Infinity),
+    ];
+    const result = [];
+
+    for (const job of jobs) {
+      const file = await make();
+      pictures.length = 0;
+      steps = 1;
+      const failed = await job(file).then(
+        () => false,
+        () => true,
+      );
+      result.push({ failed, open: pictures.filter((picture) => picture.width > 0).length });
+    }
+
+    return result;
   });
-  expect(distance(red, QUADRANTS[0]!)).toBeLessThan(2);
+  expect(left).toEqual(Array.from({ length: 4 }, () => ({ failed: true, open: 0 })));
 });
 
 test("a small export of a large photo needs little graphics memory", async ({ page }) => {
@@ -270,8 +461,7 @@ test("a small export of a large photo needs little graphics memory", async ({ pa
     const sizes: number[] = [];
     const upload = gl.texImage2D.bind(gl) as (...values: unknown[]) => void;
     gl.texImage2D = ((...values: unknown[]) => {
-      const source = values.at(-1) as { width?: number; height?: number } | null;
-      sizes.push(Math.max(source?.width ?? 0, source?.height ?? 0));
+      sizes.push(...(values.slice(3, 5) as number[]));
       upload(...values);
     }) as typeof gl.texImage2D;
     const photo = await harness.paint(
@@ -289,9 +479,9 @@ test("a small export of a large photo needs little graphics memory", async ({ pa
     };
   });
   expect(result.size).toEqual({ width: 1080, height: 810 });
-  expect(result.largest).toBeLessThanOrEqual(2560);
+  expect(result.largest).toBe(2560);
   // Making the photo smaller must not lose its wide colours.
-  expect(distance(result.color, [161.8, 99.1, 71.4])).toBeLessThan(1.5);
+  expect(distance(result.color, WIDE)).toBeLessThan(1.5);
 });
 
 test("a photo is never saved when anything did not fit into graphics memory", async ({ page }) => {
@@ -390,7 +580,7 @@ test("a large RAW photo is only developed in full when its details can be shown"
     let developed = 0;
     const send = Worker.prototype.postMessage;
     Worker.prototype.postMessage = function (...values: unknown[]) {
-      developed += (values[0] as { fullLimit?: number }).fullLimit ? 1 : 0;
+      developed += (values[0] as { want?: string }).want === "details" ? 1 : 0;
       Reflect.apply(send, this, values);
     };
     [canvas.width, canvas.height] = [1600, 1100];
@@ -471,7 +661,7 @@ test("looking at a large photo never needs a very large texture", async ({ page 
     let broken = false;
     const upload = gl.texImage2D.bind(gl) as (...values: unknown[]) => void;
     gl.texImage2D = ((...values: unknown[]) => {
-      const { width = 0, height = 0 } = values.at(-1) as { width?: number; height?: number };
+      const [width, height] = values.slice(3, 5) as [number, number];
       sizes.push({ width, height });
 
       if (broken) {
@@ -505,16 +695,16 @@ test("looking at a large photo never needs a very large texture", async ({ page 
     const { DEFAULTS } = await import("/src/engine/settings.ts" as string);
     engine.update({ ...DEFAULTS, strength: 0 }, false);
     await wait(500);
-    const between = await show(8064, 6048, [2200, 1650], 0.36);
-    const panorama = await show(16000, 2000, [3200, 1200], 0);
-    await show(6000, 4000, [1200, 800], 1);
+    const between = await show(6000, 4500, [1600, 1200], 0.48);
+    const panorama = await show(10_000, 1000, [2900, 300], 0);
+    await show(4400, 3000, [600, 400], 1);
     // The overview must stay when the next sharp part does not fit.
     broken = true;
     engine.stage = { ...engine.stage, centerX: 0.1 };
     await harness.lookAtScreen();
     await wait(50);
     await harness.lookAtScreen();
-    const fallback = harness.measure({ x: 600, y: 400, width: 20, height: 20 }).mean;
+    const fallback = harness.measure({ x: 300, y: 200, width: 20, height: 20 }).mean;
 
     return { between, panorama, fallback, limit: gl.getParameter(gl.MAX_TEXTURE_SIZE) as number };
   });

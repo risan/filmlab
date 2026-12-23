@@ -1,7 +1,8 @@
 import { CURVE_SIZE, LOG_EXPOSURE_MAX, LOG_EXPOSURE_MIN, MIDDLE_GRAY } from "../film-model";
 import { TC_SIZE } from "../stocks";
 
-export const MAX_BLUR_RADIUS = 48;
+/** Wider blurs are done on a smaller picture. */
+export const BLUR_RADIUS = 12;
 
 const HEADER = `#version 300 es
 precision highp float;
@@ -81,94 +82,85 @@ void main() {
   color = vec4(min(layers * sum * uGain, 60000.0), 1.0);
 }`;
 
-const BLUR_INPUT = `
-uniform ivec2 uSize;
-uniform int uRadius;
-uniform vec3 uNarrow[${MAX_BLUR_RADIUS + 1}];
-
-ivec2 inside(ivec2 p) {
-  return clamp(p, ivec2(0), uSize - 1);
-}
-`;
-
-/** Light spreads as a narrow and a wide bell curve. Both are blurred sideways first, then up and down. */
-export const SPREAD_ACROSS = `${HEADER}${BLUR_INPUT}
+/** One direction of a bell curve, with its own width for each layer. */
+export const BLUR = `${HEADER}
 uniform sampler2D uInput;
-uniform vec3 uWide[${MAX_BLUR_RADIUS + 1}];
-layout(location = 0) out vec4 narrow;
-layout(location = 1) out vec4 wide;
-
-void main() {
-  ivec2 p = ivec2(gl_FragCoord.xy);
-  vec3 center = texelFetch(uInput, p, 0).rgb;
-  vec3 a = center * uNarrow[0];
-  vec3 b = center * uWide[0];
-
-  for (int i = 1; i <= uRadius; i++) {
-    vec3 pair = texelFetch(uInput, inside(p - ivec2(i, 0)), 0).rgb + texelFetch(uInput, inside(p + ivec2(i, 0)), 0).rgb;
-    a += pair * uNarrow[i];
-    b += pair * uWide[i];
-  }
-
-  narrow = vec4(a, 1.0);
-  wide = vec4(b, 1.0);
-}`;
-
-export const SPREAD_DOWN = `${HEADER}${BLUR_INPUT}
-uniform sampler2D uInput;
-uniform sampler2D uInputWide;
-uniform sampler2D uSharp;
-uniform vec3 uWide[${MAX_BLUR_RADIUS + 1}];
-uniform vec3 uWideShare;
-uniform float uSharpen;
-out vec4 color;
-
-void main() {
-  ivec2 p = ivec2(gl_FragCoord.xy);
-  vec3 a = texelFetch(uInput, p, 0).rgb * uNarrow[0];
-  vec3 b = texelFetch(uInputWide, p, 0).rgb * uWide[0];
-
-  for (int i = 1; i <= uRadius; i++) {
-    ivec2 up = inside(p - ivec2(0, i));
-    ivec2 down = inside(p + ivec2(0, i));
-    a += (texelFetch(uInput, up, 0).rgb + texelFetch(uInput, down, 0).rgb) * uNarrow[i];
-    b += (texelFetch(uInputWide, up, 0).rgb + texelFetch(uInputWide, down, 0).rgb) * uWide[i];
-  }
-
-  vec3 light = mix(a, b, uWideShare);
-
-  if (uSharpen > 0.0) {
-    vec3 sharp = texelFetch(uSharp, p, 0).rgb;
-    light = sharp * pow((sharp + 1e-3) / (light + 1e-3), vec3(uSharpen));
-  }
-
-  color = vec4(light, 1.0);
-}`;
-
-export const BLUR = `${HEADER}${BLUR_INPUT}
-uniform sampler2D uInput;
+uniform ivec2 uSize; // used part of the input
 uniform ivec2 uDirection;
+uniform int uRadius;
+uniform vec3 uKernel[${BLUR_RADIUS + 1}];
 out vec4 color;
+
+vec3 at(ivec2 p) {
+  return texelFetch(uInput, clamp(p, ivec2(0), uSize - 1), 0).rgb;
+}
 
 void main() {
   ivec2 p = ivec2(gl_FragCoord.xy);
-  vec3 sum = texelFetch(uInput, p, 0).rgb * uNarrow[0];
+  vec3 sum = at(p) * uKernel[0];
 
   for (int i = 1; i <= uRadius; i++) {
-    sum += (texelFetch(uInput, inside(p - uDirection * i), 0).rgb + texelFetch(uInput, inside(p + uDirection * i), 0).rgb) * uNarrow[i];
+    sum += (at(p - uDirection * i) + at(p + uDirection * i)) * uKernel[i];
   }
 
   color = vec4(sum, 1.0);
 }`;
 
-/** Averages 2x2 pixels by sampling between them. */
-export const HALVE = `${HEADER}
+/**
+ * Reads a picture that may be smaller than the one being drawn. Its size is the part of the texture in use. The
+ * map holds the scale from this drawing to the picture, and where the drawing starts in it.
+ */
+const SCALED = `
+vec3 scaledAt(sampler2D image, vec2 size, vec3 map) {
+  return texture(image, min(gl_FragCoord.xy * map.x + map.yz, size - 0.5) / vec2(textureSize(image, 0))).rgb;
+}
+`;
+
+export const COPY = `${HEADER}
 uniform sampler2D uInput;
-uniform vec2 uTexel;
 out vec4 color;
 
 void main() {
-  color = texture(uInput, gl_FragCoord.xy * uTexel);
+  color = vec4(texelFetch(uInput, ivec2(gl_FragCoord.xy), 0).rgb, 1.0);
+}`;
+
+/** Averages 2x2 pixels by sampling between them. */
+export const HALVE = `${HEADER}${SCALED}
+uniform sampler2D uInput;
+uniform vec2 uInputSize;
+uniform vec3 uInputMap;
+out vec4 color;
+
+void main() {
+  color = vec4(scaledAt(uInput, uInputSize, uInputMap), 1.0);
+}`;
+
+/** Puts the two bell curves of spread light together. */
+export const SPREAD = `${HEADER}${SCALED}
+uniform sampler2D uInput;
+uniform sampler2D uNarrow;
+uniform vec2 uNarrowSize;
+uniform vec3 uNarrowMap;
+uniform sampler2D uWide;
+uniform vec2 uWideSize;
+uniform vec3 uWideMap;
+uniform vec3 uWideShare;
+uniform float uSharpen;
+out vec4 color;
+
+void main() {
+  vec3 light = mix(
+    scaledAt(uNarrow, uNarrowSize, uNarrowMap),
+    scaledAt(uWide, uWideSize, uWideMap),
+    uWideShare
+  );
+
+  if (uSharpen > 0.0) {
+    vec3 sharp = texelFetch(uInput, ivec2(gl_FragCoord.xy), 0).rgb;
+    light = sharp * pow((sharp + 1e-3) / (light + 1e-3), vec3(uSharpen));
+  }
+
+  color = vec4(light, 1.0);
 }`;
 
 const CURVES = `
@@ -214,9 +206,11 @@ void main() {
 }`;
 
 /** Develops the film, adds grain, and looks up the printed and scanned colour. */
-export const FINISH = `${HEADER}${PHOTO}${CURVES}
+export const FINISH = `${HEADER}${PHOTO}${CURVES}${SCALED}
 uniform sampler2D uLogExposure;
 uniform sampler2D uInhibition;
+uniform vec2 uInhibitionSize;
+uniform vec3 uInhibitionMap;
 uniform sampler3D uLut;
 uniform vec2 uOrigin;
 uniform vec3 uDensityMax;
@@ -226,6 +220,7 @@ uniform float uGrain;
 uniform float uGrainColor;
 uniform float uGrainCell; // distance between grain samples, in pixels
 uniform float uGrainSpread; // width of one grain, in cells
+uniform int uGrainReach; // how many cells away a grain can still be seen
 uniform uint uSeed;
 uniform float uStrength;
 uniform float uDither;
@@ -255,8 +250,8 @@ vec3 grainAt(vec2 pixel) {
   vec3 sum = vec3(0.0);
   float total = 0.0;
 
-  for (int y = -2; y <= 2; y++) {
-    for (int x = -2; x <= 2; x++) {
+  for (int y = -uGrainReach; y <= uGrainReach; y++) {
+    for (int x = -uGrainReach; x <= uGrainReach; x++) {
       vec2 away = vec2(cell + ivec2(x, y)) + 0.5 - position;
       float weight = exp(-dot(away, away) / (2.0 * uGrainSpread * uGrainSpread));
       sum += weight * (random(cell + ivec2(x, y), uSeed) - 0.5);
@@ -273,7 +268,8 @@ vec3 grainAt(vec2 pixel) {
 void main() {
   ivec2 p = ivec2(gl_FragCoord.xy);
   vec2 pixel = gl_FragCoord.xy + uOrigin;
-  vec3 density = densityAt(texelFetch(uLogExposure, p, 0).rgb - texelFetch(uInhibition, p, 0).rgb, 1.0);
+  vec3 inhibition = scaledAt(uInhibition, uInhibitionSize, uInhibitionMap);
+  vec3 density = densityAt(texelFetch(uLogExposure, p, 0).rgb - inhibition, 1.0);
 
   if (uGrain > 0.0) {
     density += uGrain * curveAt(density / uDensityMax, 2.0) * grainAt(pixel);

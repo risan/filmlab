@@ -8,7 +8,8 @@ const args = ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignor
 
 export default defineConfig({
   testDir: "tests/e2e",
-  workers: 1,
+  workers: 2,
+  fullyParallel: true,
   timeout: 60_000,
   reporter: [["list"]],
   use: { launchOptions: { args }, trace: "retain-on-failure" },
@@ -25,16 +26,16 @@ export default defineConfig({
     },
     { name: "phone", testMatch: "phone.spec.ts", use: { ...devices["Pixel 7"], baseURL: APP } },
   ],
+  // Always own servers: one that is already running can belong to another copy of the project.
   webServer: [
     {
       command: "npx vite --port 5198 --strictPort --host ::1",
       url: `${HARNESS}/tests/e2e/harness.html`,
-      reuseExistingServer: true,
     },
     {
-      command: "npx vite preview --port 4198 --strictPort --host ::1",
+      // Builds first, so the tests never run against an old site.
+      command: "npx vite build && npx vite preview --port 4198 --strictPort --host ::1",
       url: APP,
-      reuseExistingServer: true,
     },
   ],
 });

@@ -36,7 +36,7 @@ export const DENSITY_HEADROOM = 1.06;
 const PRINT_STEPS = 2048;
 const PRINT_LOG_MIN = -4;
 const PRINT_LOG_MAX = 4;
-const TRANSMITTANCE_STEPS = 4096;
+const PAPER_STEPS = 4096;
 
 interface Traits {
   /** How strongly developed layers hold back their neighbours: rows give, columns receive. */
@@ -337,15 +337,6 @@ function contrastFactor(value: number): number {
   return 2 ** (value / 125);
 }
 
-/** No contrast setting can make the paper darker than this. */
-function paperMaximum(paper: PaperData): number {
-  const layers = [0, 1, 2].map((layer) =>
-    paper.amplitudes.subarray(layer * 3, layer * 3 + 3).reduce((sum, value) => sum + value, 0),
-  );
-
-  return Math.max(...layers) + 0.01;
-}
-
 /** Paper density over log exposure. Contrast turns the curve around middle gray, like a paper grade. */
 function printCurve(paper: PaperData, settings: Settings): Float32Array {
   const table = new Float32Array(PRINT_STEPS * 3);
@@ -373,45 +364,45 @@ function printCurve(paper: PaperData, settings: Settings): Float32Array {
   return table;
 }
 
-interface Transmittance {
-  /** Light passed per dye amount and wavelength, for each of the three dyes. */
-  tables: Float32Array[];
-  scale: number;
-}
-
-const transmittanceCache = new WeakMap<Float32Array, Transmittance>();
-
 /**
- * Powers of ten are the slow part of the print, so they are looked up. `top` must be the same on every call
- * for the same dyes, because the table is kept.
+ * Light that passes each of the three dyes, for `size` rising amounts and every wavelength. Powers of ten are
+ * the slow part of a print, so they are looked up.
  */
-function transmittance(dyes: Float32Array, top: number): Transmittance {
-  const known = transmittanceCache.get(dyes);
-
-  if (known) {
-    return known;
-  }
-
-  const scale = (TRANSMITTANCE_STEPS - 1) / top;
-  const tables = [0, 1, 2].map((dye) => {
-    const table = new Float32Array(TRANSMITTANCE_STEPS * WAVELENGTHS);
+function dyeTables(dyes: Float32Array, steps: Vec3, size: number): Float32Array[] {
+  return steps.map((step, dye) => {
+    const table = new Float32Array(size * WAVELENGTHS);
 
     for (let w = 0; w < WAVELENGTHS; w++) {
-      const step = 10 ** (-dyes[w * 3 + dye]! / scale);
-      let value = 1;
+      const factor = 10 ** (-dyes[w * 3 + dye]! * step);
+      let light = 1;
 
-      for (let i = 0; i < TRANSMITTANCE_STEPS; i++) {
-        table[i * WAVELENGTHS + w] = value;
-        value *= step;
+      for (let i = 0; i < size; i++) {
+        table[i * WAVELENGTHS + w] = light;
+        light *= factor;
       }
     }
 
     return table;
   });
-  const result = { tables, scale };
-  transmittanceCache.set(dyes, result);
+}
 
-  return result;
+const knownPapers = new WeakMap<PaperData, { tables: Float32Array[]; step: number }>();
+
+/** The tables of a paper stay the same for all films and settings, so they are only made once. */
+function paperTables(paper: PaperData): { tables: Float32Array[]; step: number } {
+  let known = knownPapers.get(paper);
+
+  if (!known) {
+    const layers = [0, 1, 2].map((layer) =>
+      paper.amplitudes.subarray(layer * 3, layer * 3 + 3).reduce((sum, value) => sum + value, 0),
+    );
+    // No contrast setting can make the paper darker than this.
+    const step = (Math.max(...layers) + 0.01) / (PAPER_STEPS - 1);
+    known = { tables: dyeTables(paper.dyes, [step, step, step], PAPER_STEPS), step };
+    knownPapers.set(paper, known);
+  }
+
+  return known;
 }
 
 /** Light of the enlarger behind its cyan, magenta and yellow filters, in Kodak CC units. */
@@ -475,22 +466,19 @@ class Viewer {
     return out;
   }
 
-  /** Same as xyz(), with table lookups. `top` is the largest dye amount that can occur. */
-  fast(top: number): (c: number, m: number, y: number, out: Float64Array) => void {
-    const { tables, scale } = transmittance(this.dyes, top);
+  /** Same as xyz(), for steps in the given tables instead of dye amounts. */
+  lookup(tables: Float32Array[]): (c: number, m: number, y: number, out: Float64Array) => void {
     const [cyan, magenta, yellow] = tables as [Float32Array, Float32Array, Float32Array];
-    const weights = this.weights;
+    const { weights } = this;
 
     return (c, m, y, out) => {
-      const ci = Math.round(c * scale) * WAVELENGTHS;
-      const mi = Math.round(m * scale) * WAVELENGTHS;
-      const yi = Math.round(y * scale) * WAVELENGTHS;
       let x = 0;
       let luminance = 0;
       let z = 0;
 
       for (let w = 0; w < WAVELENGTHS; w++) {
-        const light = cyan[ci + w]! * magenta[mi + w]! * yellow[yi + w]!;
+        const light =
+          cyan[c * WAVELENGTHS + w]! * magenta[m * WAVELENGTHS + w]! * yellow[y * WAVELENGTHS + w]!;
         x += light * weights[w * 3]!;
         luminance += light * weights[w * 3 + 1]!;
         z += light * weights[w * 3 + 2]!;
@@ -604,15 +592,15 @@ function slideLut(
   const target = levels.black + grayAt(0) * (levels.white - levels.black);
   const grayOffsetEv = solve(target, -3, 3, grayAt) + settings.brightness;
   const write = displayWriter(viewer, levels, settings);
-  const view = viewer.fast(Math.max(...top) * DENSITY_HEADROOM);
+  const steps = top.map((value) => (value * DENSITY_HEADROOM) / (size - 1)) as Vec3;
+  const view = viewer.lookup(dyeTables(film.dyes, steps, size));
   const lut = new Float32Array(size ** 3 * 4);
   const xyz = new Float64Array(3);
-  const steps = top.map((value) => (value * DENSITY_HEADROOM) / (size - 1)) as Vec3;
 
   for (let y = 0, index = 0; y < size; y++) {
     for (let m = 0; m < size; m++) {
       for (let c = 0; c < size; c++, index += 4) {
-        view(c * steps[0], m * steps[1], y * steps[2], xyz);
+        view(c, m, y, xyz);
         write(xyz, lut, index);
       }
     }
@@ -693,22 +681,16 @@ function printLut(
   ) as Vec3;
 
   const write = displayWriter(viewer, levels, settings);
-  const view = viewer.fast(paperMaximum(paper));
+  const { tables, step } = paperTables(paper);
+  const view = viewer.lookup(tables);
   const lut = new Float32Array(size ** 3 * 4);
   const xyz = new Float64Array(3);
   const steps = top.map((value) => (value * DENSITY_HEADROOM) / (size - 1)) as Vec3;
-  const cyan = new Float64Array(size * WAVELENGTHS);
-  const magenta = new Float64Array(size * WAVELENGTHS);
-  const yellow = new Float64Array(size * WAVELENGTHS);
-
-  for (let i = 0; i < size; i++) {
-    for (let w = 0; w < WAVELENGTHS; w++) {
-      cyan[i * WAVELENGTHS + w] = 10 ** (-i * steps[0] * film.dyes[w * 3]!);
-      magenta[i * WAVELENGTHS + w] = 10 ** (-i * steps[1] * film.dyes[w * 3 + 1]!);
-      yellow[i * WAVELENGTHS + w] = 10 ** (-i * steps[2] * film.dyes[w * 3 + 2]!);
-    }
-  }
-
+  const [cyan, magenta, yellow] = dyeTables(film.dyes, steps, size) as [
+    Float32Array,
+    Float32Array,
+    Float32Array,
+  ];
   const partial = new Float64Array(WAVELENGTHS * 3);
 
   for (let y = 0; y < size; y++) {
@@ -732,7 +714,12 @@ function printLut(
           blue += passed * partial[w * 3 + 2]!;
         }
 
-        view(paperDensity(red, 0), paperDensity(green, 1), paperDensity(blue, 2), xyz);
+        view(
+          Math.round(paperDensity(red, 0) / step),
+          Math.round(paperDensity(green, 1) / step),
+          Math.round(paperDensity(blue, 2) / step),
+          xyz,
+        );
         write(xyz, lut, ((y * size + m) * size + c) * 4);
       }
     }

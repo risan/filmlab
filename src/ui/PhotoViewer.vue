@@ -30,7 +30,8 @@ const look = shallowRef<Look>({});
 const layout = shallowRef<Layout>();
 /** Canvas pixels per CSS pixel. */
 const density = ref(1);
-const pointers = new Map<number, { x: number; y: number }>();
+/** Fingers and mouse buttons that are down. The comparison handle keeps following the one that took it. */
+const pointers = new Map<number, { x: number; y: number; onHandle: boolean }>();
 const darkMode = window.matchMedia("(prefers-color-scheme: dark)");
 let observer: ResizeObserver | undefined;
 
@@ -262,15 +263,16 @@ function wheel(event: WheelEvent): void {
 }
 
 function press(event: PointerEvent): void {
-  pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
-  area.value!.setPointerCapture(event.pointerId);
+  const handle = (event.target as Element).closest(".handle");
+  pointers.set(event.pointerId, { x: event.clientX, y: event.clientY, onHandle: !!handle });
+  (handle ?? area.value!).setPointerCapture(event.pointerId);
 
   if (zoom.value && layout.value) {
     center.x = layout.value.centerX;
     center.y = layout.value.centerY;
   }
 
-  if (!zoom.value && compare.value === "slider" && pointers.size === 1) {
+  if ((handle || !zoom.value) && compare.value === "slider" && pointers.size === 1) {
     moveSplit(event);
   }
 }
@@ -283,7 +285,7 @@ function drag(event: PointerEvent): void {
   }
 
   const others = [...pointers].filter(([id]) => id !== event.pointerId).map(([, point]) => point);
-  pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+  pointers.set(event.pointerId, { ...last, x: event.clientX, y: event.clientY });
 
   if (others.length > 0) {
     const other = others[0]!;
@@ -294,7 +296,7 @@ function drag(event: PointerEvent): void {
       (event.clientX + other.x) / 2,
       (event.clientY + other.y) / 2,
     );
-  } else if (zoom.value) {
+  } else if (zoom.value && !last.onHandle) {
     const { width, height } = photoSize();
     move(
       center.x - ((event.clientX - last.x) * density.value) / (width * zoom.value),
@@ -308,18 +310,6 @@ function drag(event: PointerEvent): void {
 
 function release(event: PointerEvent): void {
   pointers.delete(event.pointerId);
-}
-
-function dragHandle(event: PointerEvent): void {
-  const handle = event.currentTarget as HTMLElement;
-
-  if (event.type === "pointerdown") {
-    handle.setPointerCapture(event.pointerId);
-  }
-
-  if (handle.hasPointerCapture(event.pointerId)) {
-    moveSplit(event);
-  }
 }
 
 function nudge(step: number): void {
@@ -369,8 +359,6 @@ defineExpose({ holding });
             aria-valuemax="100"
             :aria-valuenow="Math.round(split * 100)"
             :style="{ left: `${split * 100}%` }"
-            @pointerdown.stop="dragHandle"
-            @pointermove.stop="dragHandle"
             @dblclick.stop="split = 0.5"
             @keydown.left.prevent="nudge(-0.05)"
             @keydown.right.prevent="nudge(0.05)"

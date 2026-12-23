@@ -1,29 +1,24 @@
 import { expect, test } from "@playwright/test";
-import { addPhotos, fixture, openApp } from "./app-page";
+import { fixture, openApp } from "./app-page";
 
-test("keeps every button on the screen of a small phone", async ({ page }) => {
-  await page.setViewportSize({ width: 360, height: 640 });
+test("fits every phone screen, and every control can be reached", async ({ page }) => {
   await openApp(page);
 
-  for (const name of ["Undo", "Add photos", "Save", "Result only", "Hold for original"]) {
-    const box = (await page.getByRole("button", { name, exact: true }).boundingBox())!;
-    expect(box.x + box.width, name).toBeLessThanOrEqual(360);
+  for (const size of [page.viewportSize()!, { width: 360, height: 640 }]) {
+    await page.setViewportSize(size);
+    const names = ["Undo", "Add photos", "Save", "Result only", "Hold for original"];
+
+    // The smallest phones zoom with two fingers only.
+    for (const name of size.width > 360 ? [...names, "100%"] : names) {
+      const box = (await page.getByRole("button", { name, exact: true }).boundingBox())!;
+      expect(box.x + box.width, name).toBeLessThanOrEqual(size.width);
+    }
+
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      size.width,
+    );
   }
-});
 
-test("fits a phone screen and every control can be reached", async ({ page }) => {
-  await openApp(page);
-  const { width } = page.viewportSize()!;
-
-  for (const name of ["Add photos", "Save", "Side by side", "100%"]) {
-    const box = (await page.getByRole("button", { name, exact: true }).boundingBox())!;
-    expect(box.x + box.width, name).toBeLessThanOrEqual(width);
-  }
-
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
-    width,
-  );
-  await addPhotos(page, "photo.heic");
   await page.getByRole("button", { name: "CineStill 800T" }).tap();
   await expect(page.getByRole("heading", { name: "CineStill 800T" })).toBeVisible();
   const strength = page.getByRole("slider", { name: "Strength" });
@@ -31,15 +26,52 @@ test("fits a phone screen and every control can be reached", async ({ page }) =>
   await expect(strength).toBeInViewport();
 });
 
+test("two fingers zoom into the photo", async ({ page }) => {
+  await openApp(page);
+  const area = page.locator(".area");
+  const box = (await area.boundingBox())!;
+  const middle = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  const touch = await page.context().newCDPSession(page);
+  const fingers = (type: "touchStart" | "touchMove" | "touchEnd", gap: number, still = -gap) =>
+    touch.send("Input.dispatchTouchEvent", {
+      type,
+      touchPoints:
+        type === "touchEnd"
+          ? []
+          : [
+              { x: middle.x + still, y: middle.y, id: 0 },
+              { x: middle.x + gap, y: middle.y, id: 1 },
+            ],
+    });
+  // Both fingers start on the comparison handle.
+  await fingers("touchStart", 15);
+
+  for (const gap of [50, 80, 110]) {
+    await fingers("touchMove", gap);
+  }
+
+  await fingers("touchEnd", 0);
+  await expect(area).toHaveClass(/zoomed/);
+
+  // Back again, with one finger on the handle and one on the photo.
+  for (let i = 0; i < 3; i++) {
+    await fingers("touchStart", 120, 0);
+    await fingers("touchMove", 60, 0);
+    await fingers("touchMove", 30, 0);
+    await fingers("touchEnd", 0);
+  }
+
+  await expect(area).not.toHaveClass(/zoomed/);
+});
+
 test("shows the photo and the controls on a phone held sideways", async ({ page }) => {
-  for (const [width, height] of [
-    [812, 375],
-    [667, 375],
-  ] as const) {
-    await page.setViewportSize({ width, height });
-    await openApp(page);
-    const picture = (await page.locator(".area .frame").boundingBox())!;
-    expect(picture.height).toBeGreaterThan(130);
+  await openApp(page);
+
+  for (const width of [812, 667]) {
+    await page.setViewportSize({ width, height: 375 });
+    await expect
+      .poll(async () => (await page.locator(".area .frame").boundingBox())!.height)
+      .toBeGreaterThan(130);
     await expect(page.getByRole("slider", { name: "Compare original and film" })).toBeInViewport();
     await expect(page.getByRole("tab", { name: "Look" })).toBeInViewport();
   }

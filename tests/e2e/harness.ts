@@ -24,10 +24,12 @@ const FLAT: Partial<Settings> = { grain: 0, halation: 0, softness: 0, couplerRad
 let current: { width: number; height: number; data: Uint8ClampedArray } | undefined;
 
 async function load(url: string): Promise<File> {
-  return new File([await (await fetch(url)).blob()], url.split("/").pop()!);
+  const blob = await (await fetch(url)).blob();
+
+  return new File([blob], url.split("/").pop()!, { type: blob.type });
 }
 
-/** Paints a test photo from areas of one colour each, and returns it as a PNG file. */
+/** Paints a test photo from areas of one colour each. Large ones become JPEG files, which are written faster. */
 async function paint(
   width: number,
   height: number,
@@ -41,9 +43,9 @@ async function paint(
     context.fillRect(area.x, area.y, area.width, area.height);
   }
 
-  return new File([await context.canvas.convertToBlob({ type: "image/png" })], "painted.png", {
-    type: "image/png",
-  });
+  const type = width * height > 4_000_000 ? "image/jpeg" : "image/png";
+
+  return new File([await context.canvas.convertToBlob({ type, quality: 1 })], "painted", { type });
 }
 
 const harness = {
@@ -148,8 +150,8 @@ const harness = {
     return memory;
   },
 
-  /** A gray RAW photo of any size, made from the header of the small one. */
-  async raw(width: number, height: number): Promise<File> {
+  /** A RAW photo of any size, made from the header of the small one. Gray, or with stripes of two pixels. */
+  async raw(width: number, height: number, stripes = false): Promise<File> {
     const small = await (await load("/tests/fixtures/photo.dng")).arrayBuffer();
     const view = new DataView(small);
     const start = view.getUint32(4, true);
@@ -172,10 +174,13 @@ const harness = {
       }
     }
 
-    return new File(
-      [small.slice(0, strip), new Uint8Array(width * height * 2).fill(0x40)],
-      "large.dng",
-    );
+    const sensor = new Uint16Array(width * height).fill(0x4040);
+
+    for (let i = 0; stripes && i < sensor.length; i++) {
+      sensor[i] = (i % width) % 4 < 2 ? 0x0800 : 0x8000;
+    }
+
+    return new File([small.slice(0, strip), sensor], "large.dng");
   },
 
   /** What the engine shows on screen right now. Drawn and read in the same frame. */

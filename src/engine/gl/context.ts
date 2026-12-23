@@ -1,5 +1,6 @@
-import { VERTEX } from "./shaders";
-import type { Mat3, Vec3 } from "../types";
+import type { Rect } from "./photo";
+import { COPY, VERTEX } from "./shaders";
+import type { Mat3 } from "../types";
 
 export class UnsupportedError extends Error {}
 
@@ -133,6 +134,8 @@ export class Program {
 export class Context {
   readonly gl: WebGL2RenderingContext;
   private readonly framebuffer: WebGLFramebuffer;
+  /** Whether bitmaps get the colour space of this context on upload. Safari keeps their own numbers. */
+  readonly convertsColors: boolean;
 
   constructor(canvas: HTMLCanvasElement) {
     const gl = canvas.getContext("webgl2", {
@@ -164,6 +167,26 @@ export class Context {
 
     this.gl = gl;
     this.framebuffer = gl.createFramebuffer();
+    this.convertsColors = this.testColors();
+  }
+
+  /** Uploads one pixel from the other colour space and looks whether its numbers change. */
+  private testColors(): boolean {
+    const { gl } = this;
+    const other = this.pictureSpace === "p3" ? "srgb" : "display-p3";
+    const canvas = new OffscreenCanvas(1, 1);
+    const drawing = canvas.getContext("2d", { colorSpace: other })!;
+    drawing.fillStyle = `color(${other} 0.6 0.4 0.3)`;
+    drawing.fillRect(0, 0, 1, 1);
+    const bitmap = canvas.transferToImageBitmap();
+    const texture = this.picture(bitmap, { x: 0, y: 0, width: 1, height: 1 }, false);
+    const pixel = new Uint8Array(4);
+    this.attach([{ texture, width: 1, height: 1 }]);
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+    gl.deleteTexture(texture);
+    bitmap.close();
+
+    return pixel[3] === 255 && Math.abs(pixel[0]! - 0.6 * 255) > 3;
   }
 
   /** Colour space that pictures have after upload. */
@@ -173,22 +196,33 @@ export class Context {
       : "srgb";
   }
 
-  private setFilter(target: number, min: number, mag: number): void {
+  /** Makes a texture that is read smoothly between its pixels. `fill` gives it a size and its content. */
+  private texture(fill: () => void, target: number = this.gl.TEXTURE_2D): WebGLTexture {
     const { gl } = this;
-    gl.texParameteri(target, gl.TEXTURE_MIN_FILTER, min);
-    gl.texParameteri(target, gl.TEXTURE_MAG_FILTER, mag);
+    const texture = gl.createTexture();
+    gl.bindTexture(target, texture);
+
+    try {
+      fill();
+    } catch (error) {
+      gl.deleteTexture(texture);
+      throw error;
+    }
+
+    gl.texParameteri(target, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
 
     for (const axis of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T, gl.TEXTURE_WRAP_R]) {
       gl.texParameteri(target, axis, gl.CLAMP_TO_EDGE);
     }
+
+    return texture;
   }
 
   target(width: number, height: number, format: TargetFormat): Target {
     const { gl } = this;
-    const texture = gl.createTexture();
-    gl.bindTexture(gl.TEXTURE_2D, texture);
-    gl.texStorage2D(gl.TEXTURE_2D, 1, format === "half" ? gl.RGBA16F : gl.RGBA8, width, height);
-    this.setFilter(gl.TEXTURE_2D, gl.LINEAR, gl.LINEAR);
+    const texture = this.texture(() =>
+      gl.texStorage2D(gl.TEXTURE_2D, 1, format === "half" ? gl.RGBA16F : gl.RGBA8, width, height),
+    );
 
     // Drawing into a texture without memory does nothing, and the result would be kept as if it were fine.
     try {
@@ -201,124 +235,97 @@ export class Context {
     return { texture, width, height };
   }
 
-  /** 8-bit picture. The GPU turns its sRGB curve into linear light when it is read. */
-  picture(source: ImageBitmap | OffscreenCanvas, mipmaps: boolean): WebGLTexture {
+  /** Makes a texture from one rectangle of a larger picture. `rowLength` is only needed for plain numbers. */
+  private cut({ x, y }: Rect, rowLength: number, fill: () => void): WebGLTexture {
     const { gl } = this;
-    const texture = gl.createTexture();
-    gl.bindTexture(gl.TEXTURE_2D, texture);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.SRGB8_ALPHA8, gl.RGBA, gl.UNSIGNED_BYTE, source);
-    this.finishPicture(mipmaps);
+    gl.pixelStorei(gl.UNPACK_ROW_LENGTH, rowLength);
+    gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, x);
+    gl.pixelStorei(gl.UNPACK_SKIP_ROWS, y);
+
+    try {
+      return this.texture(fill);
+    } finally {
+      gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0);
+      gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, 0);
+      gl.pixelStorei(gl.UNPACK_SKIP_ROWS, 0);
+    }
+  }
+
+  /** Prepares the last texture for being drawn at a reduced size. */
+  private addMipmaps(): void {
+    const { gl } = this;
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  }
+
+  /** 8-bit picture. The GPU turns its sRGB curve into linear light when it is read. */
+  picture(source: ImageBitmap | OffscreenCanvas, area: Rect, mipmaps: boolean): WebGLTexture {
+    const { gl } = this;
+    const { width, height } = area;
+    const [format, type] = [gl.RGBA, gl.UNSIGNED_BYTE];
+    const texture = this.cut(area, 0, () =>
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.SRGB8_ALPHA8, width, height, 0, format, type, source),
+    );
+
+    if (mipmaps) {
+      this.addMipmaps();
+    }
 
     return texture;
   }
 
-  /** Linear half float RGB pixels, for RAW photos. Reads one rectangle out of a larger array. */
+  /** Linear half float RGB pixels, for RAW photos. */
   pixels(
     data: Uint16Array<ArrayBuffer>,
-    stride: number,
-    x: number,
-    y: number,
-    width: number,
-    height: number,
+    rowLength: number,
+    area: Rect,
     mipmaps: boolean,
   ): WebGLTexture {
     const { gl } = this;
-    const texture = gl.createTexture();
-    gl.bindTexture(gl.TEXTURE_2D, texture);
-    gl.pixelStorei(gl.UNPACK_ROW_LENGTH, stride);
-    gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, x);
-    gl.pixelStorei(gl.UNPACK_SKIP_ROWS, y);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB16F, width, height, 0, gl.RGB, gl.HALF_FLOAT, data);
-    gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0);
-    gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, 0);
-    gl.pixelStorei(gl.UNPACK_SKIP_ROWS, 0);
-
-    if (!mipmaps) {
-      this.finishPicture(false);
-
-      return texture;
-    }
-
-    // Three-channel float textures cannot have mipmaps, so copy the photo into four channels.
-    this.finishPicture(false);
-    const copy = gl.createTexture();
-    gl.bindTexture(gl.TEXTURE_2D, copy);
-    gl.texStorage2D(
-      gl.TEXTURE_2D,
-      Math.floor(Math.log2(Math.max(width, height))) + 1,
-      gl.RGBA16F,
-      width,
-      height,
+    const { width, height } = area;
+    const texture = this.cut(area, rowLength, () =>
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB16F, width, height, 0, gl.RGB, gl.HALF_FLOAT, data),
     );
-    this.attach([{ texture: copy, width, height }]);
 
-    return this.withCopy(texture, copy, width, height);
+    return mipmaps ? this.withMipmaps(texture, width, height) : texture;
   }
 
-  private withCopy(
-    from: WebGLTexture,
-    to: WebGLTexture,
-    width: number,
-    height: number,
-  ): WebGLTexture {
+  /** Three-channel float textures cannot have mipmaps, so this copies the photo into four channels. */
+  private withMipmaps(from: WebGLTexture, width: number, height: number): WebGLTexture {
     const { gl } = this;
-    this.copyProgram ??= new Program(
-      gl,
-      `#version 300 es
-precision highp float;
-uniform highp sampler2D uInput;
-out vec4 color;
-void main() { color = vec4(texelFetch(uInput, ivec2(gl_FragCoord.xy), 0).rgb, 1.0); }`,
+    const levels = Math.floor(Math.log2(Math.max(width, height))) + 1;
+    const texture = this.texture(() =>
+      gl.texStorage2D(gl.TEXTURE_2D, levels, gl.RGBA16F, width, height),
     );
+    this.attach([{ texture, width, height }]);
+    this.copyProgram ??= new Program(gl, COPY);
     gl.viewport(0, 0, width, height);
     this.copyProgram.use().texture("uInput", from).draw();
     gl.deleteTexture(from);
-    gl.bindTexture(gl.TEXTURE_2D, to);
-    this.finishPicture(true);
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    this.addMipmaps();
 
-    return to;
+    return texture;
   }
 
   private copyProgram?: Program;
 
-  private finishPicture(mipmaps: boolean): void {
-    const { gl } = this;
-
-    if (mipmaps) {
-      gl.generateMipmap(gl.TEXTURE_2D);
-    }
-
-    this.setFilter(gl.TEXTURE_2D, mipmaps ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR, gl.LINEAR);
-  }
-
   table(width: number, height: number, data: Float32Array<ArrayBuffer>): WebGLTexture {
     const { gl } = this;
-    const texture = gl.createTexture();
-    gl.bindTexture(gl.TEXTURE_2D, texture);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, width, height, 0, gl.RGBA, gl.FLOAT, data);
-    this.setFilter(gl.TEXTURE_2D, gl.LINEAR, gl.LINEAR);
 
-    return texture;
-  }
-
-  halfTable(size: number, data: Uint16Array<ArrayBuffer>): WebGLTexture {
-    const { gl } = this;
-    const texture = gl.createTexture();
-    gl.bindTexture(gl.TEXTURE_2D, texture);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB16F, size, size, 0, gl.RGB, gl.HALF_FLOAT, data);
-    this.setFilter(gl.TEXTURE_2D, gl.LINEAR, gl.LINEAR);
-
-    return texture;
+    return this.texture(() =>
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, width, height, 0, gl.RGBA, gl.FLOAT, data),
+    );
   }
 
   cube(size: number, data: Float32Array<ArrayBuffer>): WebGLTexture {
     const { gl } = this;
-    const texture = gl.createTexture();
-    gl.bindTexture(gl.TEXTURE_3D, texture);
-    gl.texImage3D(gl.TEXTURE_3D, 0, gl.RGBA16F, size, size, size, 0, gl.RGBA, gl.FLOAT, data);
-    this.setFilter(gl.TEXTURE_3D, gl.LINEAR, gl.LINEAR);
 
-    return texture;
+    return this.texture(
+      () =>
+        gl.texImage3D(gl.TEXTURE_3D, 0, gl.RGBA16F, size, size, size, 0, gl.RGBA, gl.FLOAT, data),
+      gl.TEXTURE_3D,
+    );
   }
 
   /** Sends the next draws into one or two textures. */
@@ -386,8 +393,4 @@ void main() { color = vec4(texelFetch(uInput, ivec2(gl_FragCoord.xy), 0).rgb, 1.
       }
     }
   }
-}
-
-export function kernelRadius(sigmas: Vec3, limit: number): number {
-  return Math.min(limit, Math.ceil(Math.max(...sigmas) * 3));
 }

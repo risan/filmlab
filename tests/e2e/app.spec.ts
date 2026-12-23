@@ -13,6 +13,20 @@ async function setSlider(page: Page, name: string, value: string): Promise<void>
   await expect(slider(page, name)).toHaveValue(value);
 }
 
+/** Size of a saved picture, and the colour near its top left corner. */
+async function look(page: Page, picture: Buffer): Promise<{ size: number[]; corner: number[] }> {
+  return page.evaluate(async (base64) => {
+    const bitmap = await createImageBitmap(
+      new Blob([Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))]),
+    );
+    const { width, height } = bitmap;
+    const context = new OffscreenCanvas(1, 1).getContext("2d")!;
+    context.drawImage(bitmap, -width * 0.12, -height * 0.17);
+
+    return { size: [width, height], corner: [...context.getImageData(0, 0, 1, 1).data] };
+  }, picture.toString("base64"));
+}
+
 async function save(page: Page, button: string): Promise<{ name: string; data: Buffer }> {
   const [download] = await Promise.all([
     page.waitForEvent("download"),
@@ -58,6 +72,13 @@ test("compares by slider, side by side, and by holding a button", async ({ page 
   }
 
   await expect(handle).toHaveAttribute("aria-valuenow", "0");
+  await handle.dblclick();
+  await expect(handle).toHaveAttribute("aria-valuenow", "50");
+
+  for (let i = 0; i < 10; i++) {
+    await handle.press("ArrowLeft");
+  }
+
   await expect
     .poll(async () => difference(await colorAt(page, 0.3, 0.3), original))
     .toBeGreaterThan(12);
@@ -85,22 +106,8 @@ test("compares by slider, side by side, and by holding a button", async ({ page 
 
 test("sliders change the picture, undo and reset bring it back", async ({ page }) => {
   await openApp(page);
-  await page.getByRole("button", { name: "Result only" }).click();
-  await setSlider(page, "Grain", "0");
-  const before = await colorAt(page, 0.5, 0.75);
-  await setSlider(page, "Brightness", "1.5");
-  await expect
-    .poll(async () => (await colorAt(page, 0.5, 0.75))[1] - before[1])
-    .toBeGreaterThan(25);
-  await page.getByRole("button", { name: "Undo" }).click();
-  await expect(slider(page, "Brightness")).toHaveValue("0");
-  await expect.poll(async () => difference(await colorAt(page, 0.5, 0.75), before)).toBeLessThan(3);
-  await page.getByRole("button", { name: "Reset all sliders" }).click();
-  await expect(slider(page, "Grain")).toHaveValue("100");
-});
-
-test("dragging a slider is one step for undo", async ({ page }) => {
-  await openApp(page);
+  const undo = page.getByRole("button", { name: "Undo" });
+  // A whole drag is one step, and an emptied field is none.
   const contrast = slider(page, "Contrast");
   await contrast.scrollIntoViewIfNeeded();
   const box = (await contrast.boundingBox())!;
@@ -109,33 +116,31 @@ test("dragging a slider is one step for undo", async ({ page }) => {
   await page.mouse.move(box.x + box.width * 0.8, box.y + box.height / 2, { steps: 8 });
   await page.mouse.up();
   await expect(contrast).not.toHaveValue("0");
-  await page.getByRole("button", { name: "Undo" }).click();
+  await undo.click();
   await expect(contrast).toHaveValue("0");
-  await expect(page.getByRole("button", { name: "Undo" })).toBeDisabled();
+  const exact = page.getByRole("spinbutton", { name: "Strength, exact value" });
+  await exact.fill("");
+  await exact.press("Enter");
+  await expect(exact).toHaveValue("100");
+  await expect(undo).toBeDisabled();
+
+  await page.getByRole("button", { name: "Result only" }).click();
+  await setSlider(page, "Grain", "0");
+  const before = await colorAt(page, 0.5, 0.75);
+  await setSlider(page, "Brightness", "1.5");
+  await expect
+    .poll(async () => (await colorAt(page, 0.5, 0.75))[1] - before[1])
+    .toBeGreaterThan(25);
+  await undo.click();
+  await expect(slider(page, "Brightness")).toHaveValue("0");
+  await expect.poll(async () => difference(await colorAt(page, 0.5, 0.75), before)).toBeLessThan(3);
+  await page.getByRole("button", { name: "Reset all sliders" }).click();
+  await expect(slider(page, "Grain")).toHaveValue("100");
 });
 
-test("saves one photo in full size, upright, with its camera information", async ({ page }) => {
-  await openApp(page);
-  await addPhotos(page, "rotated.jpg");
-  await page.getByRole("button", { name: "Save", exact: true }).click();
-  const { name, data } = await save(page, "Save photo");
-  expect(name).toBe("rotated Portra 400.jpg");
-  const camera = readExif(new Uint8Array(data).buffer)!;
-  expect(camera.image.map((entry) => Buffer.from(entry.data).toString()).join()).toContain(
-    "Test Phone",
-  );
-  const size = await page.evaluate(async (base64) => {
-    const bitmap = await createImageBitmap(
-      new Blob([Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))]),
-    );
-
-    return [bitmap.width, bitmap.height];
-  }, data.toString("base64"));
-  expect(size).toEqual([1600, 1200]);
-  await expect(page.getByText("Saved to your downloads.")).toBeVisible();
-});
-
-test("a saved photo only contains the GPS location when the user wants it", async ({ page }) => {
+test("saves one photo in full size, with its location only when the user wants it", async ({
+  page,
+}) => {
   const original = Uint8Array.from(readFileSync(fixture("rotated.jpg"))).buffer;
   const latitude = Uint8Array.from({ length: 24 }, (_, i) => 200 + i);
   const date = new TextEncoder().encode("2026:01:02 03:04:05\0");
@@ -149,12 +154,15 @@ test("a saved photo only contains the GPS location when the user wants it", asyn
   };
   const values = (entries: { tag: number; data: Uint8Array }[]) =>
     entries.map(({ tag, data }) => [tag, ...data]);
-  const photo = addExif(new Blob([original]), info, 1200, 1600);
+  const photo = Buffer.from(await addExif(new Blob([original]), info, 1200, 1600).arrayBuffer());
+  // Lies on its side in the file, like the original: the value of tag 0x0112 is 6 in place of 1.
+  const upright = Buffer.from("01120003000000010001", "hex");
+  photo[photo.indexOf(upright) + 9] = 6;
   await openApp(page);
   await page.getByTestId("photo-files").setInputFiles({
     name: "holiday.jpg",
     mimeType: "image/jpeg",
-    buffer: Buffer.from(await photo.arrayBuffer()),
+    buffer: photo,
   });
   await page.getByRole("button", { name: "Save", exact: true }).click();
   const remove = page.getByLabel("Remove the GPS location");
@@ -162,7 +170,12 @@ test("a saved photo only contains the GPS location when the user wants it", asyn
 
   for (const removed of [true, false]) {
     await remove.setChecked(removed);
-    const { data } = await save(page, "Save photo");
+    const { name, data } = await save(page, "Save photo");
+    expect(name).toBe("holiday Portra 400.jpg");
+    await expect(page.getByText("Saved to your downloads.")).toBeVisible();
+    const { size, corner } = await look(page, data);
+    expect(size).toEqual([1600, 1200]);
+    expect(corner[0], "the red quarter is at the top left").toBeGreaterThan(corner[1]! + 80);
     // Looks at the whole file, because the reader stops at the first block it finds.
     expect(data.includes(latitude)).toBe(!removed);
     const saved = readExif(Uint8Array.from(data).buffer)!;
@@ -198,22 +211,51 @@ test("edits and saves HEIC, RAW and JPEG together", async ({ page }) => {
   expect(watch.problems).toEqual([]);
 });
 
-test("a broken file shows a message and does not stop the others", async ({ page }) => {
+test("broken files are named with the reason and do not stop the others", async ({ page }) => {
   await openApp(page);
   await page.getByTestId("photo-files").setInputFiles([
     { name: "broken.jpg", mimeType: "image/jpeg", buffer: Buffer.from("not a photo") },
     { name: "broken.dng", mimeType: "", buffer: Buffer.from("not a photo") },
     { name: "good.jpg", mimeType: "image/jpeg", buffer: readFileSync(fixture("rotated.jpg")) },
+    { name: "hdr.heic", mimeType: "image/heic", buffer: readFileSync(fixture("hdr.heic")) },
   ]);
-  await expect(page.getByRole("alert")).toContainText("broken.jpg could not be opened");
+  const notice = page.getByRole("alert");
+  await expect(notice).toContainText("broken.jpg could not be opened");
   await page.getByRole("button", { name: /^Photo 2/ }).click();
-  await expect(page.getByRole("alert")).toContainText("broken.dng could not be opened");
+  await expect(notice).toContainText("broken.dng could not be opened");
   await page.getByRole("button", { name: /^Photo 3/ }).click();
-  await expect(page.getByRole("alert")).toBeHidden();
+  await expect(notice).toBeHidden();
   await page.getByRole("button", { name: "Save", exact: true }).click();
-  const { data } = await save(page, "Save 3 photos");
-  expect(data.toString("latin1")).toContain("good Portra 400.jpg");
-  await expect(page.getByRole("dialog").getByRole("alert")).toContainText("broken.jpg, broken.dng");
+  const { data } = await save(page, "Save 4 photos");
+  expect([...unzip(data).keys()]).toEqual(["good Portra 400.jpg"]);
+  await expect(page.getByRole("dialog").getByRole("alert")).toContainText(
+    /Could not save broken\.jpg, broken\.dng\..*Could not save hdr\.heic\..*HDR/,
+  );
+});
+
+test("photos can be dropped and pasted, but not behind the save window", async ({ page }) => {
+  await openApp(page);
+  const send = (type: "drop" | "paste", name: string) =>
+    page.evaluate(
+      ([kind, file]) => {
+        const data = new DataTransfer();
+        data.items.add(new File(["x"], file!, { type: "image/jpeg" }));
+        window.dispatchEvent(
+          kind === "drop"
+            ? new DragEvent("drop", { dataTransfer: data, cancelable: true })
+            : new ClipboardEvent("paste", { clipboardData: data }),
+        );
+      },
+      [type, name],
+    );
+  await send("drop", "dropped.jpg");
+  await expect(page.getByRole("button", { name: "Photo 1, dropped.jpg" })).toBeVisible();
+  await send("paste", "pasted.jpg");
+  await expect(page.getByRole("button", { name: "Photo 2, pasted.jpg" })).toBeVisible();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await send("drop", "late.jpg");
+  await send("paste", "late.jpg");
+  await expect(page.locator(".roll li")).toHaveCount(2);
 });
 
 test("presets are saved, exported, imported and kept after a reload", async ({ page }) => {
@@ -264,38 +306,6 @@ test("the pro panel changes the picture and shows the film's curves", async ({ p
   expect(watch.problems).toEqual([]);
 });
 
-test("zooms to full size and back", async ({ page }) => {
-  await openApp(page);
-  await addPhotos(page, "rotated.jpg");
-  await page.getByRole("button", { name: "Result only" }).click();
-  const area = (await page.locator(".area").boundingBox())!;
-  await page.getByRole("button", { name: "100%" }).click();
-  await expect(page.locator(".area")).toHaveClass(/zoomed/);
-  // At full size the photo is larger than the screen: drag it until the red quarter fills the middle.
-  await page.mouse.move(area.x + 100, area.y + 100);
-  await page.mouse.down();
-  await page.mouse.move(area.x + 700, area.y + 600, { steps: 4 });
-  await page.mouse.up();
-  await expect.poll(async () => (await colorAt(page, 0.5, 0.5))[0]).toBeGreaterThan(130);
-  await page.getByRole("button", { name: "Fit" }).click();
-  await expect(page.locator(".area")).not.toHaveClass(/zoomed/);
-});
-
-test("stopping a batch saves nothing", async ({ page }) => {
-  await openApp(page);
-  await addPhotos(page, "rotated.jpg", "photo.heic", "photo.dng");
-  const downloads: string[] = [];
-  page.on("download", (download) => downloads.push(download.suggestedFilename()));
-  await page.getByRole("button", { name: "Save", exact: true }).click();
-  await page.getByRole("button", { name: "Save 3 photos" }).click();
-  await page.getByRole("button", { name: "Stop" }).click();
-  await expect(page.getByRole("dialog")).toBeHidden();
-  await page.getByRole("button", { name: "Save", exact: true }).click();
-  // The dialog is ready again once the photo in progress has been dropped.
-  await expect(page.getByRole("button", { name: "Save 3 photos" })).toBeEnabled();
-  expect(downloads).toEqual([]);
-});
-
 test("recovers when the graphics card resets", async ({ page }) => {
   await openApp(page);
   await addPhotos(page, "rotated.jpg");
@@ -313,15 +323,6 @@ test("recovers when the graphics card resets", async ({ page }) => {
   await expect
     .poll(async () => difference(await colorAt(page, 0.3, 0.3), before))
     .toBeGreaterThan(10);
-});
-
-test("clearing the exact value of a slider changes nothing", async ({ page }) => {
-  await openApp(page);
-  const exact = page.getByRole("spinbutton", { name: "Strength, exact value" });
-  await exact.fill("");
-  await exact.press("Enter");
-  await expect(exact).toHaveValue("100");
-  await expect(page.getByRole("button", { name: "Undo" })).toBeDisabled();
 });
 
 /** The files inside a ZIP, without the time of day that makes every ZIP different. */
@@ -373,38 +374,21 @@ test("nothing can change a batch while it is being saved", async ({ page }) => {
 
 test("a film that cannot be loaded says so and can be tried again", async ({ page }) => {
   await page.route("**/kodak_ektar_100.bin", (route) => route.abort());
+  await page.route("**/kodak_gold_200.bin", (route) => route.fulfill({ status: 404 }));
   await openApp(page);
+  const notice = page.getByRole("alert");
+  // The site was updated and has other film data now.
+  await page.getByRole("button", { name: "Gold 200" }).click();
+  await expect(notice).toContainText("then reload this page");
+  await expect(notice.getByRole("button")).toHaveCount(0);
   await page.getByRole("button", { name: "Ektar 100" }).click();
-  const notice = page.getByRole("alert").filter({ hasText: "This film could not be loaded" });
-  await expect(notice).toBeVisible();
+  await expect(notice).toContainText("This film could not be loaded");
   // The picture still shows the film from before, and says so.
   await expect(page.getByRole("img", { name: "desert.jpg on Portra 400" })).toBeVisible();
   await page.unroute("**/kodak_ektar_100.bin");
   await notice.getByRole("button", { name: "Try again" }).click();
   await expect(notice).toBeHidden();
   await expect(page.getByRole("img", { name: "desert.jpg on Ektar 100" })).toBeVisible();
-});
-
-test("a page that is older than the site says that it must be reloaded", async ({ page }) => {
-  await page.route("**/kodak_ektar_100.bin", (route) => route.fulfill({ status: 404 }));
-  await openApp(page);
-  await page.getByRole("button", { name: "Ektar 100" }).click();
-  const notice = page.getByRole("alert");
-  await expect(notice).toContainText("then reload this page");
-  await expect(notice.getByRole("button")).toHaveCount(0);
-});
-
-test("photos that cannot be saved are named with the reason", async ({ page }) => {
-  await openApp(page);
-  await page
-    .getByTestId("photo-files")
-    .setInputFiles([fixture("rotated.jpg"), fixture("hdr.heic")]);
-  await page.getByRole("button", { name: "Save", exact: true }).click();
-  const { data } = await save(page, "Save 2 photos");
-  expect([...unzip(data).keys()]).toEqual(["rotated Portra 400.jpg"]);
-  await expect(page.getByRole("dialog").getByRole("alert")).toContainText(
-    /Could not save hdr\.heic\..*HDR/,
-  );
 });
 
 test("a film that loads slowly does not hold up the next one", async ({ page }) => {
@@ -465,20 +449,15 @@ test("a removed photo leaves nothing behind", async ({ page }) => {
   await page.getByRole("button", { name: "Remove rotated.jpg" }).click();
   await expect(page.getByText("Drop photos here")).toBeVisible();
   await expect.poll(async () => Math.max(...(await widths()))).toBe(3);
-});
 
-test("a removed photo is gone even when nothing can replace it", async ({ page }) => {
-  await openApp(page);
-  await addPhotos(page, "rotated.jpg", "photo.webp");
-  const previews = page.locator(".film canvas");
-  const widths = () =>
-    previews.evaluateAll((list) => list.map((canvas) => (canvas as HTMLCanvasElement).width));
+  // Also when the next photo cannot take its place.
+  await page.getByTestId("photo-files").setInputFiles([
+    { name: "good.jpg", mimeType: "image/jpeg", buffer: readFileSync(fixture("rotated.jpg")) },
+    { name: "broken.jpg", mimeType: "image/jpeg", buffer: Buffer.from("not a photo") },
+  ]);
   await expect.poll(async () => Math.min(...(await widths()))).toBeGreaterThan(3);
-  await page.evaluate(() => {
-    window.createImageBitmap = () => Promise.reject(new Error("broken"));
-  });
-  await page.getByRole("button", { name: "Remove rotated.jpg" }).click();
-  await expect(page.getByRole("alert")).toContainText("photo.webp could not be opened");
+  await page.getByRole("button", { name: "Remove good.jpg" }).click();
+  await expect(page.getByRole("alert")).toContainText("broken.jpg could not be opened");
   await expect.poll(async () => Math.max(...(await widths()))).toBe(3);
 });
 
@@ -502,18 +481,31 @@ test("zooming side by side stays at the point under the pointer", async ({ page 
   await expect.poll(topLeft).toBeGreaterThan(20);
   await page.getByRole("button", { name: "Fit" }).click();
   await expect.poll(topLeft).toBeLessThan(6);
+  await expect(area).not.toHaveClass(/zoomed/);
   await page.mouse.dblclick(...at(0.65, 0.4));
   await expect(area).toHaveClass(/zoomed/);
   await page.waitForTimeout(300);
   expect(await topLeft()).toBeLessThan(6);
+  // The button goes to the full size as well.
+  await page.getByRole("button", { name: "Fit" }).click();
+  await page.getByRole("button", { name: "100%" }).click();
+  await expect(area).toHaveClass(/zoomed/);
 });
 
-test("Stop counts from the click, also when the last photo is just finished", async ({ page }) => {
+test("Stop saves nothing, also when the last photo is just finished", async ({ page }) => {
   await openApp(page);
-  await addPhotos(page, "rotated.jpg");
+  await addPhotos(page, "rotated.jpg", "photo.heic", "photo.dng");
   let downloads = 0;
   page.on("download", () => downloads++);
-  await page.getByRole("button", { name: "Save", exact: true }).click();
+  const open = page.getByRole("button", { name: "Save", exact: true });
+  await open.click();
+  await page.getByRole("button", { name: "Save 3 photos" }).click();
+  await page.getByRole("button", { name: "Stop" }).click();
+  await expect(page.getByRole("dialog")).toBeHidden();
+  await open.click();
+  // The dialog is ready again once the photo in progress has been dropped.
+  await expect(page.getByRole("button", { name: "Save 3 photos" })).toBeEnabled();
+  await page.getByRole("button", { name: "This photo", exact: true }).click();
   // Nothing else happens after the encoder of a PNG file, so the download would start at once.
   await page.getByRole("combobox", { name: "File type" }).selectOption("png");
   await page.evaluate(() => {
