@@ -310,7 +310,13 @@ function release(event: PointerEvent): void {
   pointers.delete(event.pointerId);
 }
 
+/** Only for a zoomed photo, where a drag next to the handle moves the photo. */
 function dragHandle(event: PointerEvent): void {
+  if (!zoom.value) {
+    return;
+  }
+
+  event.stopPropagation();
   const handle = event.currentTarget as HTMLElement;
 
   if (event.type === "pointerdown") {
@@ -369,8 +375,8 @@ defineExpose({ holding });
             aria-valuemax="100"
             :aria-valuenow="Math.round(split * 100)"
             :style="{ left: `${split * 100}%` }"
-            @pointerdown.stop="dragHandle"
-            @pointermove.stop="dragHandle"
+            @pointerdown="dragHandle"
+            @pointermove="dragHandle"
             @dblclick.stop="split = 0.5"
             @keydown.left.prevent="nudge(-0.05)"
             @keydown.right.prevent="nudge(0.05)"

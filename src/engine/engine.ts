@@ -1,4 +1,5 @@
 import {
+  decodeDetails,
   decodeFull,
   decodeOverview,
   NotNeededError,
@@ -522,17 +523,13 @@ export class Engine {
     const wanted = () => this.full === full;
 
     try {
-      const decoded = await decodeFull(photo.file, this.renderer.context.pictureSpace, Infinity, {
-        urgent: true,
-        wanted,
-      });
-      closePixels(decoded.overview);
+      const pixels = await decodeDetails(photo.file, { wanted });
 
       if (wanted()) {
-        full.pixels = decoded.full;
+        full.pixels = pixels;
         this.invalidate();
       } else {
-        closePixels(decoded.full);
+        closePixels(pixels);
       }
     } catch (error) {
       // The entry stays without pixels, so the photo is not tried again on every move.

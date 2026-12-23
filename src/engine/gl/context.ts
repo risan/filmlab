@@ -134,6 +134,8 @@ export class Program {
 export class Context {
   readonly gl: WebGL2RenderingContext;
   private readonly framebuffer: WebGLFramebuffer;
+  /** Whether bitmaps get the colour space of this context on upload. Safari keeps their own numbers. */
+  readonly convertsColors: boolean;
 
   constructor(canvas: HTMLCanvasElement) {
     const gl = canvas.getContext("webgl2", {
@@ -165,6 +167,26 @@ export class Context {
 
     this.gl = gl;
     this.framebuffer = gl.createFramebuffer();
+    this.convertsColors = this.testColors();
+  }
+
+  /** Uploads one pixel from the other colour space and looks whether its numbers change. */
+  private testColors(): boolean {
+    const { gl } = this;
+    const other = this.pictureSpace === "p3" ? "srgb" : "display-p3";
+    const canvas = new OffscreenCanvas(1, 1);
+    const drawing = canvas.getContext("2d", { colorSpace: other })!;
+    drawing.fillStyle = `color(${other} 0.6 0.4 0.3)`;
+    drawing.fillRect(0, 0, 1, 1);
+    const bitmap = canvas.transferToImageBitmap();
+    const texture = this.picture(bitmap, { x: 0, y: 0, width: 1, height: 1 }, false);
+    const pixel = new Uint8Array(4);
+    this.attach([{ texture, width: 1, height: 1 }]);
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+    gl.deleteTexture(texture);
+    bitmap.close();
+
+    return pixel[3] === 255 && Math.abs(pixel[0]! - 0.6 * 255) > 3;
   }
 
   /** Colour space that pictures have after upload. */

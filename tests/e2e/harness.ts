@@ -29,7 +29,7 @@ async function load(url: string): Promise<File> {
   return new File([blob], url.split("/").pop()!, { type: blob.type });
 }
 
-/** Paints a test photo from areas of one colour each, and returns it as a PNG file. */
+/** Paints a test photo from areas of one colour each. Large ones become JPEG files, which are written faster. */
 async function paint(
   width: number,
   height: number,
@@ -43,9 +43,9 @@ async function paint(
     context.fillRect(area.x, area.y, area.width, area.height);
   }
 
-  return new File([await context.canvas.convertToBlob({ type: "image/png" })], "painted.png", {
-    type: "image/png",
-  });
+  const type = width * height > 4_000_000 ? "image/jpeg" : "image/png";
+
+  return new File([await context.canvas.convertToBlob({ type, quality: 1 })], "painted", { type });
 }
 
 const harness = {

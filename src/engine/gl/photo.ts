@@ -38,30 +38,15 @@ export interface PhotoLook {
   clip: number;
 }
 
-/** Uploads a rectangle of a photo. `smaller` prepares it for being drawn at a reduced size. */
-function upload(context: Context, pixels: Pixels, area: Rect, smaller: boolean): WebGLTexture {
-  return pixels.kind === "bitmap"
-    ? context.picture(pixels.bitmap, area, smaller)
-    : context.pixels(pixels.data, pixels.width, area, smaller);
-}
-
-export function wholePhoto(context: Context, pixels: Pixels): PhotoTexture {
-  const { width, height } = pixels;
-
-  return {
-    texture: upload(context, pixels, { x: 0, y: 0, width, height }, true),
-    left: 0,
-    top: 0,
-    width: 1,
-    height: 1,
-  };
-}
-
-/** Makes a part of a photo smaller before it goes to the graphics card. */
-function uploadReduced(
+/**
+ * Uploads a rectangle of a bitmap by way of a canvas, which can make it smaller and always converts its
+ * colours. The browser may copy the whole bitmap for this, so it is not the usual way.
+ */
+function uploadDrawn(
   context: Context,
   bitmap: ImageBitmap,
   { x, y, width, height }: Rect,
+  smaller: boolean,
   scale: number,
 ): WebGLTexture {
   const size = {
@@ -76,7 +61,7 @@ function uploadReduced(
   drawing.imageSmoothingQuality = "high";
   drawing.scale(size.width / width, size.height / height);
   drawing.drawImage(bitmap, -x, -y);
-  const texture = context.picture(canvas, { x: 0, y: 0, ...size }, true);
+  const texture = context.picture(canvas, { x: 0, y: 0, ...size }, smaller);
   // Gives the memory back.
   canvas.width = 1;
   canvas.height = 1;
@@ -84,7 +69,39 @@ function uploadReduced(
   return texture;
 }
 
-/** `scale` makes the texture itself smaller, which only works for bitmaps. */
+/**
+ * Uploads a rectangle of a photo. `smaller` prepares it for being drawn at a reduced size. `scale` makes the
+ * texture itself smaller, which only works for bitmaps.
+ */
+function upload(
+  context: Context,
+  pixels: Pixels,
+  area: Rect,
+  smaller: boolean,
+  scale = 1,
+): WebGLTexture {
+  if (pixels.kind === "raw") {
+    return context.pixels(pixels.data, pixels.width, area, smaller);
+  }
+
+  return scale < 1 || !context.convertsColors
+    ? uploadDrawn(context, pixels.bitmap, area, smaller, scale)
+    : context.picture(pixels.bitmap, area, smaller);
+}
+
+export function wholePhoto(context: Context, pixels: Pixels): PhotoTexture {
+  const { width, height } = pixels;
+
+  return {
+    texture: upload(context, pixels, { x: 0, y: 0, width, height }, true),
+    left: 0,
+    top: 0,
+    width: 1,
+    height: 1,
+  };
+}
+
+/** `smaller` and `scale` are explained at upload(). */
 export function photoPart(
   context: Context,
   pixels: Pixels,
@@ -100,10 +117,7 @@ export function photoPart(
   const area = { x, y, width, height };
 
   return {
-    texture:
-      pixels.kind === "bitmap" && scale < 1
-        ? uploadReduced(context, pixels.bitmap, area, scale)
-        : upload(context, pixels, area, smaller),
+    texture: upload(context, pixels, area, smaller, scale),
     left: x / pixels.width,
     top: y / pixels.height,
     width: width / pixels.width,

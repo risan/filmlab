@@ -170,6 +170,11 @@ async function decodeSmaller(file: Blob, limit: number): Promise<Decoded | undef
     return undefined;
   }
 
+  // A damaged file gets its message from the usual decoder, which the caller tries next.
+  return decodeReduced(file, limit).catch(() => undefined);
+}
+
+async function decodeReduced(file: Blob, limit: number): Promise<Decoded | undefined> {
   const photo = await sizeOf(file);
   const part = Math.ceil((limit / Math.max(photo.width, photo.height)) * 8) / 8;
 
@@ -208,7 +213,7 @@ interface Decoded {
  * With a limit, the picture is reduced to that long side.
  */
 async function decodeBitmap(file: Blob, limit = Infinity): Promise<Decoded> {
-  const smaller = await decodeSmaller(file, limit).catch(() => undefined);
+  const smaller = await decodeSmaller(file, limit);
 
   if (smaller) {
     return smaller;
@@ -292,6 +297,24 @@ const asPixels = (bitmap: ImageBitmap): Pixels => ({
 /** The photo for editing on screen. */
 export function decodeOverview(file: File, space: PictureSpace, turn: Turn): Promise<DecodedPhoto> {
   return inTurn({ urgent: true, ...turn }, () => decode(file, space));
+}
+
+/** Only the pixels in full size, for looking at details. */
+export function decodeDetails(file: File, turn: Turn): Promise<Pixels> {
+  return inTurn({ urgent: true, ...turn }, async () => {
+    if (!isRaw(file)) {
+      return asPixels((await decodeBitmap(file)).bitmap);
+    }
+
+    const { full } = await raw.request<RawPhoto>({
+      file,
+      want: "photo",
+      limit: PREVIEW_SIZE,
+      fullLimit: Infinity,
+    });
+
+    return { kind: "raw", ...full! };
+  });
 }
 
 /**
