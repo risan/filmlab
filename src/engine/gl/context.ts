@@ -9,7 +9,7 @@ export interface Target {
   height: number;
 }
 
-type TargetFormat = "half" | "byte";
+export type TargetFormat = "half" | "byte";
 
 /** One compiled shader with its uniforms. */
 export class Program {
@@ -189,6 +189,14 @@ export class Context {
     gl.bindTexture(gl.TEXTURE_2D, texture);
     gl.texStorage2D(gl.TEXTURE_2D, 1, format === "half" ? gl.RGBA16F : gl.RGBA8, width, height);
     this.setFilter(gl.TEXTURE_2D, gl.LINEAR, gl.LINEAR);
+
+    // Drawing into a texture without memory does nothing, and the result would be kept as if it were fine.
+    try {
+      this.check();
+    } catch (error) {
+      gl.deleteTexture(texture);
+      throw error;
+    }
 
     return { texture, width, height };
   }

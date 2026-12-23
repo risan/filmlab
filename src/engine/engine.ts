@@ -7,6 +7,7 @@ import {
   type Thumbnail,
 } from "../io/decode";
 import { WorkerClient } from "../worker-client";
+import type { Target } from "./gl/context";
 import { tablesKey } from "./film-model";
 import {
   closePixels,
@@ -83,8 +84,8 @@ interface TableJob {
 export interface Look {
   /** The film in the picture. It differs from the chosen one until that one is loaded. */
   film?: string;
-  /** The chosen film could not be loaded. */
-  failed: boolean;
+  /** Why the chosen film is not in the picture. Missing while it is loading. */
+  error?: unknown;
 }
 
 const DRAFT_SIZE = 17;
@@ -282,8 +283,8 @@ export class Engine {
     }
 
     this.building = job;
-    this.onLook({ film: this.drawn?.film, failed: false });
-    let failed = false;
+    this.onLook({ film: this.drawn?.film });
+    let problem: unknown;
 
     try {
       const tables = await this.buildTables(settings, size);
@@ -303,22 +304,22 @@ export class Engine {
       }
 
       console.error(error);
-      failed = true;
+      problem = error;
     }
 
     this.building = undefined;
 
     if (this.wanted !== job) {
       void this.sync();
-    } else if (failed) {
+    } else if (problem) {
       this.wanted = undefined;
-      this.onLook({ film: this.drawn?.film, failed: true });
+      this.onLook({ film: this.drawn?.film, error: problem });
     }
   }
 
   private present(settings: Settings): void {
     this.drawn = settings;
-    this.onLook({ film: settings.film, failed: false });
+    this.onLook({ film: settings.film });
     this.invalidate();
   }
 
@@ -394,7 +395,20 @@ export class Engine {
         ? open.detail.part
         : open.overview;
     const shot = this.shot(open, photo, photo === open.overview ? "overview" : open.detail!.key);
-    const film = this.preview.render(shot, textures, drawn, view);
+    let film: Target;
+
+    try {
+      film = this.preview.render(shot, textures, drawn, view);
+    } catch (error) {
+      this.renderer.clear(this.background);
+
+      if (!this.renderer.context.gl.isContextLost()) {
+        this.onError(error);
+      }
+
+      return;
+    }
+
     const left = Math.round((canvas.width - view.width) / 2);
     const split = stage.original
       ? canvas.width
@@ -433,10 +447,39 @@ export class Engine {
 
   /** Gets the visible part of the photo in full size. The picture stays soft until it is there. */
   private loadDetail(open: OpenPhoto, view: View): void {
-    const { fullWidth } = open.decoded;
-    const sharp = Math.min(1, view.frameWidth / fullWidth);
+    const { fullWidth, fullHeight, look } = open.decoded;
+    const ratio = fullWidth / view.frameWidth;
 
-    if (open.detail && covers(open.detail.part, view) && open.detail.scale > sharp * 0.99) {
+    if (
+      open.detail &&
+      covers(open.detail.part, view) &&
+      open.detail.scale > Math.min(1, 1 / ratio) * 0.99
+    ) {
+      return;
+    }
+
+    // Some extra on every side, so not every small move needs a new part.
+    const padX = view.width * 0.25;
+    const padY = view.height * 0.25;
+    const area = clip(
+      {
+        x: (view.x - padX) * ratio,
+        y: (view.y - padY) * ratio,
+        width: (view.width + padX * 2) * ratio,
+        height: (view.height + padY * 2) * ratio,
+      },
+      { width: fullWidth, height: fullHeight },
+    );
+    const { gl } = this.renderer.context;
+    const scale = Math.min(
+      1,
+      Math.sqrt(MAX_DETAIL_PIXELS / (area.width * area.height)),
+      (gl.getParameter(gl.MAX_TEXTURE_SIZE) - 4) / Math.max(area.width, area.height),
+    );
+
+    // RAW pixels cannot be made smaller here, so the overview stays until a smaller part is visible.
+    // Until then, developing the whole photo would only take time and memory.
+    if (scale < 1 && look.linear) {
       return;
     }
 
@@ -450,31 +493,6 @@ export class Engine {
     const { pixels } = this.full;
 
     if (!pixels) {
-      return;
-    }
-
-    const ratio = fullWidth / view.frameWidth;
-    // Some extra on every side, so not every small move needs a new part.
-    const padX = view.width * 0.25;
-    const padY = view.height * 0.25;
-    const area = clip(
-      {
-        x: (view.x - padX) * ratio,
-        y: (view.y - padY) * ratio,
-        width: (view.width + padX * 2) * ratio,
-        height: (view.height + padY * 2) * ratio,
-      },
-      pixels,
-    );
-    const { gl } = this.renderer.context;
-    const scale = Math.min(
-      1,
-      Math.sqrt(MAX_DETAIL_PIXELS / (area.width * area.height)),
-      (gl.getParameter(gl.MAX_TEXTURE_SIZE) - 4) / Math.max(area.width, area.height),
-    );
-
-    // RAW pixels cannot be made smaller here, so the overview stays until a smaller part is visible.
-    if (scale < 1 && pixels.kind === "raw") {
       return;
     }
 
@@ -585,6 +603,9 @@ export class Engine {
       });
       gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, image.data);
       renderer.context.check();
+    } catch (error) {
+      this.small.dispose();
+      throw error;
     } finally {
       bitmap.close();
       renderer.release(textures);
@@ -701,6 +722,7 @@ export class Engine {
     const count = area.width * area.height * 4;
     const pixels = depth === 8 ? new Uint8ClampedArray(count) : new Float32Array(count);
     const buffer = gl.createBuffer();
+    let fence: WebGLSync | null = null;
 
     try {
       gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buffer);
@@ -715,7 +737,7 @@ export class Engine {
         0,
       );
       gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
-      const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
       gl.flush();
       context.check();
       let status = fence ? gl.clientWaitSync(fence, 0, 0) : gl.WAIT_FAILED;
@@ -724,8 +746,6 @@ export class Engine {
         await nextTick();
         status = gl.clientWaitSync(fence!, 0, 0);
       }
-
-      gl.deleteSync(fence);
 
       if (status !== gl.ALREADY_SIGNALED && status !== gl.CONDITION_SATISFIED) {
         throw new Error("The graphics card stopped working on this photo");
@@ -736,6 +756,7 @@ export class Engine {
       gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, pixels);
       context.check();
     } finally {
+      gl.deleteSync(fence);
       gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
       gl.deleteBuffer(buffer);
     }

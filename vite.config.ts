@@ -17,6 +17,7 @@ const PARTS: [name: string, folder: string, files: string[], inside?: string[]][
     ["LICENSE", "LibRaw/COPYRIGHT", "LibRaw/LICENSE.LGPL", "LibRaw/LICENSE.CDDL"],
     ["libraw-parts.txt", "emscripten.txt"],
   ],
+  ["typed-cstruct", "node_modules/typed-cstruct", ["LICENSE"]],
   [
     "libheif and its WebAssembly bindings",
     "node_modules/libheif-js",
@@ -24,6 +25,29 @@ const PARTS: [name: string, folder: string, files: string[], inside?: string[]][
     ["libde265.txt", "openjpeg.txt"],
   ],
 ];
+
+/** Stops the build when it contains a package that is missing above. Workers are built on their own. */
+function onlyListedPackages(): Plugin {
+  // The parts of Vue come from one project with one licence.
+  const isListed = (name: string) =>
+    name.startsWith("@vue/") || PARTS.some(([, folder]) => folder === `node_modules/${name}`);
+
+  return {
+    name: "only-listed-packages",
+    apply: "build",
+    generateBundle(_, bundle) {
+      for (const file of Object.values(bundle)) {
+        for (const id of file.type === "chunk" ? Object.keys(file.modules) : []) {
+          const name = /.*node_modules\/((?:@[^/]+\/)?[^/]+)/.exec(id)?.[1];
+
+          if (name && !isListed(name)) {
+            this.error(`Add the licence of ${name} to PARTS in vite.config.ts`);
+          }
+        }
+      }
+    },
+  };
+}
 
 /** Puts the licences of all parts into the built site, as those licences ask for. */
 function licenses(sourceUrl: string | undefined): Plugin {
@@ -57,9 +81,9 @@ export default defineConfig(({ mode }) => {
   }
 
   return {
-    plugins: [vue(), licenses(sourceUrl)],
+    plugins: [vue(), onlyListedPackages(), licenses(sourceUrl)],
     build: { target: "es2023", chunkSizeWarningLimit: 2200 },
-    worker: { format: "es" },
+    worker: { format: "es", plugins: () => [onlyListedPackages()] },
     // Used only inside workers, where the development server finds them late and reloads the page.
     optimizeDeps: {
       include: ["@colorhythm/libraw-wasm", "libheif-js/libheif-wasm/libheif-bundle.mjs"],

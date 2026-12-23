@@ -4,11 +4,16 @@ import type { CoreData, FilmData } from "./types";
 const films = new Map<string, Promise<FilmData>>();
 let core: Promise<CoreData> | undefined;
 
-async function fetchStock(name: string): Promise<ArrayBuffer> {
-  const response = await fetch(`/stocks/${STOCK_VERSION}/${name}.bin`);
+/** Messages of the errors below. They come from a worker, which can only pass on text. */
+export const FILM_UNAVAILABLE = "film unavailable";
+/** The site was updated while this page was open, and the data for this older page is gone. */
+export const FILM_OUTDATED = "film outdated";
 
-  if (!response.ok) {
-    throw new Error(`Could not load film data (${response.status})`);
+async function fetchStock(name: string): Promise<ArrayBuffer> {
+  const response = await fetch(`/stocks/${STOCK_VERSION}/${name}.bin`).catch(() => undefined);
+
+  if (!response?.ok) {
+    throw new Error(response?.status === 404 ? FILM_OUTDATED : FILM_UNAVAILABLE);
   }
 
   return response.arrayBuffer();

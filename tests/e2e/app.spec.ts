@@ -344,6 +344,28 @@ test("a film that cannot be loaded says so and can be tried again", async ({ pag
   await expect(page.getByRole("img", { name: "desert.jpg on Ektar 100" })).toBeVisible();
 });
 
+test("a page that is older than the site says that it must be reloaded", async ({ page }) => {
+  await page.route("**/kodak_ektar_100.bin", (route) => route.fulfill({ status: 404 }));
+  await openApp(page);
+  await page.getByRole("button", { name: "Ektar 100" }).click();
+  const notice = page.getByRole("alert");
+  await expect(notice).toContainText("then reload this page");
+  await expect(notice.getByRole("button")).toHaveCount(0);
+});
+
+test("photos that cannot be saved are named with the reason", async ({ page }) => {
+  await openApp(page);
+  await page
+    .getByTestId("photo-files")
+    .setInputFiles([fixture("rotated.jpg"), fixture("hdr.heic")]);
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  const { data } = await save(page, "Save 2 photos");
+  expect([...unzip(data).keys()]).toEqual(["rotated Portra 400.jpg"]);
+  await expect(page.getByRole("dialog").getByRole("alert")).toContainText(
+    /Could not save hdr\.heic\..*HDR/,
+  );
+});
+
 test("a film that loads slowly does not hold up the next one", async ({ page }) => {
   const waiting: (() => void)[] = [];
   await page.route("**/kodak_ektar_100.bin", async (route) => {
@@ -354,7 +376,13 @@ test("a film that loads slowly does not hold up the next one", async ({ page }) 
   await page.getByRole("button", { name: "Ektar 100" }).click();
   await expect(page.getByText("Loading film…")).toBeVisible();
   await expect(page.getByRole("img", { name: "desert.jpg on Portra 400" })).toBeVisible();
+  // The roll already has the new name, so the old pictures must be gone there.
+  const roll = page.locator(".roll canvas");
+  const widths = () =>
+    roll.evaluateAll((list) => list.map((canvas) => (canvas as HTMLCanvasElement).width));
+  await expect.poll(async () => Math.max(...(await widths()))).toBe(3);
   await page.getByRole("button", { name: "Gold 200" }).click();
+  await expect.poll(async () => Math.min(...(await widths()))).toBeGreaterThan(3);
   await expect(page.getByRole("img", { name: "desert.jpg on Gold 200" })).toBeVisible();
   await expect(page.getByText("Loading film…")).toBeHidden();
 
@@ -445,14 +473,19 @@ test("Stop counts from the click, also when the last photo is just finished", as
   let downloads = 0;
   page.on("download", () => downloads++);
   await page.getByRole("button", { name: "Save", exact: true }).click();
+  // Nothing else happens after the encoder of a PNG file, so the download would start at once.
+  await page.getByRole("combobox", { name: "File type" }).selectOption("png");
   await page.evaluate(() => {
-    // Presses Stop in the very moment in which the finished photo arrives.
     const convert = OffscreenCanvas.prototype.convertToBlob;
     OffscreenCanvas.prototype.convertToBlob = async function (options) {
       const blob = await convert.call(this, options);
-      [...document.querySelectorAll<HTMLButtonElement>("dialog[open] button")]
-        .find((button) => button.textContent!.trim() === "Stop")!
-        .click();
+
+      // Not for thumbnails, which are JPEG files.
+      if (options?.type === "image/png") {
+        [...document.querySelectorAll<HTMLButtonElement>("dialog[open] button")]
+          .find((button) => button.textContent!.trim() === "Stop")!
+          .click();
+      }
 
       return blob;
     };
@@ -502,9 +535,10 @@ test("the licences of all parts come with the site", async ({ request }) => {
     "Yuxi (Evan) You",
     // LibRaw and what it contains.
     "LibRaw LLC",
-    "Jacek Gozdz",
-    "Roland Karlsson",
-    "Adobe Systems Incorporated",
+    "This code is licensed under a (3-clause) BSD license as follows",
+    "THIS SOFTWARE IS PROVIDED BY ROLAND KARLSSON",
+    "Parts of the Adobe DNG SDK 1.4",
+    "typed-cstruct",
     // libheif and what it contains.
     "libde265 HEVC decoder",
     "Universite catholique de Louvain",

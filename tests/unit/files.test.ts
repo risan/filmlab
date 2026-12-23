@@ -156,17 +156,24 @@ describe("HEIC colours", () => {
 
     return data;
   };
-  /** A colour profile with one gamma value. */
-  const profile = (points: number[], gamma: number) => {
+  /** A colour profile. One gamma value stands for all three curves, and without points it is a gray one. */
+  const profile = (points: number[], ...gammas: number[]) => {
+    const curves = points.length === 0 ? ["kTRC"] : ["rTRC", "gTRC", "bTRC"];
     const tags = [
-      ...["rXYZ", "gXYZ", "bXYZ"].map((name, i) => ({
+      ...(points.length === 0 ? [] : ["rXYZ", "gXYZ", "bXYZ"]).map((name, i) => ({
         name,
         data: Buffer.concat([Buffer.from("XYZ \0\0\0\0"), fixed(points.slice(i * 3, i * 3 + 3))]),
       })),
-      { name: "rTRC", data: Buffer.concat([Buffer.from("para\0\0\0\0\0\0\0\0"), fixed([gamma])]) },
+      ...curves.map((name, i) => ({
+        name,
+        data: Buffer.concat([
+          Buffer.from("para\0\0\0\0\0\0\0\0"),
+          fixed([gammas[i] ?? gammas[0]!]),
+        ]),
+      })),
     ];
     const head = Buffer.alloc(132 + tags.length * 12);
-    head.write("RGB ", 16, "latin1");
+    head.write(points.length === 0 ? "GRAY" : "RGB ", 16, "latin1");
     head.writeUInt32BE(tags.length, 128);
     let at = head.length;
     tags.forEach(({ name, data }, i) => {
@@ -188,6 +195,9 @@ describe("HEIC colours", () => {
     expect(heifColorSpace(file(numbers(12, 13)))).toBe("display-p3");
     expect(heifColorSpace(file(profile(SRGB, 2.2)))).toBe("srgb");
     expect(heifColorSpace(file(profile(P3, 2.2)))).toBe("display-p3");
+    expect(heifColorSpace(file(profile([], 2.2)))).toBe("srgb");
+    // The BT.709 curve, which browsers show like sRGB.
+    expect(heifColorSpace(file(numbers(1, 1)))).toBe("srgb");
     // The profile is the more exact one of the two.
     expect(heifColorSpace(file(numbers(1, 13), profile(P3, 2.2)))).toBe("display-p3");
   });
@@ -200,6 +210,8 @@ describe("HEIC colours", () => {
       [numbers(11, 13)],
       [profile(ADOBE, 2.2)],
       [profile(P3, 1)],
+      [profile(P3, 2.2, 2.2, 1)],
+      [profile([], 1)],
       [profile(P3, 2.2), numbers(9, 16)],
     ]) {
       expect(() => heifColorSpace(file(...colors))).toThrow(UNSUPPORTED_COLORS);

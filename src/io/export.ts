@@ -47,37 +47,44 @@ export async function exportPhoto(
   let canvas: OffscreenCanvas | undefined;
   let context: OffscreenCanvasRenderingContext2D | null | undefined;
   const size = { width: 0, height: 0 };
-  await engine.renderFull(
-    photo,
-    settings,
-    longSide,
-    8,
-    (width, height) => {
-      Object.assign(size, { width, height });
-      canvas = new OffscreenCanvas(width, height);
-      // Frequent reading keeps the picture in normal memory, where the encoder needs it.
-      context = canvas.getContext("2d", { alpha: false, willReadFrequently: true });
+  let blob: Blob;
 
-      if (!context) {
-        throw new Error("This photo is too large for your browser. Choose a smaller size.");
-      }
-    },
-    (pixels, area) => {
-      context!.putImageData(
-        new ImageData(pixels as Uint8ClampedArray<ArrayBuffer>, area.width, area.height),
-        area.x,
-        area.y,
-      );
-    },
-    wanted,
-  );
-  const blob = await canvas!.convertToBlob({
-    type: `image/${options.format}`,
-    quality: options.quality / 100,
-  });
-  // Gives the memory back right away instead of at the next cleanup.
-  canvas!.width = 1;
-  canvas!.height = 1;
+  try {
+    await engine.renderFull(
+      photo,
+      settings,
+      longSide,
+      8,
+      (width, height) => {
+        Object.assign(size, { width, height });
+        canvas = new OffscreenCanvas(width, height);
+        // Frequent reading keeps the picture in normal memory, where the encoder needs it.
+        context = canvas.getContext("2d", { alpha: false, willReadFrequently: true });
+
+        if (!context) {
+          throw new Error("This photo is too large for your browser. Choose a smaller size.");
+        }
+      },
+      (pixels, area) => {
+        context!.putImageData(
+          new ImageData(pixels as Uint8ClampedArray<ArrayBuffer>, area.width, area.height),
+          area.x,
+          area.y,
+        );
+      },
+      wanted,
+    );
+    blob = await canvas!.convertToBlob({
+      type: `image/${options.format}`,
+      quality: options.quality / 100,
+    });
+  } finally {
+    // Gives the memory back right away instead of at the next cleanup.
+    if (canvas) {
+      canvas.width = 1;
+      canvas.height = 1;
+    }
+  }
 
   if (options.format === "jpeg") {
     const camera = readExif(await photo.file.arrayBuffer());

@@ -10,7 +10,7 @@ import {
 import { FORMATS, type Settings } from "../settings";
 import { filmInfo, TC_SIZE } from "../stocks";
 import type { FilmInfo, Tables, Vec3 } from "../types";
-import { Context, kernelRadius, Program, type Target } from "./context";
+import { Context, kernelRadius, Program, type Target, type TargetFormat } from "./context";
 import type { PhotoLook, PhotoTexture } from "./photo";
 import {
   BLUR,
@@ -237,6 +237,8 @@ export class Pipeline {
   private output?: Target;
   private lightKey = "";
   private inhibitKey = "";
+  /** Everything above and all temporary pictures, so nothing is left behind when a step fails. */
+  private readonly owned = new Set<Target>();
 
   constructor(
     private readonly renderer: Renderer,
@@ -244,29 +246,60 @@ export class Pipeline {
   ) {}
 
   dispose(): void {
-    const { context } = this.renderer;
-    context.delete(this.halation?.map.texture, this.output?.texture);
     this.dropTargets();
+    this.free(...this.owned);
     this.halation = undefined;
     this.output = undefined;
   }
 
+  private target(width: number, height: number, format: TargetFormat): Target {
+    const target = this.renderer.context.target(width, height, format);
+    this.owned.add(target);
+
+    return target;
+  }
+
+  private free(...targets: (Target | undefined)[]): void {
+    for (const target of targets) {
+      if (target) {
+        this.owned.delete(target);
+        this.renderer.context.delete(target.texture);
+      }
+    }
+  }
+
   private dropTargets(): void {
-    this.renderer.context.delete(
-      ...Object.values(this.targets ?? {}).map((target) => target.texture),
-    );
+    this.free(...Object.values(this.targets ?? {}));
     this.targets = undefined;
     this.lightKey = "";
     this.inhibitKey = "";
   }
 
-  /** `capacity` is the largest size this pipeline will draw, so tiles of different sizes can share memory. */
+  /**
+   * `capacity` is the largest size this pipeline will draw, so tiles of different sizes can share memory.
+   * After an error nothing is kept, so the next try starts from the beginning.
+   */
   render(
     shot: Shot,
     textures: TableTextures,
     settings: Settings,
     view: View,
     capacity = { width: view.width, height: view.height },
+  ): Target {
+    try {
+      return this.run(shot, textures, settings, view, capacity);
+    } catch (error) {
+      this.dispose();
+      throw error;
+    }
+  }
+
+  private run(
+    shot: Shot,
+    textures: TableTextures,
+    settings: Settings,
+    view: View,
+    capacity: { width: number; height: number },
   ): Target {
     const { context, programs } = this.renderer;
     const { gl } = context;
@@ -282,10 +315,10 @@ export class Pipeline {
       this.output.width !== capacity.width ||
       this.output.height !== capacity.height
     ) {
-      context.delete(this.output?.texture);
+      this.free(this.output);
       this.dropTargets();
-      const half = () => context.target(capacity.width, capacity.height, "half");
-      this.output = context.target(capacity.width, capacity.height, this.outputFormat);
+      const half = () => this.target(capacity.width, capacity.height, "half");
+      this.output = this.target(capacity.width, capacity.height, this.outputFormat);
       this.targets = { light: half(), spread: half(), first: half(), second: half() };
     }
 
@@ -520,7 +553,7 @@ export class Pipeline {
     const width = Math.max(1, Math.round(view.frameWidth * ratio));
     const height = Math.max(1, Math.round(view.frameHeight * ratio));
     const [large, small, first, second, map] = [2, 1, 1, 1, 1].map((n) =>
-      context.target(width * n, height * n, "half"),
+      this.target(width * n, height * n, "half"),
     ) as [Target, Target, Target, Target, Target];
 
     this.renderer.expose(
@@ -556,13 +589,7 @@ export class Pipeline {
       share,
       0,
     );
-    context.delete(
-      large.texture,
-      small.texture,
-      first.texture,
-      second.texture,
-      this.halation?.map.texture,
-    );
+    this.free(large, small, first, second, this.halation?.map);
     this.halation = { key, map };
 
     return map;

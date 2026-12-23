@@ -297,51 +297,118 @@ test("a small export of a large photo needs little graphics memory", async ({ pa
 test("a photo is never saved when anything did not fit into graphics memory", async ({ page }) => {
   const result = await page.evaluate(async () => {
     const { harness } = window;
-    const gl = harness.canvas.getContext("webgl2")!;
+    const memory = harness.watchMemory();
     const file = await harness.paint(64, 64, [{ x: 0, y: 0, width: 64, height: 64, color: "red" }]);
-    let count = 0;
-    let broken = -1;
-
-    // An impossible size gives the same kind of error as a full graphics memory.
-    for (const name of ["texStorage2D", "texStorage3D", "texImage2D", "texImage3D"] as const) {
-      const make = (gl[name] as (...values: unknown[]) => void).bind(gl);
-      Object.assign(gl, {
-        [name]: (...values: unknown[]) => {
-          if (count++ === broken) {
-            gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, 1_000_000, 1);
-          } else {
-            make(...values);
-          }
-        },
-      });
-    }
-
-    const save = () =>
-      harness.render(file, {}).then(
+    const save = async (broken: number) => {
+      const { textures, fences } = memory;
+      Object.assign(memory, { requests: 0, broken });
+      const message = await harness.render(file, {}).then(
         () => "saved",
         (error: Error) => error.message,
       );
-    const whole = await save();
-    const total = count;
-    const messages = [];
 
-    for (broken = 0; broken < total; broken++) {
-      count = 0;
-      messages.push(await save());
+      return { message, left: memory.textures - textures + memory.fences - fences };
+    };
+    const whole = await save(-1);
+    const total = memory.requests;
+    const failed = [];
+
+    for (let i = 0; i < total; i++) {
+      failed.push(await save(i));
     }
 
-    count = 0;
-
-    return { whole, total, messages, after: await save() };
+    return { whole, total, failed, after: await save(-1) };
   });
-  expect(result.whole).toBe("saved");
+  expect(result.whole).toEqual({ message: "saved", left: 0 });
   expect(result.total).toBeGreaterThan(5);
 
-  for (const message of result.messages) {
+  for (const { message, left } of result.failed) {
     expect(message).toContain("could not draw this photo");
+    // Nothing stays in graphics memory, which is short in this moment.
+    expect(left).toBe(0);
   }
 
-  expect(result.after).toBe("saved");
+  expect(result.after).toEqual({ message: "saved", left: 0 });
+});
+
+test("the picture on screen recovers when something did not fit once", async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const { harness } = window;
+    const { engine, canvas } = harness;
+    const { DEFAULTS } = await import("/src/engine/settings.ts" as string);
+    const settings = { ...DEFAULTS, halation: 150, grain: 0 };
+    const file = await harness.paint(400, 300, [
+      { x: 0, y: 0, width: 400, height: 300, color: "rgb(200 60 50)" },
+    ]);
+    [canvas.width, canvas.height] = [400, 300];
+    engine.stage = { ...engine.stage, compare: "off" };
+    engine.update(settings, false);
+    await engine.show({ id: "photo", file, seed: 1 });
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    const look = async () => {
+      await harness.lookAtScreen();
+
+      return harness.measure({ x: 150, y: 100, width: 100, height: 100 }).mean;
+    };
+    const right = await look();
+    let errors = 0;
+    engine.onError = () => errors++;
+    const memory = harness.watchMemory();
+    const seen = [];
+
+    for (let broken = 0; broken < 5; broken++) {
+      // Another size needs new memory, and the way back to the first size as well.
+      canvas.width = 300;
+      await look();
+      Object.assign(memory, { requests: 0, broken });
+      canvas.width = 400;
+      const during = await look();
+      seen.push({ during, after: await look() });
+    }
+
+    return { right, errors, seen };
+  });
+  expect(result.errors).toBe(5);
+  expect(result.right[0]).toBeGreaterThan(100);
+
+  for (const { during, after } of result.seen) {
+    expect(distance(during, [0, 0, 0])).toBeLessThan(2);
+    expect(distance(after, result.right)).toBeLessThan(1);
+  }
+});
+
+test("a large RAW photo is only developed in full when its details can be shown", async ({
+  page,
+}) => {
+  const result = await page.evaluate(async () => {
+    const { harness } = window;
+    const { engine, canvas } = harness;
+    const gl = canvas.getContext("webgl2")!;
+    const ask = gl.getParameter.bind(gl);
+    // A small limit does the same for this photo as the usual limits do for a much larger one.
+    gl.getParameter = (name) => (name === gl.MAX_TEXTURE_SIZE ? 2000 : ask(name));
+    let developed = 0;
+    const send = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (...values: unknown[]) {
+      developed += (values[0] as { fullLimit?: number }).fullLimit ? 1 : 0;
+      Reflect.apply(send, this, values);
+    };
+    [canvas.width, canvas.height] = [1600, 1100];
+    const { DEFAULTS } = await import("/src/engine/settings.ts" as string);
+    engine.update({ ...DEFAULTS, strength: 0 }, false);
+    engine.stage = { ...engine.stage, compare: "off" };
+    await engine.show({ id: "raw", file: await harness.raw(3000, 2000), seed: 1 });
+    const wait = async (zoom: number) => {
+      engine.stage = { ...engine.stage, zoom };
+      engine.invalidate();
+      await new Promise((resolve) => setTimeout(resolve, 600));
+
+      return developed;
+    };
+
+    return { fit: await wait(0), between: await wait(0.96), close: await wait(2) };
+  });
+  expect(result).toEqual({ fit: 0, between: 0, close: 1 });
 });
 
 test("no photo is decoded for a film that cannot be loaded", async ({ page }) => {

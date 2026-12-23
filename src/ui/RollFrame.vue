@@ -9,6 +9,7 @@ const visible = ref(false);
 const look = computed(() => JSON.stringify(settingsOf(photo)));
 let turn = 0;
 let shown = "";
+let shownFilm = "";
 let observer: IntersectionObserver | undefined;
 
 /** Shows the photo with its current look. Waits until a slider is let go. */
@@ -35,6 +36,16 @@ watch(
     if (dragging.value || !photo.thumbnail || shown === wanted) {
       return;
     }
+
+    const { film } = settingsOf(photo);
+
+    // The name below changes at once, so the picture of another film must not stay above it.
+    if (shownFilm !== film) {
+      clearSmall(target);
+      shown = "";
+    }
+
+    shownFilm = film;
 
     if (
       await drawSmall(

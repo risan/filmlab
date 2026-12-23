@@ -262,7 +262,10 @@ const NCLX_PRIMARIES: Record<number, PredefinedColorSpace> = {
   2: "srgb",
   12: "display-p3",
 };
-/** The curves of BT.709, BT.601, sRGB and BT.2020. Viewers show all of them like sRGB. */
+/**
+ * The curves of BT.709, BT.601, sRGB and BT.2020. Chromium, Safari and Firefox show all of them exactly like
+ * sRGB in the formats they read themselves, so photos look the same here.
+ */
 const NCLX_CURVES = [1, 2, 6, 13, 14, 15];
 
 /** Light that a profile gives for half of the largest value, from 0 to 1. */
@@ -304,25 +307,26 @@ function profileSpace(view: DataView, start: number): PredefinedColorSpace | und
   }
 
   const points = ["rXYZ", "gXYZ", "bXYZ"].map((name) => tags.get(name));
-  const curve = tags.get("rTRC");
+  const gray = text(view, start + 16, 4) === "GRAY";
+  const curves = (gray ? ["kTRC"] : ["rTRC", "gTRC", "bTRC"]).map((name) => tags.get(name));
+  // The sRGB curve gives 0.214. Anything far away is another kind of curve, for example for HDR.
+  const usual = curves.every((at) => {
+    const middle = at === undefined ? undefined : middleOfCurve(view, at);
 
-  if (text(view, start + 16, 4) === "GRAY") {
-    return "srgb";
+    return middle !== undefined && Math.abs(middle - 0.214) < 0.03;
+  });
+
+  if (!usual || (!gray && points.includes(undefined))) {
+    return undefined;
   }
 
-  if (curve === undefined || points.includes(undefined)) {
-    return undefined;
+  if (gray) {
+    return "srgb";
   }
 
   const measured = points.flatMap((at) =>
     [8, 12, 16].map((offset) => view.getInt32(at! + offset) / 65536),
   );
-  const middle = middleOfCurve(view, curve);
-
-  // The sRGB curve gives 0.214. Anything far away is another kind of curve, for example for HDR.
-  if (middle === undefined || Math.abs(middle - 0.214) > 0.03) {
-    return undefined;
-  }
 
   return (["srgb", "display-p3"] as const).find((space) =>
     PRIMARIES[space].every((value, i) => Math.abs(value - measured[i]!) < 0.02),

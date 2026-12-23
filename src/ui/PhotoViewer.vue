@@ -13,9 +13,9 @@ import {
 import { Engine, type CompareMode, type Layout, type Look } from "../engine/engine";
 import { UnsupportedError } from "../engine/gl/context";
 import { filmCard } from "../films";
-import { UNSUPPORTED_COLORS } from "../io/heif";
 import { active, dragging, notify, photos, settings } from "../store";
 import { engine, engineError, setEngine } from "./engine-host";
+import { advice, isOutdated } from "./problems";
 
 const canvas = useTemplateRef<HTMLCanvasElement>("canvas");
 const area = useTemplateRef<HTMLDivElement>("area");
@@ -26,7 +26,7 @@ const zoom = ref(0);
 const center = reactive({ x: 0.5, y: 0.5 });
 const loading = ref(false);
 const failed = ref("");
-const look = shallowRef<Look>({ failed: false });
+const look = shallowRef<Look>({});
 const layout = shallowRef<Layout>();
 /** Canvas pixels per CSS pixel. */
 const density = ref(1);
@@ -56,7 +56,7 @@ const frame = computed(() => {
 
 /** Names the film that is really in the picture, also while another one is loading. */
 const shownFilm = computed(() => filmCard(look.value.film ?? settings.value.film).name);
-const filmPending = computed(() => !look.value.failed && look.value.film !== settings.value.film);
+const filmPending = computed(() => !look.value.error && look.value.film !== settings.value.film);
 
 /** Side by side, each half of the canvas holds one centred picture. */
 const besideLeft = computed(() =>
@@ -164,19 +164,15 @@ watch(
     loading.value = true;
 
     try {
-      if (await engine.value.show({ id: photo.id, file: toRaw(photo.file), seed: photo.seed })) {
-        loading.value = false;
-      }
+      // Loading ends with the first drawing, which can also have to wait for the film.
+      await engine.value.show({ id: photo.id, file: toRaw(photo.file), seed: photo.seed });
     } catch (error) {
       console.error(error);
 
       if (active.value?.id === photo.id) {
         engine.value.clear();
         loading.value = false;
-        failed.value =
-          error instanceof Error && error.message === UNSUPPORTED_COLORS
-            ? `${photo.file.name} has HDR or other special colours that this browser cannot open. Use Safari, or save the photo as JPEG first.`
-            : `${photo.file.name} could not be opened. The file may be damaged, or its format is not supported.`;
+        failed.value = `${photo.file.name} could not be opened. ${advice(error, "The file may be damaged, or its format is not supported.")}`;
       }
     }
   },
@@ -395,11 +391,19 @@ defineExpose({ holding });
       </template>
 
       <p v-if="engineError || failed" class="notice" role="alert">{{ engineError || failed }}</p>
-      <p v-else-if="loading" class="loading" role="status">Opening photo…</p>
-      <div v-else-if="active && look.failed" class="notice unready" role="alert">
-        <p>This film could not be loaded. Check your internet connection.</p>
-        <button type="button" class="button" @pointerdown.stop @click="retry">Try again</button>
+      <div v-else-if="active && look.error" class="notice unready" role="alert">
+        <p>{{ advice(look.error, "This film could not be loaded.") }}</p>
+        <button
+          v-if="!isOutdated(look.error)"
+          type="button"
+          class="button"
+          @pointerdown.stop
+          @click="retry"
+        >
+          Try again
+        </button>
       </div>
+      <p v-else-if="loading" class="loading" role="status">Opening photo…</p>
       <p v-else-if="active && filmPending" class="loading pending" role="status">Loading film…</p>
       <p v-else-if="photos.length === 0" class="notice">
         Drop photos here, or choose “Add photos”.

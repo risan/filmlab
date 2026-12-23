@@ -11,6 +11,7 @@ import {
 } from "../io/export";
 import { active, photos, settingsOf, type PhotoItem } from "../store";
 import { engine } from "./engine-host";
+import { advice } from "./problems";
 
 /** Finished photos that wait for the user to take them. */
 interface Ready {
@@ -22,7 +23,8 @@ const dialog = useTemplateRef<HTMLDialogElement>("dialog");
 const options = reactive<ExportOptions>({ format: "jpeg", quality: 92, longSide: 0 });
 const scope = ref<"one" | "all">("one");
 const progress = ref<{ done: number; total: number }>();
-const problems = ref<string[]>([]);
+/** Names of photos that could not be saved, by what the user can do about it. */
+const problems = ref(new Map<string, string[]>());
 const ready = shallowRef<Ready>();
 const result = ref("");
 /** Every batch has its own mark, so stopping one can never stop or revive another. */
@@ -42,7 +44,7 @@ const chosen = computed<PhotoItem[]>(() => {
 });
 
 function forget(): void {
-  problems.value = [];
+  problems.value.clear();
   ready.value = undefined;
   result.value = "";
 }
@@ -109,7 +111,8 @@ async function save(): Promise<void> {
     } catch (error) {
       if (!run.stopped) {
         console.error(error);
-        problems.value.push(source.file.name);
+        const reason = advice(error, "Try a smaller size, or close other tabs to free memory.");
+        problems.value.set(reason, [...(problems.value.get(reason) ?? []), source.file.name]);
       }
     }
 
@@ -213,10 +216,11 @@ defineExpose({ open });
         </p>
       </div>
       <p v-if="result" role="status">{{ result }}</p>
-      <p v-if="problems.length > 0" role="alert">
-        Could not save {{ problems.join(", ") }}. Try a smaller size, or close other tabs to free
-        memory.
-      </p>
+      <div v-if="problems.size > 0" role="alert">
+        <p v-for="[reason, names] in problems" :key="reason">
+          Could not save {{ names.join(", ") }}. {{ reason }}
+        </p>
+      </div>
 
       <div class="actions">
         <button type="button" class="button" @click="close">

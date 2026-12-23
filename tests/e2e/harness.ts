@@ -109,6 +109,74 @@ const harness = {
     };
   },
 
+  /** Counts graphics memory. Request number `broken` fails, in the same way as with a full memory. */
+  watchMemory(): { requests: number; broken: number; textures: number; fences: number } {
+    const gl = harness.canvas.getContext("webgl2")!;
+    const memory = { requests: 0, broken: -1, textures: 0, fences: 0 };
+    const wrap = (name: string, before: () => boolean) => {
+      const real = (Reflect.get(gl, name) as (...values: unknown[]) => unknown).bind(gl);
+      Object.assign(gl, {
+        [name]: (...values: unknown[]) => (before() ? real(...values) : undefined),
+      });
+    };
+    const tooLarge = gl.texStorage2D.bind(gl, gl.TEXTURE_2D, 1, gl.RGBA8, 1_000_000, 1);
+
+    for (const name of ["texStorage2D", "texStorage3D", "texImage2D", "texImage3D"]) {
+      wrap(name, () => {
+        if (memory.requests++ === memory.broken) {
+          tooLarge();
+
+          return false;
+        }
+
+        return true;
+      });
+    }
+
+    const count = (name: string, kind: "textures" | "fences", step: number) =>
+      wrap(name, () => {
+        memory[kind] += step;
+
+        return true;
+      });
+    count("createTexture", "textures", 1);
+    count("deleteTexture", "textures", -1);
+    count("fenceSync", "fences", 1);
+    count("deleteSync", "fences", -1);
+
+    return memory;
+  },
+
+  /** A gray RAW photo of any size, made from the header of the small one. */
+  async raw(width: number, height: number): Promise<File> {
+    const small = await (await load("/tests/fixtures/photo.dng")).arrayBuffer();
+    const view = new DataView(small);
+    const start = view.getUint32(4, true);
+    let strip = 0;
+
+    for (let i = 0; i < view.getUint16(start, true); i++) {
+      const entry = start + 2 + i * 12;
+      const tag = view.getUint16(entry, true);
+      const change = new Map([
+        [256, width],
+        [257, height],
+        [278, height],
+        [279, width * height * 2],
+      ]).get(tag);
+
+      if (change) {
+        view.setUint32(entry + 8, change, true);
+      } else if (tag === 273) {
+        strip = view.getUint32(entry + 8, true);
+      }
+    }
+
+    return new File(
+      [small.slice(0, strip), new Uint8Array(width * height * 2).fill(0x40)],
+      "large.dng",
+    );
+  },
+
   /** What the engine shows on screen right now. Drawn and read in the same frame. */
   async lookAtScreen(): Promise<void> {
     const { canvas } = harness;
