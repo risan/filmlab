@@ -20,7 +20,13 @@ interface Ready {
 }
 
 const dialog = useTemplateRef<HTMLDialogElement>("dialog");
-const options = reactive<ExportOptions>({ format: "jpeg", quality: 92, longSide: 0 });
+const options = reactive<ExportOptions>({
+  format: "jpeg",
+  quality: 92,
+  longSide: 0,
+  // On from the start: many people do not know that a photo tells where it was taken.
+  removePlace: true,
+});
 const scope = ref<"one" | "all">("one");
 const progress = ref<{ done: number; total: number }>();
 /** Names of photos that could not be saved, by what the user can do about it. */
@@ -203,6 +209,10 @@ defineExpose({ open });
           <span class="row">JPEG quality <b>{{ options.quality }}</b></span>
           <input v-model.number="options.quality" type="range" min="60" max="100" />
         </label>
+        <label v-if="options.format === 'jpeg'" class="check">
+          <input v-model="options.removePlace" type="checkbox" />
+          Remove the GPS location where the photo was taken
+        </label>
       </fieldset>
 
       <div v-if="progress" class="progress" role="status">
@@ -286,8 +296,21 @@ label {
   justify-content: space-between;
 }
 
-input[type="range"] {
+input {
   accent-color: var(--ink);
+}
+
+.check {
+  grid-template-columns: auto 1fr;
+  gap: 10px;
+  align-items: center;
+  min-height: 44px;
+}
+
+.check input {
+  width: 20px;
+  height: 20px;
+  margin: 0;
 }
 
 progress {

@@ -64,6 +64,7 @@ const harness = {
       format: "png",
       quality: 100,
       longSide: 0,
+      removePlace: true,
       ...options,
     });
   },
