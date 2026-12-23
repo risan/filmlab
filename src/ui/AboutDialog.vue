@@ -16,7 +16,7 @@ defineExpose({ open: () => dialog.value!.showModal() });
       prints it on paper. The numbers come from the data sheets that the film makers publish.
     </p>
     <h3>Your photos stay with you</h3>
-    <p>Everything runs in your browser. No photo is ever uploaded, and there is no tracking.</p>
+    <p>Everything runs in your browser. No photo is ever uploaded.</p>
     <h3>How exact is it?</h3>
     <p>
       Most films follow published data. The colours of the lab scan and the strength of the grain

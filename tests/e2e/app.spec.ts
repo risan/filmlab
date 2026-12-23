@@ -56,6 +56,35 @@ test("starts with samples, changes film, and talks to no other server", async ({
   expect(watch.problems).toEqual([]);
 });
 
+test("lets Cloudflare count visits, but sends nothing to other sites", async ({ page }) => {
+  const sent: string[] = [];
+  const count = "https://static.cloudflareinsights.com/beacon.min.js/v1";
+  await page.route("**/cdn-cgi/rum", (route) => {
+    sent.push("visit");
+
+    return route.fulfill({ status: 204 });
+  });
+  await page.route("https://example.com/**", (route) => {
+    sent.push("photo");
+
+    return route.fulfill({ status: 204 });
+  });
+  // Stands in for the script that Cloudflare adds to the live page.
+  await page.route(count, (route) =>
+    route.fulfill({
+      contentType: "text/javascript",
+      headers: { "access-control-allow-origin": "*" },
+      body: 'fetch("/cdn-cgi/rum", { method: "POST" });',
+    }),
+  );
+  await openApp(page);
+  await page.addScriptTag({ url: count, type: "module" });
+  await expect.poll(() => sent).toEqual(["visit"]);
+  const send = () => fetch("https://example.com/", { method: "POST", body: "photo" });
+  await expect(page.evaluate(send)).rejects.toThrow("TypeError");
+  expect(sent).toEqual(["visit"]);
+});
+
 test("finds films by kind, and follows the film when it changes", async ({ page }) => {
   await openApp(page);
   const kind = (name: string) => page.getByRole("button", { name, exact: true });
