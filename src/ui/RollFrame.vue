@@ -1,0 +1,104 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from "vue";
+import { dragging, settingsOf, type PhotoItem } from "../store";
+import { clearSmall, drawSmall } from "./engine-host";
+
+const { photo } = defineProps<{ photo: PhotoItem }>();
+const canvas = useTemplateRef<HTMLCanvasElement>("canvas");
+const visible = ref(false);
+const look = computed(() => JSON.stringify(settingsOf(photo)));
+let turn = 0;
+let shown = "";
+let shownFilm = "";
+let observer: IntersectionObserver | undefined;
+
+/** Shows the photo with its current look. Waits until a slider is let go. */
+watch(
+  [look, () => photo.thumbnail, visible, dragging],
+  async () => {
+    const mine = ++turn;
+    const target = canvas.value;
+
+    if (!target) {
+      return;
+    }
+
+    if (!visible.value) {
+      // Frames outside the screen give their memory back. A batch can have hundreds of them.
+      clearSmall(target);
+      shown = "";
+
+      return;
+    }
+
+    const wanted = look.value;
+
+    if (dragging.value || !photo.thumbnail || shown === wanted) {
+      return;
+    }
+
+    const { film } = settingsOf(photo);
+
+    // The name below changes at once, so the picture of another film must not stay above it.
+    if (shownFilm !== film) {
+      clearSmall(target);
+      shown = "";
+    }
+
+    shownFilm = film;
+
+    if (
+      await drawSmall(
+        target,
+        photo.thumbnail,
+        { ...settingsOf(photo) },
+        photo.seed,
+        () => mine === turn,
+      )
+    ) {
+      shown = wanted;
+    } else if (mine === turn) {
+      clearSmall(target);
+      shown = "";
+    }
+  },
+  { flush: "post" },
+);
+
+onMounted(() => {
+  observer = new IntersectionObserver((entries) => {
+    visible.value = entries.at(-1)!.isIntersecting;
+  });
+  observer.observe(canvas.value!);
+});
+
+onBeforeUnmount(() => {
+  turn++;
+  observer?.disconnect();
+});
+</script>
+
+<template>
+  <canvas
+    ref="canvas"
+    width="3"
+    height="2"
+    :style="{
+      aspectRatio: photo.thumbnail
+        ? `${photo.thumbnail.width} / ${photo.thumbnail.height}`
+        : '3 / 2',
+    }"
+    aria-hidden="true"
+  ></canvas>
+</template>
+
+<style scoped>
+canvas {
+  display: block;
+  width: auto;
+  height: 100%;
+  min-width: 48px;
+  border-radius: 2px;
+  background: #2b2b2b;
+}
+</style>

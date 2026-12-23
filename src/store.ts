@@ -1,0 +1,320 @@
+import { computed, reactive, ref, shallowRef, toRaw, watch } from "vue";
+import { DEFAULTS, sanitizeSettings, type Settings } from "./engine/settings";
+import { FILM_IDS, PAPER_IDS } from "./engine/stocks";
+import { decodeThumbnail, isPhoto, type Thumbnail } from "./io/decode";
+import {
+  MAX_PRESETS,
+  mergePresets,
+  parsePresets,
+  PRESET_FILE_LIMIT,
+  serializePresets,
+  type Preset,
+} from "./presets";
+
+export interface PhotoItem {
+  id: string;
+  file: File;
+  seed: number;
+  sample: boolean;
+  thumbnail?: Thumbnail;
+  failed: boolean;
+  /** Settings of its own. Photos without them follow the shared look. */
+  own?: Settings;
+}
+
+const LOOK_KEY = "filmlab.look";
+const PRESETS_KEY = "filmlab.presets";
+const HISTORY_LIMIT = 100;
+
+function readStorage(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    // Storage is blocked in some private windows. The app works without it.
+    return null;
+  }
+}
+
+/** Returns false when the browser refuses to store more. */
+function writeStorage(key: string, value: string): boolean {
+  try {
+    localStorage.setItem(key, value);
+
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function savedLook(): Settings {
+  try {
+    return sanitizeSettings(JSON.parse(readStorage(LOOK_KEY) ?? "null"), FILM_IDS, PAPER_IDS);
+  } catch {
+    return { ...DEFAULTS };
+  }
+}
+
+function savedPresets(): Preset[] {
+  const saved = readStorage(PRESETS_KEY);
+
+  try {
+    return saved ? parsePresets(saved) : [];
+  } catch {
+    return [];
+  }
+}
+
+export const photos = ref<PhotoItem[]>([]);
+export const activeId = ref<string>();
+export const shared = reactive<Settings>(savedLook());
+export const presets = shallowRef<Preset[]>(savedPresets());
+export const message = ref("");
+/** True while a slider is being dragged. */
+export const dragging = ref(false);
+
+export const active = computed(() => photos.value.find((photo) => photo.id === activeId.value));
+/** The settings that the controls change right now. */
+export const settings = computed<Settings>(() => active.value?.own ?? shared);
+
+export function settingsOf(photo: PhotoItem): Settings {
+  return photo.own ?? shared;
+}
+
+let messageTimer: ReturnType<typeof setTimeout> | undefined;
+
+export function notify(text: string): void {
+  clearTimeout(messageTimer);
+  message.value = text;
+  messageTimer = setTimeout(() => {
+    message.value = "";
+  }, 6000);
+}
+
+/** How things were before a change. Without a photo, it is about the shared look. */
+interface Step {
+  photoId?: string;
+  /** Missing when the photo had no look of its own. */
+  settings?: Settings;
+}
+
+const past = ref<Step[]>([]);
+export const canUndo = computed(() => past.value.length > 0);
+let openChange: string | undefined;
+
+function remember(step: Step): void {
+  past.value.push(step);
+
+  if (past.value.length > HISTORY_LIMIT) {
+    past.value.shift();
+  }
+}
+
+/** Changes the look. Changes with the same `gesture` count as one step for undo. */
+export function change(values: Partial<Settings>, gesture?: string): void {
+  if (!gesture || gesture !== openChange) {
+    remember({
+      photoId: active.value?.own ? active.value.id : undefined,
+      settings: { ...toRaw(settings.value) },
+    });
+  }
+
+  openChange = gesture;
+  Object.assign(settings.value, values);
+}
+
+export function endGesture(): void {
+  openChange = undefined;
+}
+
+export function undo(): void {
+  const step = past.value.pop();
+  endGesture();
+
+  if (!step) {
+    return;
+  }
+
+  if (!step.photoId) {
+    Object.assign(shared, step.settings);
+
+    return;
+  }
+
+  const photo = photos.value.find((item) => item.id === step.photoId);
+
+  if (photo) {
+    photo.own = step.settings;
+    // Shows what was undone.
+    activeId.value = photo.id;
+  }
+}
+
+export function setOwnLook(own: boolean): void {
+  const photo = active.value;
+
+  if (!photo || own === (photo.own !== undefined)) {
+    return;
+  }
+
+  endGesture();
+  remember({ photoId: photo.id, settings: photo.own && { ...toRaw(photo.own) } });
+  photo.own = own ? { ...toRaw(shared) } : undefined;
+}
+
+watch(shared, () => writeStorage(LOOK_KEY, JSON.stringify(shared)));
+
+/** Changes the list, and says so only when it was really stored. */
+export function setPresets(list: Preset[], done = ""): void {
+  // A longer list could be stored, but not read again.
+  if (list.length > MAX_PRESETS) {
+    notify(`There is room for ${MAX_PRESETS} presets. Delete some first.`);
+
+    return;
+  }
+
+  presets.value = list;
+
+  if (!writeStorage(PRESETS_KEY, serializePresets(list))) {
+    notify("Your browser did not store the presets. Export them to a file to keep them.");
+  } else if (done) {
+    notify(done);
+  }
+}
+
+export function savePreset(name: string): void {
+  const replaces = presets.value.some((preset) => preset.name === name);
+  setPresets(
+    mergePresets(presets.value, [{ name, settings: { ...toRaw(settings.value) } }]),
+    replaces ? `Updated “${name}”.` : `Saved “${name}”.`,
+  );
+}
+
+export async function importPresets(file: File): Promise<void> {
+  if (file.size > PRESET_FILE_LIMIT) {
+    notify("This file is too large to be a preset file.");
+
+    return;
+  }
+
+  try {
+    const added = parsePresets(await file.text());
+
+    if (added.length === 0) {
+      notify("This file has no presets in it.");
+
+      return;
+    }
+
+    setPresets(
+      mergePresets(presets.value, added),
+      added.length === 1 ? "Imported 1 preset." : `Imported ${added.length} presets.`,
+    );
+  } catch {
+    notify("This is not a preset file. Choose a .json file that was exported here.");
+  }
+}
+
+let thumbnailQueue = Promise.resolve();
+let nextSeed = 1;
+
+function createItem(file: File, sample: boolean): PhotoItem {
+  return { id: crypto.randomUUID(), file, seed: nextSeed++, sample, failed: false };
+}
+
+/** Thumbnails are made one after the other, so a large batch does not fill the memory. */
+function queueThumbnail(id: string): void {
+  thumbnailQueue = thumbnailQueue.then(async () => {
+    const find = () => photos.value.find((item) => item.id === id);
+    const file = find()?.file;
+
+    if (!file) {
+      return;
+    }
+
+    try {
+      const thumbnail = await decodeThumbnail(toRaw(file), () => find() !== undefined);
+      const photo = find();
+
+      if (photo) {
+        photo.thumbnail = thumbnail;
+      }
+    } catch {
+      const photo = find();
+
+      if (photo) {
+        photo.failed = true;
+      }
+    }
+  });
+}
+
+export function addFiles(files: Iterable<File>, sample = false): void {
+  const all = [...files];
+  const usable = all.filter(isPhoto);
+
+  if (usable.length < all.length) {
+    const skipped = all.length - usable.length;
+    notify(
+      skipped === 1
+        ? `${all.find((file) => !isPhoto(file))!.name} is not a photo.`
+        : `${skipped} files are not photos.`,
+    );
+  }
+
+  if (usable.length === 0) {
+    return;
+  }
+
+  if (!sample) {
+    for (const photo of photos.value.filter((item) => item.sample)) {
+      removePhoto(photo.id);
+    }
+  }
+
+  const items = usable.map((file) => createItem(file, sample));
+  photos.value.push(...items);
+  activeId.value = items[0]!.id;
+
+  for (const item of items) {
+    queueThumbnail(item.id);
+  }
+}
+
+export function removePhoto(id: string): void {
+  const index = photos.value.findIndex((photo) => photo.id === id);
+
+  if (index < 0) {
+    return;
+  }
+
+  photos.value.splice(index, 1);
+  past.value = past.value.filter((step) => step.photoId !== id);
+
+  if (activeId.value === id) {
+    activeId.value = (photos.value[index] ?? photos.value[index - 1])?.id;
+  }
+}
+
+const SAMPLES = ["desert.jpg", "night.jpg", "flowers.jpg"];
+
+export async function addSamples(): Promise<void> {
+  try {
+    const files = await Promise.all(
+      SAMPLES.map(async (name) => {
+        const response = await fetch(`/samples/${name}`);
+
+        if (!response.ok) {
+          throw new Error(`Sample ${name} is missing`);
+        }
+
+        return new File([await response.blob()], name, { type: "image/jpeg" });
+      }),
+    );
+
+    if (photos.value.length === 0) {
+      addFiles(files, true);
+    }
+  } catch {
+    notify("The sample photos could not be loaded. You can still add your own.");
+  }
+}

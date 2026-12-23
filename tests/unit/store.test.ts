@@ -1,0 +1,115 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { DEFAULTS } from "../../src/engine/settings";
+import * as store from "../../src/store";
+
+const { photos, active, activeId, shared, settings, change, undo, setOwnLook, canUndo } = store;
+
+beforeEach(() => {
+  while (photos.value.length > 0) {
+    store.removePhoto(photos.value[0]!.id);
+  }
+
+  while (canUndo.value) {
+    undo();
+  }
+
+  Object.assign(shared, DEFAULTS);
+  store.addFiles([new File(["a"], "a.jpg"), new File(["b"], "b.jpg")]);
+});
+
+describe("looks and undo", () => {
+  it("keeps a photo's own look when its button is pressed again", () => {
+    setOwnLook(true);
+    change({ contrast: 20 });
+    setOwnLook(true);
+    expect(settings.value.contrast).toBe(20);
+    expect(shared.contrast).toBe(0);
+  });
+
+  it("brings a look back that was dropped for the shared one", () => {
+    setOwnLook(true);
+    change({ contrast: 20 });
+    change({ warmth: 5 });
+    setOwnLook(false);
+    expect(settings.value.contrast).toBe(0);
+    undo();
+    expect(active.value!.own).toMatchObject({ contrast: 20, warmth: 5 });
+    undo();
+    undo();
+    expect(active.value!.own).toMatchObject({ contrast: 0 });
+    undo();
+    expect(active.value!.own).toBeUndefined();
+    expect(canUndo.value).toBe(false);
+  });
+
+  it("shows the photo that an undone change belongs to", () => {
+    const [first, second] = photos.value;
+    setOwnLook(true);
+    change({ contrast: 20 });
+    activeId.value = second!.id;
+    undo();
+    expect(activeId.value).toBe(first!.id);
+    expect(active.value!.own!.contrast).toBe(0);
+  });
+
+  it("forgets the steps of a removed photo", () => {
+    change({ grain: 50 });
+    setOwnLook(true);
+    change({ contrast: 20 });
+    store.removePhoto(active.value!.id);
+    undo();
+    expect(shared.grain).toBe(100);
+    expect(canUndo.value).toBe(false);
+  });
+});
+
+describe("storing presets", () => {
+  it("says so when the browser does not store them", () => {
+    vi.stubGlobal("localStorage", {
+      setItem() {
+        throw new Error("full");
+      },
+    });
+    store.savePreset("Summer");
+    expect(store.message.value).toContain("did not store");
+    vi.stubGlobal("localStorage", { setItem() {} });
+    store.savePreset("Summer");
+    expect(store.message.value).toBe("Updated “Summer”.");
+    vi.unstubAllGlobals();
+  });
+
+  it("never keeps more presets than it can read again", async () => {
+    vi.stubGlobal("localStorage", { setItem() {} });
+    const { MAX_PRESETS, parsePresets, serializePresets } = await import("../../src/presets");
+    const full = Array.from({ length: MAX_PRESETS }, (_, i) => ({
+      name: `Preset ${i}`.padEnd(60, "語"),
+      settings: { ...DEFAULTS },
+    }));
+    const text = serializePresets(full);
+    expect(parsePresets(text)).toEqual(full);
+    store.setPresets([]);
+    store.savePreset("Summer");
+    await store.importPresets(new File([text], "x.json"));
+    expect(store.message.value).toContain("room for 1000");
+    expect(store.presets.value.map((preset) => preset.name)).toEqual(["Summer"]);
+    store.setPresets([]);
+    await store.importPresets(new File([text], "x.json"));
+    expect(store.presets.value).toHaveLength(MAX_PRESETS);
+    store.savePreset("Summer");
+    expect(store.presets.value).toHaveLength(MAX_PRESETS);
+    store.savePreset(full[0]!.name);
+    expect(store.message.value).toContain("Updated");
+    store.setPresets([]);
+    vi.unstubAllGlobals();
+  });
+
+  it("keeps the presets when an import fails", async () => {
+    store.savePreset("Summer");
+    const before = store.presets.value;
+    await store.importPresets(new File(["[]"], "x.json"));
+    expect(store.message.value).toContain("not a preset file");
+    await store.importPresets(new File([new Uint8Array(2_000_001)], "x.json"));
+    expect(store.message.value).toContain("too large");
+    expect(store.presets.value).toBe(before);
+  });
+});
