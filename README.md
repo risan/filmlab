@@ -9,7 +9,7 @@ numbers that Kodak and Fujifilm publish. No photo ever leaves the device.
 - Opens JPEG, HEIC, WebP, PNG, AVIF and RAW (DNG, Apple ProRAW, CR3, NEF, ARW, RAF and more)
 - Compare by slider, side by side, or by holding a button; edit and save many photos at once
 - Simple sliders, a pro panel with every step of the process, and presets that can be shared as files
-- Saves JPEG (keeps date and camera, and the location only if you want), PNG and 16-bit TIFF
+- Saves JPEG (keeps date and camera, and the GPS location only if you want), PNG and 16-bit TIFF
 
 ## Run it
 

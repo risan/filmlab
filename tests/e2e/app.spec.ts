@@ -135,14 +135,21 @@ test("saves one photo in full size, upright, with its camera information", async
   await expect(page.getByText("Saved to your downloads.")).toBeVisible();
 });
 
-test("a saved photo only contains the location when the user wants it", async ({ page }) => {
+test("a saved photo only contains the GPS location when the user wants it", async ({ page }) => {
   const original = Uint8Array.from(readFileSync(fixture("rotated.jpg"))).buffer;
-  const place = [
-    { tag: 1, type: 2, count: 2, data: new TextEncoder().encode("N\0") },
-    { tag: 2, type: 5, count: 3, data: Uint8Array.from({ length: 24 }, (_, i) => i + 1) },
-  ];
-  const photo = addExif(new Blob([original]), { ...readExif(original)!, place }, 1200, 1600);
-  const read = (data: Buffer) => readExif(Uint8Array.from(data).buffer)!;
+  const latitude = Uint8Array.from({ length: 24 }, (_, i) => 200 + i);
+  const date = new TextEncoder().encode("2026:01:02 03:04:05\0");
+  const info = {
+    ...readExif(original)!,
+    photo: [{ tag: 0x9003, type: 2, count: 20, data: date }],
+    place: [
+      { tag: 1, type: 2, count: 2, data: new TextEncoder().encode("N\0") },
+      { tag: 2, type: 5, count: 3, data: latitude },
+    ],
+  };
+  const values = (entries: { tag: number; data: Uint8Array }[]) =>
+    entries.map(({ tag, data }) => [tag, ...data]);
+  const photo = addExif(new Blob([original]), info, 1200, 1600);
   await openApp(page);
   await page.getByTestId("photo-files").setInputFiles({
     name: "holiday.jpg",
@@ -150,18 +157,23 @@ test("a saved photo only contains the location when the user wants it", async ({
     buffer: Buffer.from(await photo.arrayBuffer()),
   });
   await page.getByRole("button", { name: "Save", exact: true }).click();
-  const location = page.getByLabel("Remove the location");
-  await expect(location).toBeChecked();
-  const without = read((await save(page, "Save photo")).data);
-  expect(without.place).toEqual([]);
-  // Only the location is gone.
-  expect(without.image.map((entry) => entry.tag)).toContain(0x0110);
-  await location.uncheck();
-  const complete = read((await save(page, "Save photo")).data);
-  expect(complete.place.map(({ data }) => [...data])).toEqual(place.map(({ data }) => [...data]));
+  const remove = page.getByLabel("Remove the GPS location");
+  await expect(remove).toBeChecked();
+
+  for (const removed of [true, false]) {
+    await remove.setChecked(removed);
+    const { data } = await save(page, "Save photo");
+    // Looks at the whole file, because the reader stops at the first block it finds.
+    expect(data.includes(latitude)).toBe(!removed);
+    const saved = readExif(Uint8Array.from(data).buffer)!;
+    expect(values(saved.place)).toEqual(removed ? [] : values(info.place));
+    expect(values(saved.image)).toEqual(values(info.image));
+    expect(values(saved.photo)).toEqual(values(info.photo));
+  }
+
   // The other file types never contain it, so there is nothing to choose.
   await page.getByLabel("File type").selectOption("png");
-  await expect(location).toBeHidden();
+  await expect(remove).toBeHidden();
 });
 
 test("edits and saves HEIC, RAW and JPEG together", async ({ page }) => {

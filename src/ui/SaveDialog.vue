@@ -211,7 +211,7 @@ defineExpose({ open });
         </label>
         <label v-if="options.format === 'jpeg'" class="check">
           <input v-model="options.removePlace" type="checkbox" />
-          Remove the location where the photo was taken
+          Remove the GPS location where the photo was taken
         </label>
       </fieldset>
 
