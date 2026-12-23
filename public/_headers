@@ -1,9 +1,11 @@
 # Applied by Cloudflare Workers static assets.
 #
 # connect-src has no other origin, so the browser itself blocks any attempt to send a photo away.
+# static.cloudflareinsights.com has the script of Cloudflare Web Analytics, which Cloudflare adds to the page. It counts
+# visits without cookies and reports to /cdn-cgi/rum on this domain.
 # 'wasm-unsafe-eval' lets the RAW and HEIC decoders (WebAssembly) start; it does not allow eval().
 /*
-  Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+  Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
   Referrer-Policy: no-referrer
   X-Content-Type-Options: nosniff
   Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()
