@@ -9,7 +9,7 @@ numbers that Kodak and Fujifilm publish. No photo ever leaves the device.
 - Opens JPEG, HEIC, WebP, PNG, AVIF and RAW (DNG, Apple ProRAW, CR3, NEF, ARW, RAF and more)
 - Compare by slider, side by side, or by holding a button; edit and save many photos at once
 - Simple sliders, a pro panel with every step of the process, and presets that can be shared as files
-- Saves JPEG (keeps date, place and camera), PNG and 16-bit TIFF
+- Saves JPEG (keeps date and camera, and the location only if you want), PNG and 16-bit TIFF
 
 ## Run it
 
@@ -29,6 +29,12 @@ npm run deploy -- --profile <your cf profile>
 
 This uploads static files to Cloudflare Workers, which is free. The address is in `cloudflare.config.ts`. When the
 profile can use more than one account, also set `CLOUDFLARE_ACCOUNT_ID`.
+
+To publish every push to `main` automatically, connect the repository in the Cloudflare dashboard, under Settings >
+Build of the Worker:
+
+- Build command: `VITE_SOURCE_URL=https://github.com/risan/filmlab npm run build:publish`
+- Deploy command: `npx cf deploy ./dist`
 
 `npm run deploy` stops when `VITE_SOURCE_URL` is not set. The GPL requires a public link to the source code, and
 the About window shows that link. The build also writes `licenses.txt` with the licences of all parts.

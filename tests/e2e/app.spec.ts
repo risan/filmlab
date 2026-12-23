@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
-import { readExif } from "../../src/io/exif";
+import { addExif, readExif } from "../../src/io/exif";
 import { addPhotos, colorAt, difference, fixture, openApp } from "./app-page";
 
 const slider = (page: Page, name: string) => page.getByRole("slider", { name, exact: true });
@@ -133,6 +133,35 @@ test("saves one photo in full size, upright, with its camera information", async
   }, data.toString("base64"));
   expect(size).toEqual([1600, 1200]);
   await expect(page.getByText("Saved to your downloads.")).toBeVisible();
+});
+
+test("a saved photo only contains the location when the user wants it", async ({ page }) => {
+  const original = Uint8Array.from(readFileSync(fixture("rotated.jpg"))).buffer;
+  const place = [
+    { tag: 1, type: 2, count: 2, data: new TextEncoder().encode("N\0") },
+    { tag: 2, type: 5, count: 3, data: Uint8Array.from({ length: 24 }, (_, i) => i + 1) },
+  ];
+  const photo = addExif(new Blob([original]), { ...readExif(original)!, place }, 1200, 1600);
+  const read = (data: Buffer) => readExif(Uint8Array.from(data).buffer)!;
+  await openApp(page);
+  await page.getByTestId("photo-files").setInputFiles({
+    name: "holiday.jpg",
+    mimeType: "image/jpeg",
+    buffer: Buffer.from(await photo.arrayBuffer()),
+  });
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  const location = page.getByLabel("Remove the location");
+  await expect(location).toBeChecked();
+  const without = read((await save(page, "Save photo")).data);
+  expect(without.place).toEqual([]);
+  // Only the location is gone.
+  expect(without.image.map((entry) => entry.tag)).toContain(0x0110);
+  await location.uncheck();
+  const complete = read((await save(page, "Save photo")).data);
+  expect(complete.place.map(({ data }) => [...data])).toEqual(place.map(({ data }) => [...data]));
+  // The other file types never contain it, so there is nothing to choose.
+  await page.getByLabel("File type").selectOption("png");
+  await expect(location).toBeHidden();
 });
 
 test("edits and saves HEIC, RAW and JPEG together", async ({ page }) => {

@@ -12,6 +12,8 @@ export interface ExportOptions {
   quality: number;
   /** Longest side in pixels. Zero keeps the size of the photo. */
   longSide: number;
+  /** Leaves out where the photo was taken. Only JPEG files contain that at all. */
+  removePlace: boolean;
 }
 
 const EXTENSION: Record<FileFormat, string> = { jpeg: "jpg", png: "png", tiff: "tif" };
@@ -90,7 +92,9 @@ export async function exportPhoto(
     const camera = readExif(await photo.file.arrayBuffer());
 
     if (camera) {
-      return addExif(blob, camera, size.width, size.height);
+      const info = options.removePlace ? { ...camera, place: [] } : camera;
+
+      return addExif(blob, info, size.width, size.height);
     }
   }
 
