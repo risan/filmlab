@@ -346,6 +346,24 @@ export class Context {
     gl.drawBuffers(targets.map((_, slot) => gl.COLOR_ATTACHMENT0 + slot));
   }
 
+  /** Copies the used corner of a picture into a smaller one. Skips pixels, which is enough for counting. */
+  shrink(from: Target, { width, height }: { width: number; height: number }, to: Target): void {
+    const { gl } = this;
+    const source = gl.createFramebuffer();
+    this.attach([to]);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, source);
+    gl.framebufferTexture2D(
+      gl.READ_FRAMEBUFFER,
+      gl.COLOR_ATTACHMENT0,
+      gl.TEXTURE_2D,
+      from.texture,
+      0,
+    );
+    const [mask, filter] = [gl.COLOR_BUFFER_BIT, gl.NEAREST];
+    gl.blitFramebuffer(0, 0, width, height, 0, 0, to.width, to.height, mask, filter);
+    gl.deleteFramebuffer(source);
+  }
+
   /** Clears errors of earlier work, so `check` only sees what comes after. */
   forgetErrors(): void {
     this.takeError();

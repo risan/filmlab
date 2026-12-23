@@ -8,6 +8,7 @@ import {
   type Thumbnail,
 } from "../io/decode";
 import { WorkerClient } from "../worker-client";
+import { framing, photoArea, sourceLimit, uncropped, WHOLE, type Crop, type Framing } from "./crop";
 import type { Target } from "./gl/context";
 import { tablesKey, usedSettings } from "./film-model";
 import {
@@ -27,8 +28,8 @@ import {
   type TableTextures,
   type View,
 } from "./gl/renderer";
-import type { Settings } from "./settings";
-import type { Tables } from "./types";
+import { DEFAULTS, type Settings } from "./settings";
+import type { Tables, Vec3 } from "./types";
 
 export type CompareMode = "slider" | "beside" | "off";
 
@@ -37,6 +38,7 @@ export interface Photo {
   file: File;
   /** Every photo gets its own grain pattern. */
   seed: number;
+  crop?: Crop;
 }
 
 export interface Stage {
@@ -49,6 +51,8 @@ export interface Stage {
   zoom: number;
   centerX: number;
   centerY: number;
+  /** Shows the photo without its crop, for choosing one. */
+  whole: boolean;
 }
 
 export interface Layout {
@@ -111,6 +115,7 @@ export class Engine {
     zoom: 0,
     centerX: 0.5,
     centerY: 0.5,
+    whole: false,
   };
   onError: (error: unknown) => void = () => {};
   onLayout: (layout: Layout) => void = () => {};
@@ -137,6 +142,12 @@ export class Engine {
   private scheduled = false;
   private full?: FullSize;
   private lastPhoto?: Photo;
+  /** Gets 64 counts for red, then green, then blue, each time the picture has changed. */
+  onHistogram?: (counts: Uint32Array) => void;
+  private measuring = false;
+  private measureAgain = false;
+  /** What the last drawing showed. */
+  private shown?: { shot: Shot; view: View };
 
   constructor(private readonly canvas: HTMLCanvasElement) {
     this.renderer = new Renderer(canvas);
@@ -212,7 +223,8 @@ export class Engine {
       }
 
       this.open = {
-        photo,
+        // Its crop can have changed since then.
+        photo: this.lastPhoto,
         decoded,
         overview: this.renderer.uploadPhoto((context) => wholePhoto(context, overview)),
       };
@@ -225,10 +237,37 @@ export class Engine {
     return true;
   }
 
+  /** Size of the picture in pixels of the photo, after its crop. */
+  get pictureSize(): { width: number; height: number } | undefined {
+    return this.open && this.framing(this.open);
+  }
+
+  /** Size of the whole photo. */
   get photoSize(): { width: number; height: number } | undefined {
     return (
       this.open && { width: this.open.decoded.fullWidth, height: this.open.decoded.fullHeight }
     );
+  }
+
+  /** Changes the crop of a photo, which may still be opening. */
+  setCrop(id: string, crop?: Crop): void {
+    if (this.lastPhoto?.id === id) {
+      this.lastPhoto = { ...this.lastPhoto, crop };
+    }
+
+    if (this.open?.photo.id === id) {
+      this.open.photo = { ...this.open.photo, crop };
+      this.invalidate();
+    }
+  }
+
+  private framing({ photo, decoded }: OpenPhoto): Framing {
+    const crop = photo.crop ?? WHOLE;
+
+    return framing(this.stage.whole ? uncropped(crop) : crop, {
+      width: decoded.fullWidth,
+      height: decoded.fullHeight,
+    });
   }
 
   /** Forgets the open photo and frees its memory. */
@@ -236,6 +275,7 @@ export class Engine {
     this.renderer.releasePhoto(this.open?.overview);
     this.renderer.releasePhoto(this.open?.detail?.part);
     this.open = undefined;
+    this.shown = undefined;
     this.dropFull();
     this.invalidate();
   }
@@ -349,12 +389,7 @@ export class Engine {
     });
   }
 
-  private view(): View | undefined {
-    if (!this.open) {
-      return undefined;
-    }
-
-    const { fullWidth, fullHeight } = this.open.decoded;
+  private view({ width: fullWidth, height: fullHeight }: Framing): View {
     const areaWidth =
       this.stage.compare === "beside" ? Math.floor(this.canvas.width / 2) - 2 : this.canvas.width;
     const areaHeight = this.canvas.height;
@@ -380,7 +415,8 @@ export class Engine {
 
   private draw(): void {
     const { open, textures, drawn, canvas, stage } = this;
-    const view = this.view();
+    const frame = open && this.framing(open);
+    const view = frame && this.view(frame);
 
     if (!open || !textures || !drawn || !view || view.width < 1 || view.height < 1) {
       this.renderer.clear(this.background);
@@ -388,12 +424,13 @@ export class Engine {
       return;
     }
 
+    const visible = photoArea(frame, shareOf(view));
     const needsDetail =
-      Math.max(view.frameWidth, view.frameHeight) > PREVIEW_SIZE * 1.1 &&
+      Math.max(view.frameWidth, view.frameHeight) / frame.reach > PREVIEW_SIZE * 1.1 &&
       Math.max(open.decoded.fullWidth, open.decoded.fullHeight) > PREVIEW_SIZE;
 
     if (needsDetail) {
-      this.loadDetail(open, view);
+      this.loadDetail(open, view, frame);
     } else {
       this.renderer.releasePhoto(open.detail?.part);
       open.detail = undefined;
@@ -401,10 +438,16 @@ export class Engine {
     }
 
     const photo =
-      needsDetail && open.detail && covers(open.detail.part, view)
+      needsDetail && open.detail && covers(open.detail.part, visible)
         ? open.detail.part
         : open.overview;
-    const shot = this.shot(open, photo, photo === open.overview ? "overview" : open.detail!.key);
+    const shot = this.shot(
+      open,
+      photo,
+      frame,
+      photo === open.overview ? "overview" : open.detail!.key,
+    );
+    this.shown = { shot, view };
     let film: Target;
 
     try {
@@ -439,30 +482,118 @@ export class Engine {
       top: Math.round((canvas.height - view.height) / 2),
       width: view.width,
       height: view.height,
-      scale: view.frameWidth / open.decoded.fullWidth,
+      scale: view.frameWidth / frame.width,
       centerX: (view.x + view.width / 2) / view.frameWidth,
       centerY: (view.y + view.height / 2) / view.frameHeight,
     });
+    void this.measure(film, view);
   }
 
-  private shot(open: OpenPhoto, photo: PhotoTexture, part: string): Shot {
+  /** Counts the tones of the picture for a histogram. While one is being counted, only the last request stays. */
+  private async measure(film: Target, view: View): Promise<void> {
+    if (!this.onHistogram) {
+      return;
+    }
+
+    if (this.measuring) {
+      this.measureAgain = true;
+
+      return;
+    }
+
+    this.measuring = true;
+    this.measureAgain = false;
+    const { context } = this.renderer;
+    const size = { width: Math.min(256, view.width), height: Math.min(192, view.height) };
+    let small: Target | undefined;
+
+    try {
+      small = context.target(size.width, size.height, "byte");
+      context.shrink(film, view, small);
+      const pixels = new Uint8ClampedArray(size.width * size.height * 4);
+      context.attach([small]);
+      await this.readBack({ x: 0, y: 0, ...size }, pixels);
+      this.onHistogram(countTones(pixels));
+    } catch (error) {
+      // A picture without its histogram is still fine. The next change tries again.
+      console.warn(error);
+    } finally {
+      context.delete(small?.texture);
+      this.measuring = false;
+    }
+
+    if (this.measureAgain) {
+      this.invalidate();
+    }
+  }
+
+  /**
+   * The colour at a place on the canvas, before the mixer and the tints changed it: what a user points at to change
+   * exactly that colour.
+   */
+  colorAt(x: number, y: number): Vec3 | undefined {
+    const { shown, textures, drawn, canvas } = this;
+
+    if (!shown || !this.open || !textures || !drawn) {
+      return undefined;
+    }
+
+    const { view, shot } = shown;
+    const areaWidth = this.stage.compare === "beside" ? canvas.width / 2 : canvas.width;
+    const left = Math.floor((x % areaWidth) - (areaWidth - view.width) / 2);
+    const top = Math.floor(y - (canvas.height - view.height) / 2);
+
+    if (left < 0 || top < 0 || left >= view.width || top >= view.height) {
+      return undefined;
+    }
+
+    const plain = { ...drawn, vignette: 0 };
+
+    for (const key of Object.keys(DEFAULTS) as (keyof Settings)[]) {
+      if (/^(mix|tone|vibrance)/.test(key)) {
+        Object.assign(plain, { [key]: DEFAULTS[key] });
+      }
+    }
+
+    this.preview.render(shot, textures, plain, view);
+    // An average, because grain gives every pixel a colour of its own.
+    const area = clip({ x: left - 4, y: top - 4, width: 9, height: 9 }, view);
+    const pixels = new Uint8Array(area.width * area.height * 4);
+    const { gl } = this.renderer.context;
+    gl.readPixels(area.x, area.y, area.width, area.height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+    this.invalidate();
+    const mean = [0, 1, 2].map((k) => {
+      let sum = 0;
+
+      for (let i = k; i < pixels.length; i += 4) {
+        sum += pixels[i]!;
+      }
+
+      return sum / (pixels.length / 4) / 255;
+    });
+
+    return mean as Vec3;
+  }
+
+  private shot(open: OpenPhoto, photo: PhotoTexture, frame: Framing, part: string): Shot {
     return {
       photo,
       overview: open.overview,
       look: open.decoded.look,
-      id: `${open.photo.id}/${part}`,
+      framing: frame,
+      id: `${open.photo.id}/${part}/${frame.toPhoto}`,
       seed: open.photo.seed,
     };
   }
 
   /** Gets the visible part of the photo in full size. The picture stays soft until it is there. */
-  private loadDetail(open: OpenPhoto, view: View): void {
+  private loadDetail(open: OpenPhoto, view: View, frame: Framing): void {
     const { fullWidth, fullHeight, look } = open.decoded;
-    const ratio = fullWidth / view.frameWidth;
+    const ratio = frame.width / view.frameWidth;
 
     if (
       open.detail &&
-      covers(open.detail.part, view) &&
+      covers(open.detail.part, photoArea(frame, shareOf(view))) &&
       open.detail.scale > Math.min(1, 1 / ratio) * 0.99
     ) {
       return;
@@ -471,15 +602,22 @@ export class Engine {
     // Some extra on every side, so not every small move needs a new part.
     const padX = view.width * 0.25;
     const padY = view.height * 0.25;
-    const area = clip(
-      {
-        x: (view.x - padX) * ratio,
-        y: (view.y - padY) * ratio,
-        width: (view.width + padX * 2) * ratio,
-        height: (view.height + padY * 2) * ratio,
-      },
-      { width: fullWidth, height: fullHeight },
+    const padded = photoArea(
+      frame,
+      shareOf({
+        ...view,
+        x: view.x - padX,
+        y: view.y - padY,
+        width: view.width + padX * 2,
+        height: view.height + padY * 2,
+      }),
     );
+    const area = {
+      x: padded.x * fullWidth,
+      y: padded.y * fullHeight,
+      width: padded.width * fullWidth,
+      height: padded.height * fullHeight,
+    };
     const { gl } = this.renderer.context;
     const scale = Math.min(
       1,
@@ -552,6 +690,7 @@ export class Engine {
     look: Settings,
     seed: number,
     wanted: () => boolean,
+    crop: Crop = WHOLE,
   ): Promise<boolean> {
     const settings = usedSettings(look);
     const key = tablesKey(settings, DRAFT_SIZE);
@@ -600,7 +739,8 @@ export class Engine {
     }
 
     const { photo, id } = this.smallPhoto;
-    const { width, height } = source;
+    const frame = framing(crop, source);
+    const { width, height } = frame;
     const image = new ImageData(width, height);
     const textures = renderer.upload(tables);
 
@@ -609,7 +749,8 @@ export class Engine {
         photo,
         overview: photo,
         look: { linear: false, space: renderer.context.pictureSpace, clip: 1 },
-        id,
+        framing: frame,
+        id: `${id}/${frame.toPhoto}`,
         seed,
       };
       this.small.render(shot, textures, settings, {
@@ -654,8 +795,15 @@ export class Engine {
     const settings = usedSettings(wantedSettings);
     // First, because without the film there is no reason to decode a large photo.
     const tables = await this.buildTables(settings, FINAL_SIZE);
-    const decoded = await decodeFull(photo.file, context.pictureSpace, longSide, { wanted });
+    const crop = photo.crop ?? WHOLE;
+    const decoded = await decodeFull(
+      photo.file,
+      context.pictureSpace,
+      sourceLimit(crop, longSide),
+      { wanted },
+    );
     const { full: pixels, look, fullWidth, fullHeight } = decoded;
+    const frame = framing(crop, { width: fullWidth, height: fullHeight });
     let pipeline: Pipeline | undefined;
     let textures: TableTextures | undefined;
     let overview: PhotoTexture | undefined;
@@ -665,12 +813,12 @@ export class Engine {
       textures = renderer.upload(tables);
       overview = renderer.uploadPhoto(() => wholePhoto(context, decoded.overview));
       closePixels(decoded.overview);
-      const scale = Math.min(1, longSide / Math.max(fullWidth, fullHeight));
-      const frameWidth = Math.max(1, Math.round(fullWidth * scale));
-      const frameHeight = Math.max(1, Math.round(fullHeight * scale));
-      const stepX = pixels.width / frameWidth;
-      const stepY = pixels.height / frameHeight;
-      const margin = tileMargin(settings, { frameWidth, frameHeight });
+      const scale = Math.min(1, longSide / Math.max(frame.width, frame.height));
+      const frameWidth = Math.max(1, Math.round(frame.width * scale));
+      const frameHeight = Math.max(1, Math.round(frame.height * scale));
+      /** Pixels of the photo for each pixel of the picture. */
+      const step = pixels.width / fullWidth / scale;
+      const margin = tileMargin(settings, { frameWidth, frameHeight }, frame.reach);
       const capacity = {
         width: Math.min(frameWidth, TILE + margin * 2),
         height: Math.min(frameHeight, TILE + margin * 2),
@@ -698,17 +846,19 @@ export class Engine {
             width: Math.min(frameWidth, x + area.width + margin) - left,
             height: Math.min(frameHeight, y + area.height + margin) - top,
           };
+          const used = photoArea(frame, shareOf(view));
           const source = {
-            x: view.x * stepX,
-            y: view.y * stepY,
-            width: view.width * stepX,
-            height: view.height * stepY,
+            x: used.x * pixels.width,
+            y: used.y * pixels.height,
+            width: used.width * pixels.width,
+            height: used.height * pixels.height,
           };
-          const part = renderer.uploadPhoto(() => photoPart(context, pixels, source, stepX > 1.33));
+          const part = renderer.uploadPhoto(() => photoPart(context, pixels, source, step > 1.33));
           const shot: Shot = {
             photo: part,
             overview,
             look,
+            framing: frame,
             id: `${photo.id}/full`,
             seed: photo.seed,
           };
@@ -781,17 +931,41 @@ export class Engine {
   }
 }
 
-function covers(part: PhotoTexture, view: View): boolean {
-  const left = view.x / view.frameWidth;
-  const top = view.y / view.frameHeight;
+/** The visible part of the picture, from 0 to 1. */
+function shareOf({ x, y, width, height, frameWidth, frameHeight }: View): Rect {
+  return {
+    x: x / frameWidth,
+    y: y / frameHeight,
+    width: width / frameWidth,
+    height: height / frameHeight,
+  };
+}
+
+/** Whether a texture holds an area of the photo, given from 0 to 1. */
+function covers(part: PhotoTexture, { x, y, width, height }: Rect): boolean {
   const edge = 1e-4;
 
   return (
-    part.left <= left + edge &&
-    part.top <= top + edge &&
-    part.left + part.width >= left + view.width / view.frameWidth - edge &&
-    part.top + part.height >= top + view.height / view.frameHeight - edge
+    part.left <= x + edge &&
+    part.top <= y + edge &&
+    part.left + part.width >= x + width - edge &&
+    part.top + part.height >= y + height - edge
   );
+}
+
+const TONE_COUNTS = 64;
+
+/** 64 counts for red, then green, then blue. */
+function countTones(pixels: Uint8ClampedArray): Uint32Array {
+  const counts = new Uint32Array(TONE_COUNTS * 3);
+
+  for (let i = 0; i < pixels.length; i += 4) {
+    for (let k = 0; k < 3; k++) {
+      counts[k * TONE_COUNTS + (pixels[i + k]! >> 2)]!++;
+    }
+  }
+
+  return counts;
 }
 
 function clip(area: Rect, bounds: { width: number; height: number }): Rect {

@@ -30,8 +30,10 @@ import {
   showNext,
   undo,
 } from "../store";
+import CropPanel from "./CropPanel.vue";
 import DarkroomPanel from "./DarkroomPanel.vue";
 import EditPanel from "./EditPanel.vue";
+import { picking } from "./engine-host";
 import FilmPanel from "./FilmPanel.vue";
 import HelpDialog from "./HelpDialog.vue";
 import AppIcon from "./kit/AppIcon.vue";
@@ -45,6 +47,7 @@ import SaveDialog from "./SaveDialog.vue";
 const TABS: { id: string; label: string; icon: IconName; panel: Component }[] = [
   { id: "film", label: "Film", icon: "film", panel: FilmPanel },
   { id: "edit", label: "Edit", icon: "edit", panel: EditPanel },
+  { id: "crop", label: "Crop", icon: "crop", panel: CropPanel },
   { id: "darkroom", label: "Darkroom", icon: "darkroom", panel: DarkroomPanel },
   { id: "presets", label: "Presets", icon: "presets", panel: PresetPanel },
 ];
@@ -126,7 +129,11 @@ const KEYS: Record<string, () => void> = {
   h: () => {
     panelOpen.value = !panelOpen.value;
   },
+  c: () => openTab(TABS.find(({ id }) => id === "crop")!),
   z: () => viewer.value!.toggleZoom(),
+  escape: () => {
+    picking.value = undefined;
+  },
   arrowleft: () => showNext(-1),
   arrowright: () => showNext(1),
   "?": () => helpDialog.value!.open(),
@@ -267,7 +274,12 @@ onBeforeUnmount(() => {
     </header>
 
     <main>
-      <PhotoViewer ref="viewer" @choose="picker!.click()" />
+      <PhotoViewer
+        ref="viewer"
+        :cropping="tab.id === 'crop' && panelOpen && !!active"
+        @choose="picker!.click()"
+        @done="openTab(TABS[1]!)"
+      />
       <p v-if="onlySamples" class="sample">Sample photos. Yours will never leave your device.</p>
       <PhotoRoll v-if="photos.length > 0" />
     </main>
@@ -312,7 +324,7 @@ onBeforeUnmount(() => {
         :aria-labelledby="`tab-${tab.id}`"
       >
         <div
-          v-if="photos.length > 1 && active && !onlySamples"
+          v-if="photos.length > 1 && active && !onlySamples && tab.id !== 'crop'"
           class="segments scope"
           role="group"
           aria-label="Changes apply to"
@@ -326,7 +338,7 @@ onBeforeUnmount(() => {
         </div>
         <KeepAlive><component :is="tab.panel" /></KeepAlive>
         <button
-          v-if="tab.id !== 'presets'"
+          v-if="tab.id !== 'presets' && tab.id !== 'crop'"
           type="button"
           class="link reset"
           :disabled="!isChanged(settings, sliders)"

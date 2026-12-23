@@ -1,4 +1,5 @@
 import { computed, reactive, ref, shallowRef, toRaw, watch } from "vue";
+import { WHOLE, type Crop } from "./engine/crop";
 import { DEFAULTS, fromFirstVersion, sanitizeSettings, type Settings } from "./engine/settings";
 import { FILM_IDS, PAPER_IDS } from "./engine/stocks";
 import { decodeThumbnail, isPhoto, type Thumbnail } from "./io/decode";
@@ -20,6 +21,8 @@ export interface PhotoItem {
   failed: boolean;
   /** Settings of its own. Photos without them follow the shared look. */
   own?: Settings;
+  /** Missing for the whole photo. Not part of the look, because every photo needs another one. */
+  crop?: Crop;
 }
 
 const LOOK_KEY = "filmlab.look2";
@@ -112,6 +115,8 @@ export function clearMessage(): void {
 /** How things were before a change. Without a photo, it is about the shared look. */
 interface Step {
   photoId?: string;
+  /** Only in steps that changed the crop, and nothing else. */
+  crop?: Crop;
   /** Missing when the photo had no look of its own. */
   settings?: Settings;
 }
@@ -151,6 +156,23 @@ export function change(values: Partial<Settings>, gesture?: string): void {
   Object.assign(current, values);
 }
 
+/** Changes the crop of the open photo. A `gesture` works like in change(). */
+export function setCrop(crop: Crop, gesture?: string): void {
+  const photo = active.value;
+  const current = photo?.crop ?? WHOLE;
+
+  if (!photo || (Object.keys(WHOLE) as (keyof Crop)[]).every((key) => crop[key] === current[key])) {
+    return;
+  }
+
+  if (!gesture || gesture !== openChange) {
+    remember({ photoId: photo.id, crop: { ...toRaw(current) } });
+  }
+
+  openChange = gesture;
+  photo.crop = crop;
+}
+
 export function endGesture(): void {
   openChange = undefined;
 }
@@ -174,8 +196,14 @@ function travel(from: Step[], to: Step[]): void {
   const photo = photos.value.find((item) => item.id === step.photoId);
 
   if (photo) {
-    to.push({ photoId: photo.id, settings: photo.own && { ...toRaw(photo.own) } });
-    photo.own = step.settings;
+    if (step.crop) {
+      to.push({ photoId: photo.id, crop: { ...toRaw(photo.crop ?? WHOLE) } });
+      photo.crop = step.crop;
+    } else {
+      to.push({ photoId: photo.id, settings: photo.own && { ...toRaw(photo.own) } });
+      photo.own = step.settings;
+    }
+
     // Shows what was changed.
     activeId.value = photo.id;
   }

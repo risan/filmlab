@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { computed, ref, useTemplateRef, watch } from "vue";
+import { computed, ref, toRaw, useTemplateRef, watch } from "vue";
 import { FILM, shownControls } from "../controls";
 import { DEFAULTS } from "../engine/settings";
 import { FILM_GROUPS, filmCard, filmsByMaker, type FilmGroup } from "../films";
-import { active, change, settings } from "../store";
+import { active, change, dragging, settings } from "../store";
 import { clearSmall, drawSmall } from "./engine-host";
 import MakerBadge from "./kit/MakerBadge.vue";
 import SliderRow from "./kit/SliderRow.vue";
@@ -28,11 +28,17 @@ watch(
 
 /** Shows the open photo on every film. Runs again when the photo or the list changes. */
 watch(
-  [() => active.value?.thumbnail, cards, canvases],
+  [() => active.value?.thumbnail, cards, canvases, () => active.value?.crop, dragging],
   async ([thumbnail]) => {
     const mine = ++turn;
 
-    const photo = active.value?.id;
+    // A crop changes many times on its way.
+    if (dragging.value) {
+      return;
+    }
+
+    const crop = toRaw(active.value?.crop);
+    const photo = `${active.value?.id} ${JSON.stringify(crop)}`;
     const outdated = (canvases.value ?? []).filter(
       (canvas) => !thumbnail || canvas.dataset.shown !== photo,
     );
@@ -45,7 +51,7 @@ watch(
     for (const canvas of thumbnail ? outdated : []) {
       const settings = { ...DEFAULTS, film: canvas.dataset.film! };
 
-      if (await drawSmall(canvas, thumbnail!, settings, 1, () => mine === turn)) {
+      if (await drawSmall(canvas, thumbnail!, settings, 1, () => mine === turn, crop)) {
         canvas.dataset.shown = photo;
       }
 
@@ -71,7 +77,7 @@ watch(
       v-for="name in FILM_GROUPS"
       :key="name"
       type="button"
-      class="group"
+      class="chip"
       :aria-pressed="group === name"
       @click="group = name"
     >
@@ -133,26 +139,6 @@ watch(
   flex-wrap: wrap;
   gap: var(--space-2);
   margin: var(--space-4) 0;
-}
-
-.group {
-  min-height: var(--control-small);
-  padding: 0 var(--space-3);
-  border-radius: var(--radius-round);
-  box-shadow: inset 0 0 0 1px var(--line);
-  color: var(--muted);
-  font: var(--type-caption);
-  white-space: nowrap;
-}
-
-.group:hover {
-  color: var(--ink);
-}
-
-.group[aria-pressed="true"] {
-  background: var(--ink);
-  box-shadow: none;
-  color: var(--panel);
 }
 
 .films {
@@ -244,7 +230,7 @@ watch(
     margin-block: var(--space-1);
   }
 
-  .group {
+  .groups .chip {
     flex: none;
   }
 

@@ -1,5 +1,9 @@
+import { oklabMatrices, RGB_TO_XYZ, multiply } from "../color";
+import { EDIT_CURVE_SIZE, MIX_HUES } from "../edit";
 import { CURVE_SIZE, LOG_EXPOSURE_MAX, LOG_EXPOSURE_MIN, MIDDLE_GRAY } from "../film-model";
+import { MIX_COLORS } from "../settings";
 import { TC_SIZE } from "../stocks";
+import type { Mat3 } from "../types";
 
 /** Wider blurs are done on a smaller picture. */
 export const BLUR_RADIUS = 12;
@@ -20,7 +24,7 @@ void main() {
 /** Reads the photo and knows both of its looks: linear scene light, and the original as a normal picture. */
 const PHOTO = `
 uniform sampler2D uPhoto;
-uniform vec4 uPhotoMap; // pixel to texture coordinate: offset, scale
+uniform mat3 uPhotoMap; // pixel to texture coordinate: crop, turn and the part of the photo in the texture
 uniform bool uLinear; // RAW: values are scene light, without a camera look
 uniform mat3 uToSrgb;
 
@@ -30,7 +34,7 @@ const float GRAY = ${MIDDLE_GRAY};
 const float GRAY_ODDS = (GRAY / PEAK) / (1.0 - GRAY / PEAK);
 
 vec3 photoAt(vec2 pixel) {
-  return max(texture(uPhoto, pixel * uPhotoMap.zw + uPhotoMap.xy, -0.5).rgb, 0.0);
+  return max(texture(uPhoto, (uPhotoMap * vec3(pixel, 1.0)).xy, -0.5).rgb, 0.0);
 }
 
 // A typical camera curve: contrast in the middle, soft shoulders at both ends.
@@ -205,8 +209,156 @@ void main() {
   inhibition = vec4(uCouplers * (uPositive ? uDensityMax - density : density), 1.0);
 }`;
 
-/** Develops the film, adds grain, and looks up the printed and scanned colour. */
+const { toLms, toLab, fromLab, toRgb } = oklabMatrices();
+/** Columns come first in GLSL. */
+const glsl = (m: Mat3) =>
+  `mat3(${[0, 3, 6, 1, 4, 7, 2, 5, 8].map((i) => m[i]!.toFixed(10)).join(", ")})`;
+const FIRST_HUE = MIX_HUES[MIX_COLORS[0]];
+/** The hues of the mixer counted from the first one, which comes again at the end of the circle. */
+const HUE_STOPS = [...MIX_COLORS.map((color) => MIX_HUES[color] - FIRST_HUE), 360];
+
+/**
+ * Edits of the finished picture: clarity, curves, single colours, tints and dark corners. All of it works on the
+ * colours of the screen, like in other photo editors.
+ */
+const EDIT = `
+uniform sampler2D uOverview; // the whole photo, small
+uniform mat3 uOverviewMap;
+uniform float uClarity;
+uniform bool uUseCurves;
+uniform sampler2D uEditCurves;
+uniform bool uUseMixer;
+uniform vec3 uMixer[${MIX_COLORS.length}]; // hue, saturation, lightness
+uniform float uVibrance;
+uniform bool uUseTones;
+uniform vec3 uTones[3]; // shadows, middle tones, highlights: a, b, lightness
+uniform float uToneBalance;
+uniform vec2 uVignette; // strength, start
+uniform vec2 uFrame; // size of the whole picture in pixels
+
+const float HUES[${HUE_STOPS.length}] = float[](${HUE_STOPS.map((hue) => ((hue * Math.PI) / 180).toFixed(6)).join(", ")});
+const float TURN = 6.28318530718;
+
+vec3 decode(vec3 v) {
+  return mix(v / 12.92, pow((v + 0.055) / 1.055, vec3(2.4)), step(0.04045, v));
+}
+
+vec3 toOklab(vec3 rgb) {
+  vec3 lms = ${glsl(multiply(toLms, RGB_TO_XYZ.srgb))} * decode(rgb);
+
+  return ${glsl(toLab)} * (sign(lms) * pow(abs(lms), vec3(1.0 / 3.0)));
+}
+
+// A colour that the screen cannot show gets paler until it fits. Its lightness stays.
+vec3 fromOklab(vec3 lab) {
+  vec3 cone = ${glsl(fromLab)} * lab;
+  vec3 rgb = ${glsl(toRgb)} * (cone * cone * cone);
+  float gray = clamp(lab.x * lab.x * lab.x, 0.0, 1.0);
+  vec3 away = rgb - gray;
+  vec3 room = mix(vec3(gray), vec3(1.0 - gray), step(0.0, away)) / max(abs(away), 1e-6);
+
+  return encode(gray + away * min(1.0, min(room.r, min(room.g, room.b))));
+}
+
+// Smooth reading of a strongly reduced picture. Plain reading would show its pixels as diamonds.
+vec3 softAt(vec2 place, float level) {
+  vec2 size = vec2(textureSize(uOverview, int(level)));
+  vec2 p = place * size - 0.5;
+  vec2 f = fract(p);
+  vec2 base = floor(p) + 0.5;
+  vec2 w0 = (1.0 - f) * (1.0 - f) * (1.0 - f) / 6.0;
+  vec2 w1 = 2.0 / 3.0 - 0.5 * f * f * (2.0 - f);
+  vec2 w3 = f * f * f / 6.0;
+  vec2 w2 = 1.0 - w0 - w1 - w3;
+  vec2 low = base - 1.0 + w1 / (w0 + w1);
+  vec2 high = base + 1.0 + w3 / (w2 + w3);
+  vec2 share = w2 + w3;
+
+  return mix(
+    mix(textureLod(uOverview, low / size, level).rgb, textureLod(uOverview, vec2(high.x, low.y) / size, level).rgb, share.x),
+    mix(textureLod(uOverview, vec2(low.x, high.y) / size, level).rgb, textureLod(uOverview, high / size, level).rgb, share.x),
+    share.y
+  );
+}
+
+// Compares each place with its surroundings, about one twentieth of the photo wide.
+vec3 clarify(vec3 result, vec2 pixel) {
+  vec2 place = (uOverviewMap * vec3(pixel, 1.0)).xy;
+  ivec2 size = textureSize(uOverview, 0);
+  float level = max(0.0, log2(float(max(size.x, size.y)) / 24.0));
+  vec3 around = mix(softAt(place, floor(level)), softAt(place, floor(level) + 1.0), fract(level));
+  float detail = log2((dot(photoAt(pixel), LIGHTNESS) + 0.002) / (dot(around, LIGHTNESS) + 0.002));
+  float light = dot(result, LIGHTNESS);
+
+  // Black and white stay where they are.
+  return clamp(result * exp2(uClarity * 2.0 * light * (1.0 - light) * detail / (1.0 + abs(detail))), 0.0, 1.0);
+}
+
+vec3 mixColors(vec3 lab) {
+  float chroma = length(lab.yz);
+
+  if (chroma < 1e-4) {
+    return lab;
+  }
+
+  float hue = atan(lab.z, lab.y);
+  float position = mod(hue - ${((FIRST_HUE * Math.PI) / 180).toFixed(6)}, TURN);
+  int i = 0;
+
+  while (i < ${MIX_COLORS.length - 1} && position >= HUES[i + 1]) {
+    i++;
+  }
+
+  vec3 change = mix(uMixer[i], uMixer[(i + 1) % ${MIX_COLORS.length}], smoothstep(HUES[i], HUES[i + 1], position));
+  // Grays have no colour to change, and grain would flicker between two of them.
+  change.xz *= smoothstep(0.0, 0.05, chroma);
+  hue += change.x;
+  chroma *= (1.0 + change.y) * (1.0 + uVibrance * (1.0 - smoothstep(0.0, 0.2, chroma)));
+
+  return vec3(lab.x * exp2(0.6 * change.z), chroma * cos(hue), chroma * sin(hue));
+}
+
+vec3 tintTones(vec3 lab) {
+  float light = pow(clamp(lab.x, 0.0, 1.0), exp2(-uToneBalance));
+  float shadows = 1.0 - smoothstep(0.1, 0.6, light);
+  float highlights = smoothstep(0.5, 0.95, light);
+  vec3 tint = uTones[0] * shadows + uTones[1] * (1.0 - shadows - highlights) + uTones[2] * highlights;
+
+  // Pure black and white cannot get lighter or darker, or they would turn into a flat gray.
+  return lab + vec3(tint.z * 4.0 * lab.x * (1.0 - lab.x), tint.xy);
+}
+
+vec3 edit(vec3 result, vec2 pixel) {
+  if (uClarity != 0.0) {
+    result = clarify(result, pixel);
+  }
+
+  if (uUseCurves) {
+    vec3 x = (clamp(result, 0.0, 1.0) * ${(EDIT_CURVE_SIZE - 1).toFixed(1)} + 0.5) / ${EDIT_CURVE_SIZE.toFixed(1)};
+    result = vec3(texture(uEditCurves, vec2(x.r, 0.5)).r, texture(uEditCurves, vec2(x.g, 0.5)).g, texture(uEditCurves, vec2(x.b, 0.5)).b);
+  }
+
+  if (uUseMixer || uUseTones) {
+    vec3 lab = toOklab(clamp(result, 0.0, 1.0));
+    lab = uUseMixer ? mixColors(lab) : lab;
+    result = fromOklab(uUseTones ? tintTones(lab) : lab);
+  }
+
+  if (uVignette.x != 0.0) {
+    float corner = smoothstep(uVignette.y, 1.0, length(pixel / uFrame * 2.0 - 1.0) / 1.41421356);
+    result = uVignette.x < 0.0
+      ? result * (1.0 + uVignette.x * corner)
+      : mix(result, vec3(1.0), uVignette.x * corner);
+  }
+
+  return result;
+}
+`;
+
+/** Develops the film, adds grain, looks up the printed and scanned colour, and edits the result. */
 export const FINISH = `${HEADER}${PHOTO}${CURVES}${SCALED}
+const vec3 LIGHTNESS = vec3(0.2126, 0.7152, 0.0722);
+${EDIT}
 uniform sampler2D uLogExposure;
 uniform sampler2D uInhibition;
 uniform vec2 uInhibitionSize;
@@ -241,8 +393,6 @@ uvec3 scramble(uvec3 v) {
 
   return v;
 }
-
-const vec3 LIGHTNESS = vec3(0.2126, 0.7152, 0.0722);
 
 // A uniform random number has a variance of 1/12.
 const float NOISE_SCALE = 3.46410162;
@@ -309,6 +459,7 @@ void main() {
     result = vec3(dot(result, LIGHTNESS));
   }
 
+  result = edit(result, pixel);
   color = vec4(result + uDither * (random(ivec2(pixel), uSeed + 7u).x - 0.5) / 255.0, 1.0);
 }`;
 

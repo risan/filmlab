@@ -452,6 +452,151 @@ test("the controls can be hidden, and stay hidden after a reload", async ({ page
   await expect(controls).toBeVisible();
 });
 
+test("curves, one colour and tints change the picture", async ({ page }) => {
+  const watch = await openApp(page);
+  await addPhotos(page, "rotated.jpg");
+  await page.getByRole("button", { name: "Result only" }).click();
+  await setSlider(page, "Grain", "0");
+  await openTab(page, "Edit");
+  const color = () => colorAt(page, 0.35, 0.3);
+  const start = await color();
+  const back = () => expect.poll(async () => difference(await color(), start)).toBeLessThan(4);
+
+  // Pulls the middle of the curve up. A whole drag is one step.
+  await page.getByText("Curves", { exact: true }).click();
+  const chart = page.getByTestId("curve");
+  await chart.scrollIntoViewIfNeeded();
+  await page.mouse.wheel(0, 300);
+  const box = (await chart.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height * 0.2, { steps: 5 });
+  await page.mouse.up();
+  await expect(chart.getByRole("button")).toHaveCount(3);
+  await expect.poll(async () => difference(await color(), start)).toBeGreaterThan(20);
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(chart.getByRole("button")).toHaveCount(2);
+  await back();
+  // The same without a mouse, for red alone.
+  await page.getByRole("button", { name: "Red", exact: true }).first().click();
+  await page.getByRole("button", { name: "Add point" }).click();
+  const point = chart.getByRole("button", { name: /^Point 2 of 3/ });
+  await expect(point).toBeFocused();
+
+  for (let i = 0; i < 11; i++) {
+    await page.keyboard.press("Shift+ArrowDown");
+  }
+
+  await expect.poll(async () => start[0] - (await color())[0]).toBeGreaterThan(10);
+  await page.keyboard.press("Delete");
+  await expect(chart.getByRole("button")).toHaveCount(2);
+  await back();
+
+  // The photo tells which colour it is.
+  await page.getByText("Colour mixer", { exact: true }).click();
+  await openTab(page, "Edit");
+  await page.getByRole("button", { name: "Blue", exact: true }).last().click();
+  await page.getByRole("button", { name: "Pick from photo" }).click();
+  const area = (await page.locator(".area").boundingBox())!;
+  await page.mouse.click(area.x + area.width * 0.35, area.y + area.height * 0.3);
+  const saturation = page.getByRole("slider", { name: /^(Red|Orange) saturation$/ });
+  await expect(saturation).toBeVisible();
+  await expect(page.getByText("Original", { exact: true })).toBeHidden();
+  const spread = async () => {
+    const values = await color();
+
+    return Math.max(...values) - Math.min(...values);
+  };
+  const before = await spread();
+  await saturation.fill("-100");
+  await expect.poll(spread).toBeLessThan(before * 0.6);
+  await page.getByRole("button", { name: "Reset colour mixer" }).click();
+  await back();
+
+  // The histogram follows the picture.
+  const shape = () => page.locator(".histogram path").first().getAttribute("d");
+  const first = await shape();
+  expect(first).toContain("L63");
+  await setSlider(page, "Brightness", "1");
+  await expect.poll(shape).not.toBe(first);
+  expect(watch.problems).toEqual([]);
+});
+
+test("a crop belongs to one photo, on screen, in the roll and in the file", async ({ page }) => {
+  const watch = await openApp(page);
+  await addPhotos(page, "rotated.jpg", "photo.webp");
+  await openTab(page, "Crop");
+  const pixels = page.getByText(/^\d+ × \d+ pixels$/);
+  const size = async () => (await pixels.textContent())!.match(/\d+/g)!.map(Number);
+  await expect(pixels).toBeVisible();
+  const [width, height] = (await size()) as [number, number];
+  await page.getByRole("button", { name: "Turn right" }).click();
+  await expect.poll(size).toEqual([height, width]);
+  await page.getByRole("button", { name: "1:1" }).click();
+  const square = Math.min(width, height);
+  await expect.poll(size).toEqual([square, square]);
+
+  // Dragging a corner keeps the shape, and is one step for undo.
+  const corner = (await page.getByRole("button", { name: "Bottom right corner" }).boundingBox())!;
+  const at = [corner.x + corner.width / 2 - 8, corner.y + corner.height / 2 - 8] as const;
+  await page.mouse.move(...at);
+  await page.mouse.down();
+  await page.mouse.move(at[0] - 90, at[1] - 90, { steps: 6 });
+  await page.mouse.up();
+  const [small, same] = (await size()) as [number, number];
+  expect(small).toBeLessThan(square * 0.9);
+  expect(Math.abs(small - same)).toBeLessThanOrEqual(1);
+  await page.keyboard.press("Control+z");
+  await expect.poll(size).toEqual([square, square]);
+  await page.keyboard.press("Control+Shift+z");
+  await expect.poll(size).toEqual([small, same]);
+  // Arrow keys move the part to keep, and do not open the next photo.
+  const kept = page.getByTestId("crop");
+  await kept.focus();
+  const left = async () => (await kept.boundingBox())!.x;
+  const before = await left();
+  await page.keyboard.press("ArrowRight");
+  await expect.poll(left).toBeGreaterThan(before);
+  await expect(page.locator(".roll [aria-current]")).toHaveAccessibleName(/^Photo 1/);
+
+  await page.getByRole("button", { name: "Done" }).click();
+  await expect(kept).toBeHidden();
+  const frame = page.locator(".area .frame");
+  await expect
+    .poll(async () => {
+      const box = (await frame.boundingBox())!;
+
+      return Math.abs(box.width - box.height);
+    })
+    .toBeLessThan(3);
+  await expect
+    .poll(async () => {
+      const box = (await page.locator(".roll canvas").first().boundingBox())!;
+      const ratio = await page
+        .locator(".roll canvas")
+        .first()
+        .evaluate((canvas: HTMLCanvasElement) => canvas.width / canvas.height);
+
+      return box.height > 0 ? ratio : 0;
+    })
+    .toBeCloseTo(1, 1);
+  // The size to zoom to is that of the crop.
+  await page.getByRole("button", { name: "100%" }).click();
+  await page.getByRole("button", { name: "Fit" }).click();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await page.getByRole("button", { name: "This photo", exact: true }).click();
+  const file = await save(page, "Save photo");
+  expect((await look(page, file.data)).size).toEqual([small, same]);
+  await page.getByRole("button", { name: "Close" }).click();
+
+  // The other photo is still whole, and has no locked shape.
+  await page.getByRole("button", { name: /^Photo 2/ }).click();
+  await page.keyboard.press("c");
+  await expect(page.getByRole("button", { name: "Reset crop" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Free" })).toHaveAttribute("aria-pressed", "true");
+  expect(watch.problems).toEqual([]);
+});
+
 test("undo works right after a choice from a list, and resets reach hidden sliders", async ({
   page,
 }) => {

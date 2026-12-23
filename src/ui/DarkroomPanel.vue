@@ -25,7 +25,7 @@ const groups = computed(() =>
     const controls = shownControls(group.controls, settings.value);
     const changed =
       isChanged(settings.value, keysOf(controls)) ||
-      (group.paper && chosenOutput.value !== AUTO_PAPER);
+      (group.tool === "paper" && chosenOutput.value !== AUTO_PAPER);
 
     return { ...group, controls, changed };
   }).filter((group) => group.controls.length),
@@ -56,7 +56,7 @@ const groups = computed(() =>
     :changed="group.changed"
     @reset="change(resetValues(group.title))"
   >
-    <div v-if="group.paper" class="choice">
+    <div v-if="group.tool === 'paper'" class="choice">
       <label for="paper">Scan or paper</label>
       <select
         id="paper"

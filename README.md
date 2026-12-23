@@ -10,6 +10,8 @@ numbers that the film makers publish. No photo ever leaves the device.
 - Negatives scanned by a photo lab, or printed on one of 9 papers
 - Opens JPEG, HEIC, WebP, PNG, AVIF and RAW (DNG, Apple ProRAW, CR3, NEF, ARW, RAF and more)
 - Compare by slider, side by side, or by holding a button; edit and save many photos at once
+- Tone curves, a colour mixer with a picker, colour grading, clarity, vignette and a histogram
+- Crop, straighten, turn and mirror, for each photo
 - Simple sliders, a darkroom with every step of the process, and presets that can be shared as files
 - Saves JPEG (keeps date and camera, and the GPS location only if you want), PNG and 16-bit TIFF
 
@@ -19,7 +21,7 @@ numbers that the film makers publish. No photo ever leaves the device.
 npm install
 npm run dev        # development server
 npm test           # unit tests, also compares colours with spektrafilm
-npm run test:e2e   # browser tests; needs `npx playwright install chromium` once
+npm run test:e2e   # browser tests; needs `npx playwright install chromium` once, and after an update of Playwright
 ```
 
 ## Publish it

@@ -14,12 +14,15 @@ import { Engine, type CompareMode, type Layout, type Look } from "../engine/engi
 import { UnsupportedError } from "../engine/gl/context";
 import { filmCard } from "../films";
 import { active, dragging, notify, photos, settings } from "../store";
-import { engine, engineError, setEngine } from "./engine-host";
+import CropBox from "./CropBox.vue";
+import { engine, engineError, photoSize, picking, setEngine } from "./engine-host";
 import AppIcon from "./kit/AppIcon.vue";
 import type { IconName } from "./kit/icons";
 import { advice, isOutdated } from "./problems";
 
-defineEmits<{ choose: [] }>();
+/** While `cropping`, the whole photo is shown with the crop on top. */
+const { cropping } = defineProps<{ cropping: boolean }>();
+defineEmits<{ choose: []; done: [] }>();
 
 const canvas = useTemplateRef<HTMLCanvasElement>("canvas");
 const area = useTemplateRef<HTMLDivElement>("area");
@@ -82,6 +85,7 @@ onMounted(() => {
     const created = new Engine(canvas.value!);
     created.onLayout = (next) => {
       layout.value = next;
+      photoSize.value = created.photoSize;
       loading.value = false;
     };
     created.onLook = (next) => {
@@ -143,19 +147,42 @@ watch([settings, dragging], () => engine.value?.update(toRaw(settings.value), dr
   deep: true,
 });
 
-watch([compare, split, holding, zoom, center], () => {
+watch([compare, split, holding, zoom, center, () => cropping], () => {
   if (engine.value) {
     engine.value.stage = {
-      compare: compare.value,
+      compare: cropping ? "off" : compare.value,
       split: split.value,
       original: holding.value,
       zoom: zoom.value,
       centerX: center.x,
       centerY: center.y,
+      whole: cropping,
     };
     engine.value.invalidate();
   }
 });
+
+watch(
+  () => cropping,
+  () => {
+    fit();
+    letGo();
+  },
+);
+
+watch(
+  () => active.value?.crop,
+  (crop) => {
+    if (active.value) {
+      engine.value?.setCrop(active.value.id, toRaw(crop));
+
+      if (!cropping) {
+        // The place that was enlarged may be gone.
+        fit();
+      }
+    }
+  },
+);
 
 watch(
   [() => active.value?.id, engine],
@@ -180,7 +207,12 @@ watch(
 
     try {
       // Loading ends with the first drawing, which can also have to wait for the film.
-      await engine.value.show({ id: photo.id, file: toRaw(photo.file), seed: photo.seed });
+      await engine.value.show({
+        id: photo.id,
+        file: toRaw(photo.file),
+        seed: photo.seed,
+        crop: toRaw(photo.crop),
+      });
     } catch (error) {
       console.error(error);
 
@@ -212,7 +244,7 @@ function fit(): void {
 function zoomTo(next: number, clientX?: number, clientY?: number): void {
   const box = layout.value;
 
-  if (!box || !engine.value) {
+  if (!box || !engine.value || cropping) {
     return;
   }
 
@@ -232,7 +264,7 @@ function zoomTo(next: number, clientX?: number, clientY?: number): void {
       : (((clientX - rect.left) * density.value) % areaWidth) - areaWidth / 2;
   const py =
     clientY === undefined ? 0 : (clientY - rect.top) * density.value - canvas.value!.height / 2;
-  const { width, height } = photoSize();
+  const { width, height } = pictureSize();
   // Starts from what is on screen. The wanted centre can be outside of what the last drawing allowed.
   move(
     box.centerX + px / (width * box.scale) - px / (width * target),
@@ -246,12 +278,12 @@ function retry(): void {
   engine.value!.update(toRaw(settings.value), false);
 }
 
-function photoSize(): { width: number; height: number } {
-  return engine.value?.photoSize ?? { width: 1, height: 1 };
+function pictureSize(): { width: number; height: number } {
+  return engine.value?.pictureSize ?? { width: 1, height: 1 };
 }
 
 function fitScale(): number {
-  const { width, height } = photoSize();
+  const { width, height } = pictureSize();
   const { width: canvasWidth, height: canvasHeight } = canvas.value!;
 
   return Math.min(
@@ -262,7 +294,7 @@ function fitScale(): number {
 
 /** Moves the visible part, but never past the edge of the photo. */
 function move(x: number, y: number, scale: number): void {
-  const { width, height } = photoSize();
+  const { width, height } = pictureSize();
   const areaWidth = compare.value === "beside" ? canvas.value!.width / 2 : canvas.value!.width;
   const halfX = Math.min(0.5, areaWidth / 2 / (width * scale));
   const halfY = Math.min(0.5, canvas.value!.height / 2 / (height * scale));
@@ -276,7 +308,32 @@ function wheel(event: WheelEvent): void {
   }
 }
 
+/** Gives the colour under the pointer to whoever asked for it. */
+function pick(event: PointerEvent): void {
+  const { left, top } = area.value!.getBoundingClientRect();
+  const color = engine.value?.colorAt(
+    (event.clientX - left) * density.value,
+    (event.clientY - top) * density.value,
+  );
+
+  if (color) {
+    const give = picking.value!;
+    picking.value = undefined;
+    give(color);
+  }
+}
+
 function press(event: PointerEvent): void {
+  if (picking.value) {
+    pick(event);
+
+    return;
+  }
+
+  if (cropping) {
+    return;
+  }
+
   const handle = (event.target as Element).closest(".handle");
   pointers.set(event.pointerId, { x: event.clientX, y: event.clientY, onHandle: !!handle });
   (handle ?? area.value!).setPointerCapture(event.pointerId);
@@ -341,7 +398,7 @@ function drag(event: PointerEvent): void {
       (event.clientY + other.y) / 2,
     );
   } else if (zoom.value && !last.onHandle) {
-    const { width, height } = photoSize();
+    const { width, height } = pictureSize();
     move(
       center.x - ((event.clientX - last.x) * density.value) / (width * zoom.value),
       center.y - ((event.clientY - last.y) * density.value) / (height * zoom.value),
@@ -377,7 +434,7 @@ defineExpose({ hold, toggleZoom });
     <div
       ref="area"
       class="area"
-      :class="{ zoomed: zoom > 0, pressable: compare === 'off' }"
+      :class="{ zoomed: zoom > 0, pressable: compare === 'off' && !cropping, picking }"
       @pointerdown="press"
       @pointermove="drag"
       @pointerup="release"
@@ -393,7 +450,8 @@ defineExpose({ hold, toggleZoom });
       ></canvas>
 
       <div v-if="frame && active && !failed" class="frame" :style="frame">
-        <template v-if="compare === 'slider' && !holding">
+        <CropBox v-if="cropping" />
+        <template v-else-if="compare === 'slider' && !holding">
           <span v-if="split > 0.2" class="tag left">Original</span>
           <span v-if="split < 0.8" class="tag right">{{ shownFilm }}</span>
           <div
@@ -413,11 +471,11 @@ defineExpose({ hold, toggleZoom });
           </div>
         </template>
         <span v-if="holding" class="tag left">Original</span>
-        <span v-else-if="compare === 'off'" class="tag left tip">
+        <span v-else-if="compare === 'off' && !cropping" class="tag left tip">
           Press the photo to see the original
         </span>
       </div>
-      <template v-if="compare === 'beside' && layout && active && !failed && !holding">
+      <template v-if="compare === 'beside' && layout && active && !failed && !holding && !cropping">
         <span class="tag" :style="{ left: `${besideLeft + 10}px` }">Original</span>
         <span class="tag" :style="{ left: `calc(50% + ${besideLeft + 10}px)` }">{{
           shownFilm
@@ -448,7 +506,10 @@ defineExpose({ hold, toggleZoom });
       </div>
     </div>
 
-    <div class="bar">
+    <div v-if="cropping" class="bar done">
+      <button type="button" class="button primary" @click="$emit('done')">Done</button>
+    </div>
+    <div v-else class="bar">
       <div class="segments" role="group" aria-label="Compare">
         <button
           v-for="mode in MODES"
@@ -515,6 +576,10 @@ defineExpose({ hold, toggleZoom });
 
 .area.zoomed {
   cursor: grab;
+}
+
+.area.picking {
+  cursor: crosshair;
 }
 
 canvas {
@@ -671,6 +736,10 @@ canvas {
   .bar {
     justify-content: space-between;
     gap: var(--space-2);
+  }
+
+  .done {
+    justify-content: center;
   }
 
   .hold {

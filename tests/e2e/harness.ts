@@ -1,4 +1,5 @@
 /** Test page: gives Playwright direct access to the engine, without the interface. */
+import type { Crop } from "../../src/engine/crop";
 import { Engine } from "../../src/engine/engine";
 import { DEFAULTS, type Settings } from "../../src/engine/settings";
 import { exportPhoto, type ExportOptions } from "../../src/io/export";
@@ -61,10 +62,11 @@ const harness = {
     file: File,
     change: Partial<Settings>,
     options: Partial<ExportOptions> = {},
+    crop?: Crop,
   ): Promise<Blob> {
     const settings = { ...DEFAULTS, ...change };
 
-    return exportPhoto(engine, { id: file.name, file, seed: 1 }, settings, {
+    return exportPhoto(engine, { id: file.name, file, seed: 1, crop }, settings, {
       format: "png",
       quality: 100,
       longSide: 0,
@@ -78,8 +80,9 @@ const harness = {
     file: File,
     change: Partial<Settings>,
     options: Partial<ExportOptions> = {},
+    crop?: Crop,
   ): Promise<{ width: number; height: number }> {
-    const bitmap = await createImageBitmap(await harness.render(file, change, options));
+    const bitmap = await createImageBitmap(await harness.render(file, change, options, crop));
     const { width, height } = bitmap;
     const context = new OffscreenCanvas(width, height).getContext("2d")!;
     context.drawImage(bitmap, 0, 0);

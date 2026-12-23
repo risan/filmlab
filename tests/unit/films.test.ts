@@ -29,6 +29,12 @@ it("shows every film in one group, with a name and a text of its own", () => {
   }
 });
 
+it("has one slider for every number", () => {
+  const keys = CONTROLS.map(({ key }) => key);
+  expect(keys.toSorted()).toEqual(Object.keys(RANGES).toSorted());
+  expect(new Set(CONTROLS.map(({ label }) => label)).size).toBeGreaterThan(CONTROLS.length - 3);
+});
+
 it.each([
   ["kodak_portra_400", LAB_SCAN],
   ["cinestill_800t", LAB_SCAN],
@@ -82,7 +88,9 @@ it("shows only the sliders that do something for the film", () => {
     "preflash",
   ]);
   expect(missing("kodak_tri_x_400")).toEqual([
+    "vibrance",
     "saturation",
+    ...CONTROLS.map(({ key }) => key).filter((key) => key.startsWith("mix")),
     "redSpeed",
     "greenSpeed",
     "blueSpeed",

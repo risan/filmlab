@@ -1,5 +1,14 @@
+import { MIX_HUES } from "./engine/edit";
 import { unusedControls } from "./engine/film-model";
-import { AUTO_PAPER, DEFAULTS, type NumericKey, type Settings } from "./engine/settings";
+import {
+  AUTO_PAPER,
+  CURVE_KEYS,
+  DEFAULTS,
+  MIX_COLORS,
+  TONES,
+  type NumericKey,
+  type Settings,
+} from "./engine/settings";
 
 /** How a slider is presented. Ranges and defaults live with the engine's settings. */
 export interface Control {
@@ -9,14 +18,20 @@ export interface Control {
   unit?: string;
   /** CSS colours from left to right that show what the slider does. */
   colors?: string;
+  /** The part of its group that it belongs to. */
+  part?: string;
 }
 
 export interface ControlGroup {
   title: string;
   about?: string;
   controls: Control[];
-  /** Has the choice between a lab scan and photo papers. */
-  paper?: boolean;
+  /** Something else than sliders: a choice of papers, tone curves, or colours to pick from the photo. */
+  tool?: "paper" | "curves" | "mixer";
+  /** A long group shows the sliders of one part at a time. */
+  parts?: { name: string; color: string }[];
+  /** Open from the start. */
+  open?: boolean;
 }
 
 export const isChanged = (settings: Settings, keys: (keyof Settings)[]): boolean =>
@@ -37,22 +52,106 @@ export const FILM: Control[] = [
   { key: "grain", label: "Grain", unit: "%" },
 ];
 
+/** A clear colour with this hue in degrees. OkLCh keeps all of them equally light. */
+const color = (hue: number, lightness = 0.72, chroma = 0.14) =>
+  `oklch(${lightness} ${chroma} ${(hue + 360) % 360})`;
+const RAINBOW = Array.from({ length: 13 }, (_, i) => color(i * 30)).join(", ");
+
 export const EDIT: ControlGroup[] = [
   {
     title: "Light",
+    open: true,
     controls: [
       { key: "brightness", label: "Brightness" },
       { key: "contrast", label: "Contrast" },
       { key: "highlights", label: "Highlights" },
       { key: "shadows", label: "Shadows" },
+      { key: "whites", label: "Whites" },
+      { key: "blacks", label: "Blacks" },
     ],
   },
   {
     title: "Colour",
+    open: true,
     controls: [
       { key: "warmth", label: "Warmth", colors: "var(--track-warmth)" },
       { key: "tint", label: "Tint", colors: "var(--track-tint)" },
+      {
+        key: "vibrance",
+        label: "Vibrance",
+        colors: "var(--track-saturation)",
+        hint: "Changes pale colours the most. Strong ones stay natural.",
+      },
       { key: "saturation", label: "Saturation", colors: "var(--track-saturation)" },
+    ],
+  },
+  {
+    title: "Curves",
+    about: "Left is dark, right is bright. Pull the line up to make those tones lighter.",
+    tool: "curves",
+    controls: [],
+  },
+  {
+    title: "Colour mixer",
+    about: "Changes one colour and leaves the others alone.",
+    tool: "mixer",
+    parts: MIX_COLORS.map((name) => ({ name, color: color(MIX_HUES[name]) })),
+    controls: MIX_COLORS.flatMap((part): Control[] => {
+      const hue = MIX_HUES[part];
+
+      return [
+        {
+          key: `mix${part}Hue`,
+          part,
+          label: `${part} hue`,
+          colors: [-30, 0, 30].map((turn) => color(hue + turn)).join(", "),
+        },
+        {
+          key: `mix${part}Saturation`,
+          part,
+          label: `${part} saturation`,
+          colors: `${color(hue, 0.72, 0)}, ${color(hue)}`,
+        },
+        {
+          key: `mix${part}Lightness`,
+          part,
+          label: `${part} lightness`,
+          colors: `${color(hue, 0.4, 0.1)}, ${color(hue)}, ${color(hue, 0.9, 0.06)}`,
+        },
+      ];
+    }),
+  },
+  {
+    title: "Colour grading",
+    about: "Gives dark, middle and bright tones a tint of their own. Choose an amount, then a hue.",
+    parts: [
+      { name: "Shadows", color: color(0, 0.35, 0) },
+      { name: "Midtones", color: color(0, 0.62, 0) },
+      { name: "Highlights", color: color(0, 0.92, 0) },
+    ],
+    controls: [
+      ...TONES.flatMap((part): Control[] => [
+        { key: `tone${part}Amount`, part, label: `${part} amount` },
+        { key: `tone${part}Hue`, part, label: `${part} hue`, unit: "°", colors: RAINBOW },
+        { key: `tone${part}Lightness`, part, label: `${part} lightness` },
+      ]),
+      {
+        key: "toneBalance",
+        label: "Balance",
+        hint: "To the right, more of the picture counts as bright.",
+      },
+    ],
+  },
+  {
+    title: "Effects",
+    controls: [
+      {
+        key: "clarity",
+        label: "Clarity",
+        hint: "Stronger or softer contrast around larger shapes.",
+      },
+      { key: "vignette", label: "Vignette", hint: "Left makes the corners darker, right lighter." },
+      { key: "vignetteSize", label: "Vignette start", hint: "How far from the middle it begins." },
     ],
   },
 ];
@@ -109,7 +208,7 @@ export const DARKROOM: ControlGroup[] = [
   {
     title: "Scan or print",
     about: "A lab scans the negative, or prints it on photo paper with an enlarger.",
-    paper: true,
+    tool: "paper",
     controls: [
       { key: "shadowContrast", label: "Shadow contrast" },
       { key: "highlightContrast", label: "Highlight contrast" },
@@ -175,10 +274,11 @@ export const DARKROOM: ControlGroup[] = [
  * into view, for example when the usual paper returns.
  */
 export function resetValues(title: string): Partial<Settings> {
-  const { controls, paper } = [...EDIT, ...DARKROOM].find((group) => group.title === title)!;
+  const { controls, tool } = [...EDIT, ...DARKROOM].find((group) => group.title === title)!;
+  const keys = [...keysOf(controls), ...(tool === "curves" ? CURVE_KEYS : [])];
 
   return {
-    ...Object.fromEntries(keysOf(controls).map((key) => [key, DEFAULTS[key]])),
-    ...(paper && { paper: AUTO_PAPER }),
+    ...Object.fromEntries(keys.map((key) => [key, DEFAULTS[key]])),
+    ...(tool === "paper" && { paper: AUTO_PAPER }),
   };
 }

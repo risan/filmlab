@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { WHOLE } from "../../src/engine/crop";
 import { DEFAULTS } from "../../src/engine/settings";
-import { serializePresets } from "../../src/presets";
+import { PRESET_FILE_LIMIT, serializePresets } from "../../src/presets";
 import * as store from "../../src/store";
 
 const { photos, active, activeId, shared, settings, change, undo, redo, setOwnLook } = store;
@@ -103,6 +104,31 @@ describe("redo", () => {
     store.removePhoto(active.value!.id);
     expect(canRedo.value).toBe(false);
   });
+});
+
+it("undoes and redoes a crop, and leaves the look alone", () => {
+  const [first, second] = photos.value;
+  store.setCrop({ ...WHOLE, turns: 1 });
+  store.setCrop({ ...WHOLE, turns: 1, angle: 2 }, "angle");
+  store.setCrop({ ...WHOLE, turns: 1, angle: 3 }, "angle");
+  store.setCrop({ ...WHOLE, turns: 1, angle: 3 });
+  store.endGesture();
+  change({ contrast: 20 });
+  expect(second!.crop).toBeUndefined();
+  activeId.value = second!.id;
+  undo();
+  expect(first!.crop!.angle).toBe(3);
+  undo();
+  expect(activeId.value).toBe(first!.id);
+  expect(first!.crop).toEqual({ ...WHOLE, turns: 1 });
+  undo();
+  expect(first!.crop).toEqual(WHOLE);
+  expect(canUndo.value).toBe(false);
+  redo();
+  redo();
+  redo();
+  expect(first!.crop!.angle).toBe(3);
+  expect(shared.contrast).toBe(20);
 });
 
 it("goes to the photo before and after, and stops at the ends", () => {
@@ -263,7 +289,7 @@ describe("storing presets", () => {
     const before = store.presets.value;
     await store.importPresets(new File(["[]"], "x.json"));
     expect(store.message.value).toContain("not a preset file");
-    await store.importPresets(new File([new Uint8Array(2_000_001)], "x.json"));
+    await store.importPresets(new File([new Uint8Array(PRESET_FILE_LIMIT + 1)], "x.json"));
     expect(store.message.value).toContain("too large");
     expect(store.presets.value).toBe(before);
   });
