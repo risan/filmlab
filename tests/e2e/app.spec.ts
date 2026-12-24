@@ -2110,6 +2110,11 @@ test("compares films on large pictures, and uses the one that is chosen", async 
   const portra = await skyOf(page, pictures.first());
 
   await choose(page, "Film 2", "Velvia 50");
+  // Two pictures are about as large as the one of the viewer. In smaller ones, the same part cannot be measured exactly.
+  await comparison(page, 2);
+  await expect(pictures.nth(1)).toHaveAccessibleName("Your photo on Fujifilm Velvia 50");
+  const velvia = await skyOf(page, pictures.nth(1));
+  expect(difference(velvia, portra)).toBeGreaterThan(20);
   await dialog.getByRole("button", { name: "Add a film" }).click();
   await dialog.getByRole("button", { name: "Add a film" }).click();
   await comparison(page, 4);
@@ -2124,9 +2129,6 @@ test("compares films on large pictures, and uses the one that is chosen", async 
   await dialog.getByRole("button", { name: "Remove Kodak Gold 200" }).click();
   await comparison(page, 3);
 
-  await expect(pictures.nth(1)).toHaveAccessibleName("Your photo on Fujifilm Velvia 50");
-  const velvia = await skyOf(page, pictures.nth(1));
-  expect(difference(velvia, portra)).toBeGreaterThan(20);
   await dialog.getByRole("button", { name: "Use Fujifilm Velvia 50" }).click();
   await expect(dialog).toBeHidden();
   await expect(page.getByRole("heading", { name: "Fujifilm Velvia 50" })).toBeVisible();
