@@ -125,12 +125,13 @@ test("opens without internet after one visit, with the films that were looked at
   const first = await storedFiles(page);
   // Nobody has to load 6 MB for a first look.
   expect(first.paths).not.toContainEqual(expect.stringContaining("libraw"));
-  expect(first.paths).not.toContainEqual(expect.stringContaining("velvia_50"));
-  await page.locator(".film", { hasText: "Velvia 50" }).click();
+  expect(first.paths).not.toContainEqual(expect.stringContaining("fomapan_100"));
+  await page.getByRole("button", { name: "Black and white" }).click();
+  await page.locator(".film", { hasText: "Fomapan 100" }).click();
   await expect(page.getByText("Loading film…")).toBeHidden();
   await expect
     .poll(async () => (await storedFiles(page)).paths)
-    .toContainEqual(expect.stringContaining("fujifilm_velvia_50.bin"));
+    .toContainEqual(expect.stringContaining("foma_fomapan_100.bin"));
   await addPhotos(page, "rotated.jpg");
   // Kept photos need no internet either.
   await page.waitForTimeout(1000);
@@ -139,7 +140,7 @@ test("opens without internet after one visit, with the films that were looked at
   await page.reload();
   await waitForPhoto(page);
   await expect(page.getByRole("button", { name: "Photo 1, rotated.jpg" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Fujifilm Velvia 50" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Fomapan 100" })).toBeVisible();
   await expect(page.locator(".frame .handle")).toBeVisible();
   await expect(page.getByRole("alert")).toHaveCount(0);
   await page.getByRole("button", { name: "Save", exact: true }).click();
