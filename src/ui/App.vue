@@ -571,10 +571,7 @@ footer a:hover {
 
 @media (max-width: 899px) {
   .app {
-    grid-template: "header" auto "main" minmax(0, 1fr) "aside" minmax(
-        min(240px, 50dvh),
-        42dvh
-      ) / minmax(0, 1fr);
+    grid-template: "header" auto "main" minmax(0, 1fr) "aside" 42dvh / minmax(0, 1fr);
   }
 
   /* The tabs stay, so one tap opens the controls again. */
@@ -639,6 +636,13 @@ footer a:hover {
   }
 }
 
+/* Here the photo needs the room more. A large phone on its side is wider than 899 pixels. */
+@media (max-width: 899px) and (max-height: 600px), (max-height: 500px) {
+  .sample {
+    display: none;
+  }
+}
+
 /* A phone on its side is too low to stack everything, so the controls go next to the photo. */
 @media (min-width: 560px) and (max-width: 899px) and (max-height: 500px) {
   .app,
@@ -663,10 +667,6 @@ footer a:hover {
 
   .panel-button {
     display: grid;
-  }
-
-  .sample {
-    display: none;
   }
 }
 
