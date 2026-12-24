@@ -71,6 +71,12 @@ export async function workOffline(restored: Promise<unknown>): Promise<void> {
     // The one from before still works when this fails.
     serviceWorker.register("/sw.js").catch(() => {});
     const { active } = await serviceWorker.ready;
+
+    if (isInstalled) {
+      // Without the worker, photos from the share menu would go to the server. The browser must not delete it by itself.
+      void navigator.storage.persist();
+    }
+
     const version: Version = JSON.parse(list);
 
     // The worker sees most files by itself, but not what is already in the memory of this page.

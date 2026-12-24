@@ -356,7 +356,8 @@ async function takeShared(request) {
   try {
     const files = (await request.formData())
       .getAll("photos")
-      .filter((file) => file instanceof File);
+      // A form without a chosen file sends an empty one.
+      .filter((file) => file instanceof File && file.size > 0);
     const cache = await caches.open(SHARED);
     const share = `${SHARE}/${Date.now()}-${crypto.randomUUID()}`;
 
@@ -369,7 +370,7 @@ async function takeShared(request) {
       await cache.put(`${share}/${String(i).padStart(4, "0")}`, new Response(file, { headers }));
     }
 
-    return Response.redirect("/?shared=yes", 303);
+    return Response.redirect(`/?shared=${files.length > 0 ? "yes" : "failed"}`, 303);
   } catch {
     return Response.redirect("/?shared=failed", 303);
   }
@@ -380,7 +381,12 @@ let versions = Promise.resolve();
 /** Also in order, so the last list stays. */
 let notes = Promise.resolve();
 
-self.addEventListener("install", (event) => event.waitUntil(install()));
+self.addEventListener("install", (event) => {
+  // An older worker does not know SHARE, and would let the photos go to the server. All versions of the site can work
+  // with this one.
+  self.skipWaiting();
+  event.waitUntil(install());
+});
 // The first visit already stores what is used from now on.
 self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
 self.addEventListener("message", (event) => {

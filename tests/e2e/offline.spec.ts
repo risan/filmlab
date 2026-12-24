@@ -632,7 +632,11 @@ test("a version that is complete too late leaves the newer one whole", async ({ 
 
 /** What Android does after somebody chose Film Lab in the share menu: like a form on a page of somebody else. */
 async function shareTo(page: Page, share: ShareTarget, site: Site, names: string[]) {
-  const buffer = readFileSync("tests/fixtures/photo.webp");
+  // So large that the browser does not keep it in memory.
+  const buffer = Buffer.concat([
+    readFileSync("tests/fixtures/photo.webp"),
+    Buffer.alloc(9_000_000),
+  ]);
   await page.goto("about:blank");
   await page.setContent(`
     <form action="${new URL(share.action, site.url)}" method="${share.method}" enctype="${share.enctype}">
@@ -668,6 +672,7 @@ test("photos from the share menu of the phone open next to those that are here, 
   await expect(picker).toHaveAttribute("accept", share.params.files[0]!.accept.join(","));
   site.goDown();
   await shareTo(page, share, site, ["Straße 1.webp", "second.webp"]);
+  await expect(page.getByText("Your photo is still here.")).toBeHidden();
   await isDrawn(page, "Photo 2, Straße 1.webp");
   await isDrawn(page, "Photo 3, second.webp");
   expect(page.url()).toBe(site.url);
@@ -676,6 +681,40 @@ test("photos from the share menu of the phone open next to those that are here, 
   await page.reload();
   await expect(page.getByText("Your 3 photos are still here.")).toBeVisible();
   await expect(page.getByRole("button", { name: /^Photo \d/ })).toHaveCount(3);
+  await isDrawn(page, "Photo 3, second.webp");
+
+  await shareTo(page, share, site, []);
+  await expect(page.getByText("Not all shared photos arrived.")).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Photo \d/ })).toHaveCount(3);
+});
+
+test("shared photos that were left behind open at the next visit, only once", async ({
+  page,
+  site,
+}) => {
+  await visit(page, site);
+  await page.evaluate(
+    async (base64) => {
+      const photo = Uint8Array.from(atob(base64), (character) => character.charCodeAt(0));
+      const headers = { "content-type": "image/webp", "x-name": "left.webp", "x-modified": "1" };
+      const cache = await caches.open("filmlab-shared");
+      await cache.put("/share-photos/1/0000", new Response(photo, { headers }));
+    },
+    readFileSync("tests/fixtures/photo.webp", "base64"),
+  );
+  const other = await page.context().newPage();
+  await Promise.all([page.reload(), other.goto(site.url)]);
+  const roll = (tab: Page) => tab.getByRole("button", { name: /^Photo \d+, left\.webp$/ });
+  await Promise.all([waitForPhoto(page), waitForPhoto(other)]);
+  // The second tab can also show it, when the first one had already kept it.
+  await expect
+    .poll(async () => (await roll(page).count()) + (await roll(other).count()))
+    .not.toBe(0);
+  await Promise.all([settle(page), settle(other)]);
+  await other.close();
+  await page.reload();
+  await waitForPhoto(page);
+  await expect(roll(page)).toHaveCount(1);
 });
 
 test("says when shared photos did not arrive", async ({ page, site }) => {
