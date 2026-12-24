@@ -58,9 +58,10 @@ defineExpose({ open: () => dialog.value!.showModal() });
     </p>
     <h3>Your photos stay with you</h3>
     <p>
-      Everything runs in your browser. No photo is ever uploaded. Your photos and edits are kept in
-      this browser, so they are still here after a reload, until you remove them. Your browser can
-      also delete them when space gets low, so save the pictures that matter.
+      Everything runs in your browser, also without internet once you have been here before. No
+      photo is ever uploaded. Your photos and edits are kept in this browser, so they are still here
+      after a reload, until you remove them. Your browser can also delete them when space gets low,
+      so save the pictures that matter.
     </p>
     <button
       type="button"

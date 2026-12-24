@@ -21,6 +21,7 @@ const test = base.extend({
       baseURL,
       viewport,
       deviceScaleFactor,
+      serviceWorkers: "block",
     });
     await use(normal);
     await normal.close();

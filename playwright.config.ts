@@ -3,7 +3,7 @@ import { defineConfig, devices } from "@playwright/test";
 // On WSL, an unused IPv4 port hangs instead of refusing the connection, so the servers use IPv6.
 const HARNESS = "http://[::1]:5198";
 const APP = "http://[::1]:4198";
-const DESKTOP = /(app|kept-photos)\.spec\.ts/;
+const DESKTOP = /(app|kept-photos|offline)\.spec\.ts/;
 // Software rendering works on every machine, also on servers without a graphics card.
 const launchOptions = {
   args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"],
@@ -30,7 +30,8 @@ export default defineConfig({
   timeout: process.env.CI ? 120_000 : 60_000,
   expect: { timeout: process.env.CI ? 15_000 : 5_000 },
   reporter: [["list"]],
-  use: { trace: "retain-on-failure" },
+  // Requests that go through a service worker cannot be changed by a test. Only offline.spec.ts turns them on.
+  use: { trace: "retain-on-failure", serviceWorkers: "block" },
   projects: [
     {
       name: "chrome-package",

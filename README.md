@@ -14,6 +14,7 @@ numbers that the film makers publish. No photo ever leaves the device.
 - Crop, straighten, turn and mirror, for each photo
 - Keeps your photos and edits in the browser, so a reload loses nothing, until you remove them
 - Simple sliders, a darkroom with every step of the process, and presets that can be shared as files or as a link
+- Works without internet after the first visit, and can be installed as an app
 - Saves JPEG (keeps date and camera, and the GPS location only if you want), PNG and 16-bit TIFF
 
 ## Run it
@@ -98,6 +99,13 @@ no Astro either: this is one page, and `index.html` holds the text that search e
   Safari cannot store photos, and the app says so.
 - A photo that ended the page, for example because it is too large for the phone, is not opened again by itself
   (`src/opening.ts`).
+
+## Without internet
+
+`build/offline.ts` writes a service worker, `src/service-worker.js`, into the built site. The first visit stores what the
+app needs to open, and every film that somebody looks at. The second visit, or the installed app, stores the rest: about
+6 MB, unless the browser is set to save data. With internet, the page always comes from the server, so a new version is
+there at once.
 
 ## How it works
 
