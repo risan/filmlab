@@ -1,31 +1,88 @@
-import { expect, test } from "@playwright/test";
-import { choose, comparison, fixture, openApp, openTab } from "./app-page";
+import { expect, test, type Page } from "@playwright/test";
+import { addPhotos, choose, comparison, fixture, openApp, openTab } from "./app-page";
 
 const FINGERS = "Only in Chromium, a test can move fingers over the screen";
 
-test("the top bar fits every screen with every size of text", async ({ page }) => {
+declare global {
+  interface Window {
+    /** Whether each button is there, and inside of the viewer and of the screen, on all sides. */
+    buttonsInside(bar: Element): boolean[];
+  }
+}
+
+const addButtonsInside = (page: Page) =>
+  page.addInitScript(() => {
+    window.buttonsInside = (bar) => {
+      const main = document.querySelector("main")!.getBoundingClientRect();
+      // What is under the viewer must not be covered.
+      const viewer = bar.closest(".viewer")!.getBoundingClientRect();
+
+      return [...bar.querySelectorAll("button")].map((button) => {
+        const { width, height, left, right, top, bottom } = button.getBoundingClientRect();
+
+        return (
+          width > 20 &&
+          height > 20 &&
+          left >= viewer.left &&
+          right <= viewer.right &&
+          top >= main.top &&
+          bottom <= Math.min(viewer.bottom, main.bottom, innerHeight)
+        );
+      });
+    };
+  });
+
+const buttonsInside = (page: Page) =>
+  page.evaluate(() => window.buttonsInside(document.querySelector(".viewer .bar")!));
+
+test("all three bars fit every screen with every size of text", async ({ page }) => {
+  await addButtonsInside(page);
   await openApp(page);
 
-  /** What the top bar shows. People can ask their browser for larger text. */
+  /** What the bars show. People can ask their browser for larger text. */
   const measure = () =>
     page.evaluate(() => {
       const header = document.querySelector("header")!;
       const title = header.querySelector("h1")!;
-      const isShown = (part: string) =>
-        header.querySelector<HTMLElement>(part)!.getClientRects().length > 0;
+      const viewer = document.querySelector(".viewer")!;
+      const bar = viewer.querySelector(".bar")!;
+      const tabs = document.querySelector(".tabs")!;
+      const isShown = (parent: Element, part: string) =>
+        parent.querySelector<HTMLElement>(part)!.getClientRects().length > 0;
+      const boxes = (parts: Iterable<Element>) =>
+        [...parts].map((part) => part.getBoundingClientRect());
+      const end = (parts: Iterable<Element>) => Math.max(...boxes(parts).map(({ right }) => right));
 
       return [16, 20, 24, 32].map((text) => {
         document.documentElement.style.fontSize = `${text}px`;
+        // Names that are only there for screen readers are one pixel wide.
+        const names = [...tabs.querySelectorAll<HTMLElement>(".label")].filter(
+          ({ offsetWidth }) => offsetWidth > 1,
+        );
+        const places = boxes(names);
 
         return {
           text,
-          right: Math.max(
-            ...[...header.children].map((part) => part.getBoundingClientRect().right),
-          ),
-          words: isShown(".word"),
-          photos: isShown(".wide-only"),
+          right: end(header.children),
+          words: isShown(header, ".word"),
+          photos: isShown(header, ".wide-only"),
           name: getComputedStyle(title).fontSize !== "0px",
           isCut: title.scrollWidth > title.clientWidth,
+          tools: {
+            room: viewer.getBoundingClientRect().width,
+            buttons: window.buttonsInside(bar),
+            rows: new Set(boxes(bar.children).map(({ top }) => Math.round(top))).size,
+            words: [...bar.querySelectorAll(".wide-only")].map(
+              (word) => word.getClientRects().length > 0,
+            ),
+          },
+          tabs: {
+            past: end(tabs.children) - tabs.getBoundingClientRect().right,
+            names: names.length,
+            open: tabs.querySelector<HTMLElement>("[aria-selected=true] .label")!.offsetWidth,
+            gap: Math.min(...places.slice(1).map(({ left }, i) => left - places[i]!.right)),
+            isCut: names.some(({ scrollWidth, clientWidth }) => scrollWidth > clientWidth),
+          },
         };
       });
     });
@@ -38,18 +95,29 @@ test("the top bar fits every screen with every size of text", async ({ page }) =
       await expect(page.getByRole("button", { name: "Save", exact: true })).toBeVisible();
     }
 
+    // The longest name.
+    await openTab(page, "Darkroom");
+
     for (const width of [
       320, 360, 390, 412, 430, 440, 480, 490, 559, 560, 600, 640, 667, 728, 844, 900, 1280,
     ]) {
       for (const height of [390, 800]) {
         await page.setViewportSize({ width, height });
 
-        for (const { text, right, words, photos, name, isCut } of await measure()) {
+        for (const seen of await measure()) {
+          const { text, right, words, photos, name, isCut, tools, tabs } = seen;
           const where = `${width} x ${height}, text ${text}, ${hasFont ? "own" : "other"} font`;
           expect(right, where).toBeLessThanOrEqual(width);
+          expect(tools.buttons, where).toEqual(Array(7).fill(true));
+          expect(tabs.past, where).toBeLessThanOrEqual(0);
+          expect(tabs.gap, where).toBeGreaterThan(3);
+          expect(tabs.open, where).toBeGreaterThan(1);
 
           if (hasFont) {
             expect(isCut, where).toBe(false);
+            expect(tabs.isCut, where).toBe(false);
+            // Two rows take the room of the photo, so they are only for another font.
+            expect(tools.rows, where).toBe(1);
           }
 
           // Nothing goes away before it has to.
@@ -57,9 +125,60 @@ test("the top bar fits every screen with every size of text", async ({ page }) =
             expect(words, where).toBe(width >= 360);
             expect(name, where).toBe(width >= 440);
             expect(photos, where).toBe(width >= 490);
+            expect(tools.words, where).toEqual(Array(4).fill(tools.room >= 720));
+            expect(tabs.names, where).toBe(5);
           }
         }
       }
+    }
+  }
+
+  // A name that is not shown can still be read out.
+  await page.setViewportSize({ width: 568, height: 320 });
+
+  for (const name of ["Film", "Edit", "Crop", "Darkroom", "Presets"]) {
+    const tab = page.getByRole("tab", { name, exact: true });
+    await expect(tab).toBeVisible();
+    const { width } = (await tab.locator(".label").boundingBox())!;
+    expect(width > 1, name).toBe(name === "Darkroom");
+  }
+
+  // Crop has its own toolbar.
+  await openTab(page, "Crop");
+  await expect(page.getByRole("button", { name: "Done", exact: true })).toBeVisible();
+  expect(await buttonsInside(page)).toEqual([true]);
+});
+
+test("the toolbar stays on low screens with large text and a warning", async ({
+  page,
+  context,
+}) => {
+  await addButtonsInside(page);
+  await openApp(page);
+  await addPhotos(page, "rotated.jpg");
+  const newer = await context.newPage();
+  await newer.goto("/");
+  await page.bringToFront();
+  const goOn = page.getByRole("button", { name: "Go on here" });
+  await expect(goOn).toBeVisible();
+
+  for (const [width, height] of [
+    [480, 320],
+    [560, 320],
+    [568, 320],
+    [320, 480],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+
+    for (const text of [16, 24, 32]) {
+      await page.evaluate((size) => {
+        document.documentElement.style.fontSize = `${size}px`;
+        document.querySelector("main")!.scrollTop = 0;
+      }, text);
+      const where = `${width} x ${height}, text ${text}`;
+      expect(await buttonsInside(page), where).toEqual(Array(7).fill(true));
+      await goOn.scrollIntoViewIfNeeded();
+      await expect(goOn, where).toBeInViewport({ ratio: 0.9 });
     }
   }
 });
