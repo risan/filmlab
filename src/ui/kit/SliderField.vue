@@ -163,9 +163,9 @@ function type(event: Event): void {
 }
 
 .range::-webkit-slider-thumb {
-  width: 16px;
-  height: 16px;
-  margin-top: -6px;
+  width: var(--knob);
+  height: var(--knob);
+  margin-top: calc((4px - var(--knob)) / 2);
   border-radius: var(--radius-round);
   background: var(--ink);
   box-shadow: 0 0 0 var(--ring, 0) var(--halo);
@@ -173,8 +173,8 @@ function type(event: Event): void {
 }
 
 .range::-moz-range-thumb {
-  width: 16px;
-  height: 16px;
+  width: var(--knob);
+  height: var(--knob);
   border: 0;
   border-radius: var(--radius-round);
   background: var(--ink);
@@ -184,12 +184,12 @@ function type(event: Event): void {
 /* Shows that the knob can be taken. */
 .range:active,
 .range:focus-visible {
-  --ring: 4px;
+  --ring: 3px;
 }
 
 @media (hover: hover) {
   .range:hover {
-    --ring: 4px;
+    --ring: 3px;
   }
 }
 

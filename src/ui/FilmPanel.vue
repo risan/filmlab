@@ -3,17 +3,50 @@ import { computed, ref, toRaw, useTemplateRef, watch } from "vue";
 import { FILM, shownControls } from "../controls";
 import { DEFAULTS } from "../engine/settings";
 import { FILM_GROUPS, filmCard, filmsByMaker, type FilmGroup } from "../films";
-import { active, change, dragging, settings } from "../store";
+import { active, change, dragging, favourites, settings, toggleFavourite } from "../store";
 import { clearSmall, drawSmall, restored } from "./engine-host";
+import AppIcon from "./kit/AppIcon.vue";
+import GroupIcon from "./kit/GroupIcon.vue";
 import MakerBadge from "./kit/MakerBadge.vue";
 import SliderRow from "./kit/SliderRow.vue";
 
 const group = ref<FilmGroup>("Popular");
-const sections = computed(() => filmsByMaker(group.value));
+/** Taken off the list just now. They stay until another kind is opened, so a wrong press can be taken back. */
+const removed = new Set<string>();
+/** The favourites on the list, together with those. */
+const kept = ref<string[]>([]);
+const sections = computed(() => filmsByMaker(group.value, kept.value));
 const cards = computed(() => sections.value.flatMap((section) => section.films));
 const chosen = computed(() => filmCard(settings.value.film));
 const canvases = useTemplateRef<HTMLCanvasElement[]>("canvases");
+/** On a small picture, a finger would press the heart by accident. There it is only a mark. */
+const canHover = matchMedia("(hover: hover)").matches;
 let turn = 0;
+
+const isFavourite = (id: string) => favourites.value.includes(id);
+
+watch(
+  [group, favourites],
+  ([name], [before]) => {
+    if (name !== before) {
+      removed.clear();
+    }
+
+    const stay = kept.value.filter((id) => removed.has(id) || isFavourite(id));
+    kept.value = [...new Set([...stay, ...favourites.value])];
+  },
+  { immediate: true },
+);
+
+function toggle(id: string): void {
+  if (isFavourite(id)) {
+    removed.add(id);
+  } else {
+    removed.delete(id);
+  }
+
+  toggleFavourite(id);
+}
 
 /** A preset or an undone step can bring a film from another group. */
 watch(
@@ -71,6 +104,16 @@ watch(
       <h2 id="film-title">{{ chosen.fullName }}</h2>
       <p class="about">{{ chosen.about }}</p>
     </div>
+    <button
+      type="button"
+      class="icon-button small tip-left favourite"
+      aria-label="Favourite"
+      :data-tip="isFavourite(chosen.id) ? 'Remove from favourites' : 'Add to favourites'"
+      :aria-pressed="isFavourite(chosen.id)"
+      @click="toggle(chosen.id)"
+    >
+      <AppIcon name="heart" />
+    </button>
   </section>
   <div class="groups" role="group" aria-label="Kind of film">
     <button
@@ -81,33 +124,55 @@ watch(
       :aria-pressed="group === name"
       @click="group = name"
     >
-      {{ name }}
+      <GroupIcon :group="name" />{{ name }}
     </button>
   </div>
-  <div class="films" role="group" aria-label="Film">
+  <p v-if="cards.length === 0" class="empty">
+    No favourites yet. Choose a film and press the heart next to its name. Your browser remembers
+    it.
+  </p>
+  <div v-else class="films" role="group" aria-label="Film">
     <template v-for="section in sections" :key="section.maker ?? ''">
       <h3 v-if="section.maker" class="maker">{{ section.maker }}</h3>
-      <button
-        v-for="card in section.films"
-        :key="card.id"
-        type="button"
-        class="film"
-        :aria-label="card.fullName"
-        :aria-pressed="settings.film === card.id"
-        @click="change({ film: card.id })"
-      >
-        <canvas
-          ref="canvases"
-          :data-film="card.id"
-          width="3"
-          height="2"
-          aria-hidden="true"
-        ></canvas>
-        <span class="name">
-          <MakerBadge :maker="card.maker" />
-          <span>{{ card.name }}</span>
+      <div v-for="card in section.films" :key="card.id" class="card">
+        <button
+          type="button"
+          class="film"
+          :aria-label="card.fullName"
+          :aria-pressed="settings.film === card.id"
+          @click="change({ film: card.id })"
+        >
+          <canvas
+            ref="canvases"
+            :data-film="card.id"
+            width="3"
+            height="2"
+            aria-hidden="true"
+          ></canvas>
+          <span class="name">
+            <MakerBadge :maker="card.maker" />
+            <span>{{ card.name }}</span>
+          </span>
+        </button>
+        <button
+          v-if="canHover"
+          type="button"
+          class="heart favourite"
+          :aria-label="`Favourite: ${card.fullName}`"
+          :aria-pressed="isFavourite(card.id)"
+          @click="toggle(card.id)"
+        >
+          <AppIcon name="heart" />
+        </button>
+        <span
+          v-else-if="isFavourite(card.id)"
+          class="heart favourite on"
+          role="img"
+          :aria-label="`Favourite: ${card.fullName}`"
+        >
+          <AppIcon name="heart" />
         </span>
-      </button>
+      </div>
     </template>
   </div>
   <div class="sliders">
@@ -141,6 +206,28 @@ watch(
   margin: var(--space-4) 0;
 }
 
+.groups .chip {
+  padding: 0 var(--space-2);
+  font: var(--type-caption);
+}
+
+.favourite.small {
+  flex: none;
+  margin-left: auto;
+}
+
+.favourite:is(.on, [aria-pressed="true"]) {
+  color: var(--layer-red);
+}
+
+.favourite:is(.on, [aria-pressed="true"]) :deep(path) {
+  fill: currentColor;
+}
+
+.empty {
+  color: var(--muted);
+}
+
 .films {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -156,9 +243,41 @@ watch(
   margin-top: var(--space-2);
 }
 
+.card {
+  position: relative;
+  display: grid;
+}
+
+.heart {
+  --icon: 16px;
+  position: absolute;
+  top: var(--space-1);
+  right: var(--space-1);
+  display: grid;
+  width: var(--space-6);
+  height: var(--space-6);
+  place-items: center;
+  border-radius: var(--radius-round);
+  /* Not transparent, so that the heart can be seen on every photo. */
+  background: var(--strip);
+  color: var(--on-photo);
+  opacity: 0;
+}
+
+/* Pressing the mark chooses the film under it. */
+.heart.on {
+  pointer-events: none;
+}
+
+.heart:is(.on, [aria-pressed="true"], :focus-visible),
+.card:hover .heart {
+  opacity: 1;
+}
+
 .film {
   display: flex;
   flex-direction: column;
+  min-width: 0;
   overflow: hidden;
   border-radius: var(--radius);
   background: var(--raised);
@@ -234,7 +353,7 @@ watch(
     flex: none;
   }
 
-  .film {
+  .card {
     flex: 0 0 104px;
   }
 

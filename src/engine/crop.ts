@@ -164,6 +164,25 @@ export function withRatio(crop: Crop, ratio: number, photo: Size): Crop {
   };
 }
 
+/**
+ * Gives a crop the size in pixels that `before` had, around its own middle. It only gets smaller, or moves, when it
+ * does not fit into the photo as it is turned now.
+ */
+export function withSize(crop: Crop, before: Crop, photo: Size): Crop {
+  const from = turnedSize(before, photo);
+  const to = turnedSize(crop, photo);
+  const wide = (before.width * from.width) / to.width;
+  const high = (before.height * from.height) / to.height;
+  const scale = Math.min(1, 1 / wide, 1 / high);
+  const [width, height] = [wide * scale, high * scale];
+
+  return moved(
+    { ...crop, width, height },
+    crop.x + (crop.width - width) / 2,
+    crop.y + (crop.height - height) / 2,
+  );
+}
+
 /** Which sides of the crop move: -1 is left or top, 1 is right or bottom, 0 stays. */
 export type Grip = [horizontal: -1 | 0 | 1, vertical: -1 | 0 | 1];
 
@@ -182,6 +201,11 @@ export function resized(
   const fixedY = vertical < 0 ? crop.y + crop.height : crop.y;
   const roomX = horizontal < 0 ? fixedX : 1 - fixedX;
   const roomY = vertical < 0 ? fixedY : 1 - fixedY;
+  // A turn can bring a crop below the smallest size. Then it keeps its size instead of growing.
+  const smallest = {
+    width: Math.min(crop.width, shape ? Math.max(MIN_CROP, MIN_CROP * shape) : MIN_CROP),
+    height: Math.min(crop.height, MIN_CROP),
+  };
   let width = horizontal ? (to.x - fixedX) * horizontal : crop.width;
   let height = vertical ? (to.y - fixedY) * vertical : crop.height;
 
@@ -189,11 +213,11 @@ export function resized(
     // A corner follows both directions, each by half.
     const wide = vertical ? height * shape : width;
     width = horizontal ? (width + wide) / 2 : wide;
-    width = Math.min(roomX, roomY * shape, Math.max(width, MIN_CROP, MIN_CROP * shape));
+    width = Math.min(roomX, roomY * shape, Math.max(width, smallest.width));
     height = width / shape;
   } else {
-    width = Math.min(roomX, Math.max(MIN_CROP, width));
-    height = Math.min(roomY, Math.max(MIN_CROP, height));
+    width = Math.min(roomX, Math.max(smallest.width, width));
+    height = Math.min(roomY, Math.max(smallest.height, height));
   }
 
   return {

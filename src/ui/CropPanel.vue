@@ -8,36 +8,46 @@ import {
   turnedSize,
   WHOLE,
   withRatio,
+  withSize,
   type Crop,
 } from "../engine/crop";
 import { active, dragging, endGesture, setCrop } from "../store";
-import { crop, ratio, shape, SHAPES, tall, type Shape } from "./crop-tool";
+import {
+  crop,
+  FREE,
+  hasDirection,
+  idOf,
+  ratioOf,
+  shape,
+  SHAPES,
+  SOCIAL,
+  type Shape,
+} from "./crop-tool";
 import { photoSize } from "./engine-host";
+import AppBadge from "./kit/AppBadge.vue";
 import AppIcon from "./kit/AppIcon.vue";
 import SliderField from "./kit/SliderField.vue";
 
 const ANGLES = { min: -MAX_ANGLE, max: MAX_ANGLE, step: 0.1 };
 const result = computed(() => photoSize.value && framing(crop.value, photoSize.value));
-const isWhole = computed(() =>
-  (Object.keys(WHOLE) as (keyof Crop)[]).every((key) => crop.value[key] === WHOLE[key]),
+const isWhole = computed(
+  () =>
+    shape.value === FREE &&
+    (Object.keys(WHOLE) as (keyof Crop)[]).every((key) => crop.value[key] === WHOLE[key]),
 );
 
-function fitShape(): void {
-  if (ratio.value && photoSize.value) {
-    setCrop(withRatio(crop.value, ratio.value, photoSize.value));
-  }
+function fit(item: Shape, tall: boolean): void {
+  const wanted = ratioOf(item, tall);
+  setCrop({
+    ...(wanted ? withRatio(crop.value, wanted, photoSize.value!) : crop.value),
+    shape: item === FREE ? undefined : idOf(item),
+    tall: hasDirection(item) ? tall : undefined,
+  });
 }
 
-function choose(next: Shape): void {
+function choose(item: Shape): void {
   const { width, height } = turnedSize(crop.value, photoSize.value!);
-  tall.value = height > width;
-  shape.value = next;
-  fitShape();
-}
-
-function orient(next: boolean): void {
-  tall.value = next;
-  fitShape();
+  fit(item, height > width);
 }
 
 /** Turning to the left is the same as three turns to the right. */
@@ -48,8 +58,12 @@ function turn(times: number): void {
     next = turned(next);
   }
 
-  tall.value = !tall.value;
-  setCrop(next);
+  // A story stays upright, whichever way the photo is turned.
+  setCrop(
+    shape.value.use
+      ? withSize(next, crop.value, photoSize.value!)
+      : { ...next, tall: hasDirection(shape.value) ? !crop.value.tall : undefined },
+  );
 }
 
 function straighten(angle: number): void {
@@ -58,7 +72,6 @@ function straighten(angle: number): void {
 }
 
 function reset(): void {
-  shape.value = SHAPES[0];
   setCrop({ ...WHOLE });
 }
 </script>
@@ -102,14 +115,25 @@ function reset(): void {
           {{ item.name }}
         </button>
       </div>
-      <div
-        v-if="'ratio' in shape && shape.ratio !== 1"
-        class="segments"
-        role="group"
-        aria-label="Direction"
-      >
-        <button type="button" :aria-pressed="!tall" @click="orient(false)">Wide</button>
-        <button type="button" :aria-pressed="tall" @click="orient(true)">Tall</button>
+      <div v-if="hasDirection(shape)" class="segments" role="group" aria-label="Direction">
+        <button type="button" :aria-pressed="!crop.tall" @click="fit(shape, false)">Wide</button>
+        <button type="button" :aria-pressed="crop.tall" @click="fit(shape, true)">Tall</button>
+      </div>
+      <h3 id="social">For social media</h3>
+      <div class="shapes" role="group" aria-labelledby="social">
+        <button
+          v-for="item in SOCIAL"
+          :key="item.use"
+          type="button"
+          class="chip social"
+          :title="item.use"
+          :aria-label="`${item.use} ${item.name}`"
+          :aria-pressed="shape === item"
+          @click="choose(item)"
+        >
+          <AppBadge v-for="app in item.apps" :key="app" :app="app" />
+          {{ item.label }} <span class="hint">{{ item.name }}</span>
+        </button>
       </div>
       <p v-if="result" class="hint">{{ result.width }} × {{ result.height }} pixels</p>
     </section>
@@ -149,6 +173,10 @@ section {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
+}
+
+.social {
+  padding: 0 var(--space-2);
 }
 
 .link {

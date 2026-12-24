@@ -12,6 +12,16 @@ import {
   type Preset,
 } from "./presets";
 
+/** The crop of a photo, with the shape that it keeps. Undo and other photos must not mix those up. */
+export interface ShapedCrop extends Crop {
+  /** Which one of the shapes in crop-tool.ts. Missing when it is free. */
+  shape?: string;
+  /** The shape stands upright instead of lying on its side. */
+  tall?: boolean;
+}
+
+const CROP_KEYS = [...Object.keys(WHOLE), "shape", "tall"] as (keyof ShapedCrop)[];
+
 export interface PhotoItem {
   id: string;
   file: File;
@@ -22,7 +32,7 @@ export interface PhotoItem {
   /** Settings of its own. Photos without them follow the shared look. */
   own?: Settings;
   /** Missing for the whole photo. Not part of the look, because every photo needs another one. */
-  crop?: Crop;
+  crop?: ShapedCrop;
 }
 
 /**
@@ -36,6 +46,7 @@ const PRESETS_KEY = "filmlab.presets3";
 const OLD_PRESETS_KEY = "filmlab.presets";
 const PANEL_KEY = "filmlab.panel";
 const ROLL_KEY = "filmlab.roll";
+const FAVOURITES_KEY = "filmlab.favourites";
 const HISTORY_LIMIT = 100;
 
 function readStorage(key: string): string | null {
@@ -80,10 +91,22 @@ function savedPresets(): Preset[] {
   }
 }
 
+function savedFavourites(): string[] {
+  try {
+    const saved: unknown = JSON.parse(readStorage(FAVOURITES_KEY) ?? "[]");
+
+    return Array.isArray(saved) ? [...new Set(saved)].filter((id) => FILM_IDS.has(id)) : [];
+  } catch {
+    return [];
+  }
+}
+
 export const photos = ref<PhotoItem[]>([]);
 export const activeId = ref<string>();
 export const shared = reactive<Settings>(savedLook());
 export const presets = shallowRef<Preset[]>(savedPresets());
+/** Films to find again quickly, in the order in which they were chosen. */
+export const favourites = shallowRef(savedFavourites());
 /** Something that the user can do about a message. */
 interface MessageAction {
   label: string;
@@ -125,7 +148,7 @@ export function clearMessage(): void {
 interface Step {
   photoId?: string;
   /** Only in steps that changed the crop, and nothing else. */
-  crop?: Crop;
+  crop?: ShapedCrop;
   /** Missing when the photo had no look of its own. */
   settings?: Settings;
 }
@@ -173,12 +196,16 @@ export function change(values: Partial<Settings>, gesture?: string): void {
   Object.assign(current, values);
 }
 
-/** Changes the crop of the open photo. A `gesture` works like in change(). */
-export function setCrop(crop: Crop, gesture?: string): void {
-  const photo = active.value;
-  const current = photo?.crop ?? WHOLE;
+/** The same crop, calculated in another way, can differ by far less than a pixel. */
+const isSame = (a: unknown, b: unknown) =>
+  typeof a === "number" && typeof b === "number" ? Math.abs(a - b) < 1e-9 : a === b;
 
-  if (!photo || (Object.keys(WHOLE) as (keyof Crop)[]).every((key) => crop[key] === current[key])) {
+/** Changes the crop of the open photo. A `gesture` works like in change(). */
+export function setCrop(crop: ShapedCrop, gesture?: string): void {
+  const photo = active.value;
+  const current: ShapedCrop = photo?.crop ?? WHOLE;
+
+  if (!photo || CROP_KEYS.every((key) => isSame(crop[key], current[key]))) {
     return;
   }
 
@@ -253,11 +280,31 @@ watch(panelOpen, (open) => writeStorage(PANEL_KEY, open ? "open" : "closed"));
 watch(rollOpen, (open) => writeStorage(ROLL_KEY, open ? "open" : "closed"));
 watch(shared, () => writeStorage(LOOK_KEY, JSON.stringify(shared)));
 
-/** Another tab changed the presets. Writing an older list would throw its changes away. */
+/** Another tab changed the presets or the favourites. Writing an older list would throw its changes away. */
 export function followStorage(event: Pick<StorageEvent, "key">): void {
   // Without a key, everything was removed.
   if (event.key === PRESETS_KEY || event.key === null) {
     presets.value = savedPresets();
+  }
+
+  if (event.key === FAVOURITES_KEY || event.key === null) {
+    favourites.value = savedFavourites();
+  }
+}
+
+/** False once the browser refused to store the favourites. Then only this page knows them. */
+let areFavouritesStored = true;
+
+export function toggleFavourite(film: string): void {
+  const isAdded = !favourites.value.includes(film);
+  // Another tab can have changed the list just now, before this one heard of it.
+  const latest = areFavouritesStored ? savedFavourites() : favourites.value;
+  const others = latest.filter((id) => id !== film);
+  favourites.value = isAdded ? [...others, film] : others;
+  areFavouritesStored = writeStorage(FAVOURITES_KEY, JSON.stringify(favourites.value));
+
+  if (!areFavouritesStored) {
+    notify("Your browser did not store your favourites. They are gone when you close this page.");
   }
 }
 

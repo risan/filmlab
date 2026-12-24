@@ -340,3 +340,49 @@ describe("storing presets", () => {
     expect(store.presets.value).toBe(before);
   });
 });
+
+describe("favourites", () => {
+  it("keeps what another tab has just stored", () => {
+    const saved = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => saved.get(key) ?? null,
+      setItem: (key: string, value: string) => saved.set(key, value),
+    });
+    const inOtherTab = (films: string[]) => saved.set("filmlab.favourites", JSON.stringify(films));
+    store.toggleFavourite("kodak_gold_200");
+    // No event has arrived yet.
+    inOtherTab(["kodak_gold_200", "kodak_portra_400"]);
+    store.toggleFavourite("ilford_hp5_plus");
+    expect(JSON.parse(saved.get("filmlab.favourites")!)).toEqual([
+      "kodak_gold_200",
+      "kodak_portra_400",
+      "ilford_hp5_plus",
+    ]);
+    // Nor does it bring back what was removed there. Both tabs taking one off is no reason to add it.
+    inOtherTab(["ilford_hp5_plus"]);
+    store.toggleFavourite("kodak_gold_200");
+    expect(store.favourites.value).toEqual(["ilford_hp5_plus"]);
+    store.toggleFavourite("ilford_hp5_plus");
+    expect(store.favourites.value).toEqual([]);
+    vi.unstubAllGlobals();
+  });
+
+  it.each([true, false])("works without storage, reading allowed: %s", (canRead) => {
+    const refuse = () => {
+      throw new Error("blocked");
+    };
+    vi.stubGlobal("localStorage", { getItem: canRead ? () => null : refuse, setItem: refuse });
+    store.toggleFavourite("kodak_gold_200");
+    expect(store.message.value).toContain("did not store your favourites");
+    store.toggleFavourite("ilford_hp5_plus");
+    expect(store.favourites.value).toEqual(["kodak_gold_200", "ilford_hp5_plus"]);
+    store.toggleFavourite("kodak_gold_200");
+    store.toggleFavourite("ilford_hp5_plus");
+    expect(store.favourites.value).toEqual([]);
+    // It works again, for example after making room.
+    vi.stubGlobal("localStorage", { getItem: () => null, setItem() {} });
+    store.toggleFavourite("ilford_hp5_plus");
+    store.toggleFavourite("ilford_hp5_plus");
+    vi.unstubAllGlobals();
+  });
+});

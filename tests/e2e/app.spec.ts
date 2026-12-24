@@ -43,7 +43,7 @@ test("starts with samples, changes film, and talks to no other server", async ({
   const watch = await openApp(page);
   await expect(page.getByRole("heading", { name: "Kodak Portra 400" })).toBeVisible();
   const portra = await colorAt(page, 0.7, 0.2);
-  await page.getByRole("button", { name: "Velvia 50" }).click();
+  await page.locator(".film", { hasText: "Velvia 50" }).click();
   await expect(page.getByRole("heading", { name: "Fujifilm Velvia 50" })).toBeVisible();
   await expect
     .poll(async () => difference(await colorAt(page, 0.7, 0.2), portra))
@@ -89,7 +89,7 @@ test("finds films by kind, and follows the film when it changes", async ({ page 
   await openApp(page);
   const kind = (name: string) => page.getByRole("button", { name, exact: true });
   await kind("Black and white").click();
-  await page.getByRole("button", { name: "Tri-X 400" }).click();
+  await page.locator(".film", { hasText: "Tri-X 400" }).click();
   await expect
     .poll(async () => {
       const color = await colorAt(page, 0.7, 0.2);
@@ -317,7 +317,7 @@ test("edits and saves HEIC, RAW and JPEG together", async ({ page }) => {
   await expect(page.getByRole("button", { name: /^Photo 4/ })).toBeHidden();
   await page.getByRole("button", { name: /^Photo 2/ }).click();
   await page.getByRole("button", { name: "This photo only" }).click();
-  await page.getByRole("button", { name: "Ektar 100" }).click();
+  await page.locator(".film", { hasText: "Ektar 100" }).click();
   await page.getByRole("button", { name: /^Photo 1/ }).click();
   await expect(page.getByRole("heading", { name: "Kodak Portra 400" })).toBeVisible();
   await page.getByRole("button", { name: "Save", exact: true }).click();
@@ -382,7 +382,7 @@ test("photos can be dropped and pasted, but not behind the save window", async (
 
 test("presets are saved, exported, imported and kept after a reload", async ({ page }) => {
   await openApp(page);
-  await page.getByRole("button", { name: "Gold 200" }).click();
+  await page.locator(".film", { hasText: "Gold 200" }).click();
   await openTab(page, "Edit");
   await setSlider(page, "Warmth", "25");
   await openTab(page, "Presets");
@@ -465,8 +465,12 @@ test("curves, one colour and tints change the picture", async ({ page }) => {
   // Pulls the middle of the curve up. A whole drag is one step.
   await page.getByText("Curves", { exact: true }).click();
   const chart = page.getByTestId("curve");
-  // Unlike the mouse wheel, this is done before the place of the chart is read.
-  await chart.evaluate((element) => element.scrollIntoView({ block: "center" }));
+  // The mouse needs the final place of the chart, so the section has to be open completely.
+  await chart.evaluate(async (element) => {
+    const section = element.closest("details")!;
+    await Promise.all(section.getAnimations({ subtree: true }).map(({ finished }) => finished));
+    element.scrollIntoView({ block: "center" });
+  });
   const box = (await chart.boundingBox())!;
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await page.mouse.down();
@@ -555,21 +559,21 @@ test("a crop belongs to one photo, on screen, in the roll and in the file", asyn
   const [width, height] = (await size()) as [number, number];
   await page.getByRole("button", { name: "Turn right" }).click();
   await expect.poll(size).toEqual([height, width]);
-  await page.getByRole("button", { name: "1:1" }).click();
+  await page.getByRole("button", { name: "1:1", exact: true }).click();
   const square = Math.min(width, height);
   await expect.poll(size).toEqual([square, square]);
   // Undo also lets go of the shape, or the next drag would bring it back.
   const pressed = page.getByRole("group", { name: "Shape" }).locator("[aria-pressed=true]");
   await page.keyboard.press("Control+z");
   await expect(pressed).toHaveText("Free");
-  await page.getByRole("button", { name: "16:9" }).click();
+  await page.getByRole("button", { name: "16:9", exact: true }).click();
   await page.getByRole("button", { name: "Turn left" }).click();
   const direction = page.getByRole("group", { name: "Direction" }).locator("[aria-pressed=true]");
   const [turned] = await direction.allTextContents();
   await page.keyboard.press("Control+z");
   await expect(direction).not.toHaveText(turned!);
   await expect(pressed).toHaveText("16:9");
-  await page.getByRole("button", { name: "1:1" }).click();
+  await page.getByRole("button", { name: "1:1", exact: true }).click();
   await expect.poll(size).toEqual([square, square]);
 
   // Dragging a corner keeps the shape, and is one step for undo.
@@ -847,7 +851,7 @@ test("shapes wait for the photo that is opening", async ({ page }) => {
   await openApp(page);
   await addPhotos(page, "rotated.jpg", "photo.dng");
   await openTab(page, "Crop");
-  await expect(page.getByRole("button", { name: "1:1" })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "1:1", exact: true })).toBeEnabled();
   // The answer of the decoder is held back.
   await page.evaluate(() => {
     const real = createImageBitmap;
@@ -860,9 +864,9 @@ test("shapes wait for the photo that is opening", async ({ page }) => {
     });
   });
   await page.getByTestId("photo-files").setInputFiles(fixture("photo.webp"));
-  await expect(page.getByRole("button", { name: "1:1" })).toBeDisabled();
-  await expect(page.getByRole("button", { name: "1:1" })).toBeEnabled();
-  await page.getByRole("button", { name: "1:1" }).click();
+  await expect(page.getByRole("button", { name: "1:1", exact: true })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "1:1", exact: true })).toBeEnabled();
+  await page.getByRole("button", { name: "1:1", exact: true }).click();
   const [width, height] = (await page.getByText(/^\d+ × \d+ pixels$/).textContent())!.match(
     /\d+/g,
   )!;
@@ -886,7 +890,7 @@ test("undo works right after a choice from a list, and resets reach hidden slide
   // Black and white film is printed on paper, and only paper can be preflashed.
   await openTab(page, "Film");
   await page.getByRole("button", { name: "Black and white" }).click();
-  await page.getByRole("button", { name: "Kodak Tri-X 400" }).click();
+  await page.locator(".film", { hasText: "Tri-X 400" }).click();
   await openTab(page, "Darkroom");
   await page.getByText("Scan or print", { exact: true }).click();
   await setSlider(page, "Preflash", "30");
@@ -1007,7 +1011,7 @@ function unzip(data: Buffer): Map<string, string> {
 test("nothing can change a batch while it is being saved", async ({ page }) => {
   await openApp(page);
   await addPhotos(page, "rotated.jpg", "photo.heic");
-  await page.getByRole("button", { name: "Gold 200" }).click();
+  await page.locator(".film", { hasText: "Gold 200" }).click();
   await page.getByRole("button", { name: "Save", exact: true }).click();
   const calm = unzip((await save(page, "Save 2 photos")).data);
   expect([...calm.keys()]).toEqual(["rotated Gold 200.jpg", "photo Gold 200.jpg"]);
@@ -1037,10 +1041,10 @@ test("a film that cannot be loaded says so and can be tried again", async ({ pag
   await openApp(page);
   const notice = page.getByRole("alert");
   // The site was updated and has other film data now.
-  await page.getByRole("button", { name: "Gold 200" }).click();
+  await page.locator(".film", { hasText: "Gold 200" }).click();
   await expect(notice).toContainText("then reload this page");
   await expect(notice.getByRole("button")).toHaveCount(0);
-  await page.getByRole("button", { name: "Ektar 100" }).click();
+  await page.locator(".film", { hasText: "Ektar 100" }).click();
   await expect(notice).toContainText("This film could not be loaded");
   // The picture still shows the film from before, and says so.
   await expect(page.getByRole("img", { name: "desert.jpg on Portra 400" })).toBeVisible();
@@ -1063,7 +1067,7 @@ test("a film that loads slowly does not hold up the next one", async ({ page }) 
     await route.abort();
   });
   await openApp(page);
-  await page.getByRole("button", { name: "Ektar 100" }).click();
+  await page.locator(".film", { hasText: "Ektar 100" }).click();
   await expect(page.getByText("Loading film…")).toBeVisible();
   await expect(page.getByRole("img", { name: "desert.jpg on Portra 400" })).toBeVisible();
   // The roll already has the new name, so the old pictures must be gone there.
@@ -1071,7 +1075,7 @@ test("a film that loads slowly does not hold up the next one", async ({ page }) 
   const widths = () =>
     roll.evaluateAll((list) => list.map((canvas) => (canvas as HTMLCanvasElement).width));
   await expect.poll(async () => Math.max(...(await widths()))).toBe(3);
-  await page.getByRole("button", { name: "Gold 200" }).click();
+  await page.locator(".film", { hasText: "Gold 200" }).click();
   await expect.poll(async () => Math.min(...(await widths()))).toBeGreaterThan(3);
   await expect(page.getByRole("img", { name: "desert.jpg on Gold 200" })).toBeVisible();
   await expect(page.getByText("Loading film…")).toBeHidden();
@@ -1300,4 +1304,337 @@ test("a closing list lets presses through, and keys always show where they are",
     expect(await outline("input[type=range]:focus-visible")).toMatch(/^solid [1-9]/);
     await openTab(page, "Darkroom");
   }
+});
+
+test("crops to the shapes of social media, whichever way the photo is turned", async ({ page }) => {
+  await openApp(page);
+  await addPhotos(page, "rotated.jpg", "photo.webp");
+  await openTab(page, "Crop");
+  const social = page.getByRole("group", { name: "For social media" });
+  const ratio = async () => {
+    const [width, height] = (await page.getByText(/^\d+ × \d+ pixels$/).textContent())!
+      .match(/\d+/g)!
+      .map(Number) as [number, number];
+
+    return width / height;
+  };
+
+  for (const [name, shape] of [
+    ["Instagram post", 4 / 5],
+    ["Instagram tall", 3 / 4],
+    ["Instagram and TikTok story", 9 / 16],
+    ["Instagram wide", 1.91],
+    ["Pinterest pin", 2 / 3],
+    ["YouTube thumbnail", 16 / 9],
+    ["Facebook cover", 851 / 315],
+    ["X header", 3],
+  ] as const) {
+    await social.getByRole("button", { name }).click();
+    await expect.poll(ratio, name).toBeCloseTo(shape, 1);
+  }
+
+  await expect(social.getByRole("button")).toHaveCount(8);
+  // Every app has its badge, and a story is for two of them.
+  await expect(social.locator("svg")).toHaveCount(9);
+  const button = (name: string) => social.getByRole("button", { name });
+  const chosen = (name: string) => expect(button(name)).toHaveAttribute("aria-pressed", "true");
+  const isTall = () =>
+    page.locator(".area .frame").evaluate((frame) => {
+      const { width, height } = frame.getBoundingClientRect();
+
+      return height > width;
+    });
+  const upright = await isTall();
+  /** The photo lies the other way after a turn, and the story still stands. */
+  const turnsUpright = async (name: string, now: boolean) => {
+    await page.getByRole("button", { name }).click();
+    await expect.poll(isTall).toBe(now);
+    await expect.poll(ratio).toBeCloseTo(9 / 16, 1);
+    await chosen("Instagram and TikTok story");
+  };
+  await button("Instagram and TikTok story").click();
+  // It cannot lie on its side, so there is no choice of direction.
+  await expect(page.getByRole("group", { name: "Direction" })).toBeHidden();
+  await turnsUpright("Turn right", !upright);
+  await page.keyboard.press("Control+z");
+  await expect.poll(isTall).toBe(upright);
+  await chosen("Instagram and TikTok story");
+
+  // Undo, redo and other photos bring back the shape as well, not only the rectangle.
+  await button("X header").click();
+  await page.keyboard.press("Control+z");
+  await chosen("Instagram and TikTok story");
+  await turnsUpright("Turn left", !upright);
+  await page.keyboard.press("Control+z");
+  await page.keyboard.press("Control+z");
+  await chosen("X header");
+  await page.keyboard.press("Control+Shift+z");
+  await turnsUpright("Turn right", !upright);
+  await page.getByRole("button", { name: /^Photo 2/ }).click();
+  await expect(page.getByRole("button", { name: "Free" })).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("button", { name: /^Photo 1/ }).click();
+  await chosen("Instagram and TikTok story");
+  await turnsUpright("Turn right", upright);
+
+  // A small crop keeps its size when the photo is turned.
+  const pixels = () => page.getByText(/^\d+ × \d+ pixels$/).textContent();
+  const corner = (await page.getByRole("button", { name: "Bottom right corner" }).boundingBox())!;
+  const at = [corner.x + corner.width / 2 - 8, corner.y + corner.height / 2 - 8] as const;
+  await page.mouse.move(...at);
+  await page.mouse.down();
+  await page.mouse.move(at[0] - 60, at[1] - 110, { steps: 6 });
+  await page.mouse.up();
+  const small = await pixels();
+  await turnsUpright("Turn left", !upright);
+  expect(await pixels()).toBe(small);
+  await turnsUpright("Turn right", upright);
+  expect(await pixels()).toBe(small);
+
+  // Undo in the middle of a drag ends that drag, instead of mixing two shapes.
+  await button("X header").click();
+  await button("Instagram and TikTok story").click();
+  const grip = (await page.getByRole("button", { name: "Right edge" }).boundingBox())!;
+  const from = [grip.x + grip.width / 2 - 4, grip.y + grip.height / 2] as const;
+  await page.mouse.move(...from);
+  await page.mouse.down();
+  await page.keyboard.press("Control+z");
+  await chosen("X header");
+  await page.mouse.move(from[0] - 50, from[1], { steps: 4 });
+  await page.mouse.up();
+  await chosen("X header");
+  expect(await ratio()).toBeCloseTo(3, 1);
+
+  // Choosing the same again after a turn changes nothing, so the next undo takes the turn back.
+  await page.getByRole("button", { name: "Reset crop" }).click();
+  await button("X header").click();
+  const before = await pixels();
+  await page.getByRole("button", { name: "Turn right" }).click();
+  await expect.poll(pixels).not.toBe(before);
+  await button("X header").click();
+  await page.keyboard.press("Control+z");
+  await expect.poll(pixels).toBe(before);
+
+  // The same numbers, but this one follows the photo.
+  await button("YouTube").click();
+  await page.getByRole("button", { name: "16:9", exact: true }).click();
+  await expect(page.getByRole("group", { name: "Direction" })).toBeVisible();
+  await page.keyboard.press("Control+z");
+  await chosen("YouTube");
+  await page.getByRole("button", { name: "Reset crop" }).click();
+  await expect(page.getByRole("button", { name: "Free" })).toHaveAttribute("aria-pressed", "true");
+});
+
+test("all of a tab can be pressed, also the space around its tile", async ({ page }) => {
+  await openApp(page);
+  const missed = await page.getByRole("group", { name: "Compare" }).evaluate((group) =>
+    [...group.querySelectorAll("button")].flatMap((button, i, { length }) => {
+      const { left, right, top, bottom } = button.getBoundingClientRect();
+
+      return [top + 1, bottom - 1].flatMap((y) =>
+        // The outer corners of the whole group are round.
+        [...(i > 0 ? [left + 1] : []), ...(i < length - 1 ? [right - 1] : [])].filter(
+          (x) => document.elementFromPoint(x, y)?.closest("button") !== button,
+        ),
+      );
+    }),
+  );
+  expect(missed).toEqual([]);
+});
+
+test("the logo moves when the page opens and under the pointer, unless people want less motion", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const moves: string[] = [];
+    Object.assign(window, { moves });
+
+    for (const type of ["animationstart", "animationend", "transitionrun", "transitionend"]) {
+      document.addEventListener(type, (event) => {
+        const part = event.target as Element;
+
+        if (part.closest(".logo")) {
+          moves.push(`${type} ${part.getAttribute("class")}`);
+        }
+      });
+    }
+  });
+  const moves = () =>
+    page.evaluate(() => (window as never as { moves: string[] }).moves.toSorted());
+  const both = (type: string) =>
+    ["end", "start"].flatMap((at) =>
+      ["first", "holes", "second"].map((part) => `${type}${at} ${part}`),
+    );
+  const transform = () =>
+    page.locator(".logo .holes").evaluate((group) => getComputedStyle(group).transform);
+  await openApp(page);
+  await expect.poll(moves).toEqual(both("animation"));
+  // At rest, it is the plain letter.
+  expect(await transform()).toBe("none");
+  await page.getByRole("heading", { level: 1 }).hover();
+  await expect
+    .poll(moves)
+    .toEqual([
+      ...both("animation"),
+      ...["end", "run"].flatMap((at) =>
+        ["first", "holes", "second"].map((part) => `transition${at} ${part}`),
+      ),
+    ]);
+  expect(await transform()).toBe("matrix(1, 0, 0, 1, 0, -6.5)");
+
+  await page.mouse.move(600, 400);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await openApp(page);
+  await page.getByRole("heading", { level: 1 }).hover();
+  await page.waitForTimeout(300);
+  expect(await moves()).toEqual([]);
+  expect(await transform()).toBe("none");
+});
+
+test("favourite films stay on this device, also after a reload", async ({ page }) => {
+  const watch = await openApp(page);
+  const kind = (name: string) => page.getByRole("button", { name, exact: true });
+  const heart = kind("Favourite");
+  // Every kind has a picture of its own.
+  const pictures = await page
+    .getByRole("group", { name: "Kind of film" })
+    .locator("svg")
+    .evaluateAll((all) => all.map((svg) => svg.innerHTML.replaceAll(/<!--.*?-->/g, "").trim()));
+  expect(pictures.filter(Boolean)).toHaveLength(6);
+  expect(new Set(pictures).size).toBe(6);
+  await kind("Favourites").click();
+  await expect(page.getByText("No favourites yet.")).toBeVisible();
+  await expect(heart).toHaveAttribute("aria-pressed", "false");
+  await heart.click();
+  await expect(heart).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator(".film")).toHaveText(["Portra 400"]);
+
+  // The heart on a picture does not choose that film.
+  await kind("Slide").click();
+  const velvia = page.locator(".card", { hasText: "Velvia 50" });
+  await velvia.hover();
+  await velvia.locator(".heart").click();
+  await expect(page.getByRole("heading", { name: "Kodak Portra 400" })).toBeVisible();
+  await expect(kind("Favourite: Fujifilm Velvia 50")).toHaveAttribute("aria-pressed", "true");
+  // The same with keys, and nothing about the photo changes.
+  await velvia.locator(".film").focus();
+  await page.keyboard.press("Tab");
+  await expect(velvia.locator(".heart")).toBeFocused();
+  await page.mouse.move(5, 400);
+  await expect(velvia.locator(".heart")).toHaveCSS("opacity", "1");
+  await page.keyboard.press("Enter");
+  await expect(velvia.locator(".heart")).toHaveAttribute("aria-pressed", "false");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: "Undo", exact: true })).toBeDisabled();
+
+  await page.reload();
+  await kind("Favourites").click();
+  await expect(page.locator(".film")).toHaveText(["Portra 400", "Velvia 50"]);
+  // A film that is taken off stays until the list is left, so that can be taken back.
+  await velvia.hover();
+  await velvia.locator(".heart").click();
+  await expect(page.locator(".film")).toHaveCount(2);
+  await expect(velvia.locator(".heart")).toHaveAttribute("aria-pressed", "false");
+  await kind("Popular").click();
+  await kind("Favourites").click();
+  await expect(page.locator(".film")).toHaveText(["Portra 400"]);
+
+  // Nothing is sent anywhere, and broken data does no harm.
+  expect(watch.requests.filter((url) => !/^(http:\/\/\[::1\]|blob:|data:)/.test(url))).toEqual([]);
+  await page.evaluate(() =>
+    localStorage.setItem("filmlab.favourites", '["nothing", 7, "kodak_gold_200"]'),
+  );
+  await page.reload();
+  await kind("Favourites").click();
+  await expect(page.locator(".film")).toHaveText(["Gold 200"]);
+  await page.evaluate(() => localStorage.setItem("filmlab.favourites", "{broken"));
+  await page.reload();
+  await kind("Favourites").click();
+  await expect(page.getByText("No favourites yet.")).toBeVisible();
+  expect(watch.problems).toEqual([]);
+});
+
+test("two tabs share their favourites", async ({ page, context }) => {
+  await openApp(page);
+  const other = await context.newPage();
+  await openApp(other);
+  const kind = (tab: Page, name: string) => tab.getByRole("button", { name, exact: true });
+
+  for (const tab of [page, other]) {
+    await kind(tab, "Favourites").click();
+  }
+
+  await kind(other, "Favourite").click();
+  await expect(page.locator(".film")).toHaveText(["Portra 400"]);
+  // Taken off in the other tab, it is no press of this one that could be taken back.
+  await kind(other, "Favourite").click();
+  await expect(page.getByText("No favourites yet.")).toBeVisible();
+  await expect(other.locator(".film")).toHaveText(["Portra 400"]);
+});
+
+test("a long section can be closed from far down, and its title stays in sight", async ({
+  page,
+}) => {
+  await openApp(page);
+  await page.setViewportSize({ width: 390, height: 640 });
+  await openTab(page, "Edit");
+  const title = page.locator("summary", { hasText: "Light" });
+  await page.getByRole("slider", { name: "Blacks" }).evaluate((element) => {
+    element.scrollIntoView({ block: "end" });
+  });
+  await title.click();
+  await page.waitForTimeout(400);
+  const top = (await page.locator("#panel").boundingBox())!.y;
+  expect((await title.boundingBox())!.y).toBeGreaterThanOrEqual(top);
+  await expect(title).toBeInViewport({ ratio: 1 });
+});
+
+test("the title of an open section stands out, and stays while its sliders move past", async ({
+  page,
+}) => {
+  await openApp(page);
+  await openTab(page, "Darkroom");
+  const panel = page.locator("#panel");
+  const title = (name: string) => page.locator("summary", { hasText: name });
+  const style = (name: string) =>
+    title(name).evaluate((element) => {
+      const { backgroundColor, fontSize, fontWeight } = getComputedStyle(element);
+
+      return {
+        backgroundColor,
+        fontSize: Number.parseFloat(fontSize),
+        fontWeight: Number(fontWeight),
+      };
+    });
+  const closed = await style("Grain");
+  await title("Scan or print").click();
+  // A print has more sliders than a scan.
+  await choose(page, "Scan or paper", "Kodak Portra Endura");
+  await title("Grain").click();
+  const open = await style("Grain");
+  expect(open.backgroundColor).not.toBe(closed.backgroundColor);
+  const label = await page.getByText("Shadow contrast", { exact: true }).evaluate((element) => {
+    const { fontSize, fontWeight } = getComputedStyle(element);
+
+    return { fontSize: Number.parseFloat(fontSize), fontWeight: Number(fontWeight) };
+  });
+  expect(open.fontSize).toBeGreaterThan(label.fontSize);
+  expect(open.fontWeight).toBeGreaterThanOrEqual(label.fontWeight + 200);
+
+  // Far down in the section, its title is still at the top, and nothing shows through.
+  await page.getByRole("slider", { name: "Yellow filter" }).evaluate((element) => {
+    element.scrollIntoView({ block: "start" });
+  });
+  const top = (await panel.boundingBox())!.y;
+  await expect
+    .poll(async () => Math.round((await title("Scan or print").boundingBox())!.y - top))
+    .toBe(0);
+  const bar = (await title("Scan or print").boundingBox())!;
+  const yellow = (await page.getByText("Yellow filter", { exact: true }).boundingBox())!;
+  expect(yellow.y).toBeGreaterThanOrEqual(bar.y + bar.height - 24);
+  // Closed from there, the title does not jump out of sight.
+  await title("Scan or print").click();
+  await expect(title("Scan or print")).toBeInViewport({ ratio: 1 });
+  await expect
+    .poll(async () => (await title("Scan or print").boundingBox())!.y - top)
+    .toBeGreaterThanOrEqual(0);
 });

@@ -54,7 +54,7 @@ with the one of the site.
 
 `src/ui/style.css` is the design system: every space, text style and colour of the interface, for light and dark
 screens. `tests/unit/design.test.ts` checks that components use nothing else and that all text can be read. The icons,
-the logo and the badges of the film makers are drawn for Film Lab and live in `src/ui/kit/`.
+the logo and the badges of film makers and apps are drawn for Film Lab and live in `src/ui/kit/`.
 
 It is plain CSS without Tailwind, because each component already keeps its own few styles next to its markup. There is
 no Astro either: this is one page, and `index.html` holds the text that search engines need.
