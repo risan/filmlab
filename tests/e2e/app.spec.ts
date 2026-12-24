@@ -1586,32 +1586,36 @@ test("the logo moves when the page opens and under the pointer, unless people wa
   await expect.poll(moves).toEqual(both("animation"));
   // At rest, it is the plain letter.
   expect(await transform()).toBe("none");
-  // Firefox can lose the pointer while it still arranges the page, so it may have to come back.
-  await expect(async () => {
-    await page.mouse.move(600, 400);
-    await page.getByRole("heading", { level: 1 }).hover();
-    await expect.poll(transform, { timeout: 1000 }).toBe("matrix(1, 0, 0, 1, 0, -6.5)");
-  }).toPass();
-  await expect
-    .poll(async () => {
-      const all = await moves();
-
-      return all.filter((move, i) => !move.startsWith("transition") || move !== all[i - 1]);
-    })
-    .toEqual([
-      ...both("animation"),
-      ...["end", "run"].flatMap((at) =>
-        ["first", "holes", "second"].map((part) => `transition${at} ${part}`),
-      ),
-    ]);
+  // Firefox can lose the pointer while it still arranges the page. Then all of this starts again.
+  const underPointer = async (expected: { moves: string[]; transform: string }) => {
+    const title = page.getByRole("heading", { level: 1 });
+    await expect(async () => {
+      await page.mouse.move(600, 400);
+      await expect.poll(transform, { timeout: 1000 }).toBe("none");
+      await page.evaluate(() => {
+        (window as never as { moves: string[] }).moves.length = 0;
+      });
+      await title.hover();
+      await expect.poll(moves, { timeout: 1000 }).toEqual(expected.moves);
+      // Longer than the move itself, so nothing can still be on its way.
+      await page.waitForTimeout(500);
+      expect(await title.evaluate((element) => element.matches(":hover"))).toBe(true);
+      expect(await moves()).toEqual(expected.moves);
+      expect(await transform()).toBe(expected.transform);
+    }).toPass();
+  };
+  await underPointer({
+    moves: ["end", "run"].flatMap((at) =>
+      ["first", "holes", "second"].map((part) => `transition${at} ${part}`),
+    ),
+    transform: "matrix(1, 0, 0, 1, 0, -6.5)",
+  });
 
   await page.mouse.move(600, 400);
   await page.emulateMedia({ reducedMotion: "reduce" });
   await openApp(page);
-  await page.getByRole("heading", { level: 1 }).hover();
-  await page.waitForTimeout(300);
   expect(await moves()).toEqual([]);
-  expect(await transform()).toBe("none");
+  await underPointer({ moves: [], transform: "none" });
 });
 
 test("favourite films stay on this device, also after a reload", async ({ page }) => {
