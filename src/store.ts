@@ -3,7 +3,6 @@ import { WHOLE, type Crop } from "./engine/crop";
 import { DEFAULTS, fromFirstVersion, sanitizeSettings, type Settings } from "./engine/settings";
 import { FILM_IDS, PAPER_IDS } from "./engine/stocks";
 import { decodeThumbnail, isPhoto, type Thumbnail } from "./io/decode";
-import { whileOpening } from "./opening";
 import {
   MAX_PRESETS,
   mergePresets,
@@ -53,6 +52,7 @@ const PANEL_KEY = "filmlab.panel";
 const ROLL_KEY = "filmlab.roll";
 const FAVOURITES_KEY = "filmlab.favourites";
 const OPEN_KEY = "filmlab.open";
+const KEEPER_KEY = "filmlab.keeper";
 const HISTORY_LIMIT = 100;
 
 function readStorage(key: string): string | null {
@@ -121,6 +121,8 @@ interface MessageAction {
 
 export const message = ref("");
 export const messageAction = shallowRef<MessageAction>();
+/** Removed photos that the message on screen can still bring back. */
+export const restorable = shallowRef<PhotoItem[]>([]);
 /** Whether the panel with the controls is open. */
 export const panelOpen = ref(readStorage(PANEL_KEY) !== "closed");
 /** Whether the film roll with all photos is shown. */
@@ -142,12 +144,21 @@ export function notify(text: string, action?: MessageAction): void {
   clearTimeout(messageTimer);
   message.value = text;
   messageAction.value = action;
+  forgetRemoved();
   messageTimer = setTimeout(clearMessage, 6000);
 }
 
 export function clearMessage(): void {
   message.value = "";
   messageAction.value = undefined;
+  forgetRemoved();
+}
+
+/** A new empty list would count as a change, and what watches it can show a message again. */
+function forgetRemoved(): void {
+  if (restorable.value.length > 0) {
+    restorable.value = [];
+  }
 }
 
 /** How things were before a change. Without a photo, it is about the shared look. */
@@ -229,7 +240,11 @@ export function endGesture(): void {
 
 // Whoever still drags something meant the photo before.
 watch(activeId, endGesture, { flush: "sync" });
-watch(activeId, (id) => writeStorage(OPEN_KEY, id ?? ""));
+watch(active, (photo) => {
+  if (photo && !photo.sample && isKeeper()) {
+    writeStorage(OPEN_KEY, photo.id);
+  }
+});
 
 /** Takes the last step of one list back, and puts the way back to now on the other list. */
 function travel(from: Step[], to: Step[]): void {
@@ -285,10 +300,35 @@ export function setOwnLook(own: boolean): void {
 
 watch(panelOpen, (open) => writeStorage(PANEL_KEY, open ? "open" : "closed"));
 watch(rollOpen, (open) => writeStorage(ROLL_KEY, open ? "open" : "closed"));
-watch(shared, () => writeStorage(LOOK_KEY, JSON.stringify(shared)));
+watch(shared, () => {
+  if (isKeeper()) {
+    writeStorage(LOOK_KEY, JSON.stringify(shared));
+  }
+});
+
+const thisTab = crypto.randomUUID();
+/** False once a newer tab keeps the photos. This one goes on as it is, but nothing of it is kept. */
+export const keepsPhotos = ref(true);
+
+/** The tab that was opened last keeps the photos and the look for the next visit. */
+export function becomeKeeper(): void {
+  writeStorage(KEEPER_KEY, thisTab);
+}
+
+/** Asks the storage, because the message about another tab can come late. */
+export function isKeeper(): boolean {
+  const keeper = readStorage(KEEPER_KEY);
+  keepsPhotos.value = keeper === null || keeper === thisTab;
+
+  return keepsPhotos.value;
+}
 
 /** Another tab changed the presets or the favourites. Writing an older list would throw its changes away. */
 export function followStorage(event: Pick<StorageEvent, "key">): void {
+  if (event.key === KEEPER_KEY) {
+    isKeeper();
+  }
+
   // Without a key, everything was removed.
   if (event.key === PRESETS_KEY || event.key === null) {
     presets.value = savedPresets();
@@ -425,9 +465,7 @@ function queueThumbnail(id: string): void {
     }
 
     try {
-      const thumbnail = await whileOpening(id, () =>
-        decodeThumbnail(toRaw(file), () => find() !== undefined),
-      );
+      const thumbnail = await decodeThumbnail(toRaw(file), () => find() !== undefined);
       const photo = find();
 
       if (photo) {
@@ -479,16 +517,17 @@ function removeSamples(): void {
   }
 }
 
-/** Puts photos back in their places: from an earlier visit, from another tab, or after they were removed. */
+/** Puts photos back in their places, from the last visit or after they were removed. */
 export function bringBack(items: PhotoItem[]): void {
   removeSamples();
   photos.value.push(...items);
   photos.value.sort((a, b) => a.order - b.order);
   nextSeed = Math.max(nextSeed, ...items.map((item) => item.seed + 1));
+  lastOrder = Math.max(lastOrder, ...items.map((item) => item.order));
 
   if (!active.value) {
     const last = readStorage(OPEN_KEY);
-    activeId.value = (photos.value.find((item) => item.id === last) ?? photos.value[0])?.id;
+    activeId.value = (items.find((item) => item.id === last) ?? items[0])?.id;
   }
 
   for (const item of items) {
@@ -496,28 +535,37 @@ export function bringBack(items: PhotoItem[]): void {
   }
 }
 
-/** Opens a photo that was held back, whatever happens. */
+/** Opens a photo that was held back. See opening.ts. */
 export function openHeld(photo: PhotoItem): void {
   photo.held = false;
   queueThumbnail(photo.id);
 }
 
-export function removeAllPhotos(): void {
-  const removed = photos.value.filter((photo) => !photo.sample).map((photo) => ({ ...photo }));
+/** Removes photos on somebody's wish, with a way back. */
+export function discard(items: PhotoItem[]): void {
+  const opened = activeId.value;
+  const own = items.filter((photo) => !photo.sample).map((photo) => ({ ...toRaw(photo) }));
 
-  if (removed.length === 0) {
-    return;
-  }
-
-  for (const { id } of removed) {
+  for (const { id } of items) {
     removePhoto(id);
   }
 
-  notify(removed.length === 1 ? "Removed 1 photo." : `Removed ${removed.length} photos.`, {
-    label: "Bring back",
-    run: () => bringBack(removed),
-  });
+  if (own.length > 0) {
+    notify(own.length === 1 ? `Removed ${own[0]!.file.name}.` : `Removed ${own.length} photos.`, {
+      label: "Bring back",
+      run() {
+        bringBack(own);
+
+        if (own.some((photo) => photo.id === opened)) {
+          activeId.value = opened;
+        }
+      },
+    });
+    restorable.value = own;
+  }
 }
+
+export const removeAllPhotos = (): void => discard(photos.value.filter((photo) => !photo.sample));
 
 export function removePhoto(id: string): void {
   const index = photos.value.findIndex((photo) => photo.id === id);

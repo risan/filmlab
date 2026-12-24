@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, useTemplateRef, watch } from "vue";
 import { filmCard } from "../films";
-import { activeId, photos, removeAllPhotos, removePhoto, settingsOf } from "../store";
+import { activeId, discard, photos, removeAllPhotos, settingsOf } from "../store";
 import AppIcon from "./kit/AppIcon.vue";
 import RollFrame from "./RollFrame.vue";
 
@@ -54,7 +54,7 @@ watch(
             type="button"
             class="remove"
             :aria-label="`Remove ${photo.file.name}`"
-            @click="removePhoto(photo.id)"
+            @click="discard([photo])"
           >
             <AppIcon name="close" />
           </button>

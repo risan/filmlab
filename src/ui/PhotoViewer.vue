@@ -14,8 +14,8 @@ import {
 import { Engine, type CompareMode, type Layout, type Look } from "../engine/engine";
 import { UnsupportedError } from "../engine/gl/context";
 import { filmCard } from "../films";
-import { whileOpening } from "../opening";
-import { active, dragging, notify, openHeld, photos, rollOpen, settings } from "../store";
+import { openAgain } from "../opening";
+import { active, dragging, notify, photos, rollOpen, settings } from "../store";
 import CropBox from "./CropBox.vue";
 import {
   engine,
@@ -227,16 +227,14 @@ watch(
 
     loading.value = true;
 
-    const shown = {
-      id: photo.id,
-      file: toRaw(photo.file),
-      seed: photo.seed,
-      crop: toRaw(photo.crop),
-    };
-
     try {
       // Loading ends with the first drawing, which can also have to wait for the film.
-      await whileOpening(photo.id, () => engine.value!.show(shown));
+      await engine.value.show({
+        id: photo.id,
+        file: toRaw(photo.file),
+        seed: photo.seed,
+        crop: toRaw(photo.crop),
+      });
     } catch (error) {
       console.error(error);
 
@@ -561,7 +559,7 @@ defineExpose({ hold, toggleZoom });
           The page stopped while it opened {{ active.file.name }}. This photo may be too large for
           this device.
         </p>
-        <button type="button" class="button" @pointerdown.stop @click="openHeld(active)">
+        <button type="button" class="button" @pointerdown.stop @click="openAgain(active)">
           Open it again
         </button>
       </div>

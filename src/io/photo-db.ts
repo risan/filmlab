@@ -8,38 +8,44 @@ export interface PhotoRecord {
   own?: unknown;
   crop?: unknown;
   thumbnail?: Thumbnail;
+  /** Removed, but it could still be brought back when this page ended. */
+  removed?: boolean;
 }
 
 const RECORDS = "photos";
 const FILES = "files";
 let database: Promise<IDBDatabase> | undefined;
 
-const answer = <T>(request: IDBRequest<T>) =>
-  new Promise<T>((resolve, reject) => {
+function answer<T>(request: IDBRequest<T>): Promise<T> {
+  const result = new Promise<T>((resolve, reject) => {
     request.addEventListener("success", () => resolve(request.result));
     request.addEventListener("error", () => reject(request.error));
   });
+  // When one request of several fails, nobody waits for the others.
+  result.catch(() => {});
 
-function open(): Promise<IDBDatabase> {
+  return result;
+}
+
+async function open(): Promise<IDBDatabase> {
   const request = indexedDB.open("filmlab", 1);
   request.addEventListener("upgradeneeded", () => {
     request.result.createObjectStore(RECORDS, { keyPath: "id" });
     request.result.createObjectStore(FILES);
   });
 
-  return answer(request).then((opened) => {
-    const forget = () => {
-      database = undefined;
-    };
-    opened.addEventListener("close", forget);
-    // A newer version of this site, in another tab, waits for this one.
-    opened.addEventListener("versionchange", () => {
-      opened.close();
-      forget();
-    });
-
-    return opened;
+  const opened = await answer(request);
+  const forget = () => {
+    database = undefined;
+  };
+  opened.addEventListener("close", forget);
+  // A newer version of this site, in another tab, waits for this one.
+  opened.addEventListener("versionchange", () => {
+    opened.close();
+    forget();
   });
+
+  return opened;
 }
 
 /**
@@ -68,6 +74,7 @@ async function run<T>(
     transaction.addEventListener("complete", () => resolve());
     transaction.addEventListener("abort", () => reject(transaction.error));
   });
+  stored.catch(() => {});
 
   try {
     const result = work(transaction.objectStore(RECORDS), transaction.objectStore(FILES));
@@ -83,15 +90,20 @@ async function run<T>(
       // It has already ended by itself.
     }
 
-    await stored.catch(() => {});
     throw error;
   }
 }
 
+/** Some private windows have none. */
+export const hasStorage = (): Promise<boolean> =>
+  run("readonly", (records) => answer(records.count())).then(
+    () => true,
+    () => false,
+  );
+
 export const readRecords = (): Promise<PhotoRecord[]> =>
   run("readonly", (records) => answer(records.getAll()));
 
-/** Missing when the photo was removed in the meantime. */
 export const readFile = (id: string): Promise<File | undefined> =>
   run("readonly", (_, files) => answer(files.get(id)));
 
@@ -99,6 +111,13 @@ export const storePhoto = (record: PhotoRecord, file: File): Promise<unknown> =>
   run("readwrite", (records, files) =>
     Promise.all([answer(records.put(record)), answer(files.put(file, record.id))]),
   );
+
+/**
+ * Safari cannot store files in a private window, and then never ends that transaction. Everything after it would wait
+ * forever.
+ */
+export const isStuck = (error: unknown): boolean =>
+  error instanceof DOMException && error.name === "UnknownError";
 
 export const updateRecord = (record: PhotoRecord): Promise<unknown> =>
   run("readwrite", (records) => answer(records.put(record)));

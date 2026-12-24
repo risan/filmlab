@@ -1,7 +1,10 @@
 import { toRaw, watch } from "vue";
+import type { Crop } from "./engine/crop";
 import { sanitizeSettings } from "./engine/settings";
 import { FILM_IDS, PAPER_IDS } from "./engine/stocks";
 import {
+  hasStorage,
+  isStuck,
   readFile,
   readRecords,
   removePhotos,
@@ -9,28 +12,40 @@ import {
   updateRecord,
   type PhotoRecord,
 } from "./io/photo-db";
-import { forgetOpening, stoppedAt } from "./opening";
+import { isHeld, release, setLeaving, watchOpening } from "./opening";
 import {
+  becomeKeeper,
   bringBack,
+  clearMessage,
+  isKeeper,
   notify,
   photos,
   removeAllPhotos,
-  removePhoto,
+  restorable,
   type PhotoItem,
-  type ShapedCrop,
 } from "./store";
 
 /**
- * Keeps the photos and their edits in this browser, for the next visit and for other tabs. Phones reload a page that
- * was in the background for a while, and that must not lose any work.
+ * Keeps the photos and their edits in this browser for the next visit. Phones reload a page that was in the
+ * background for a while, and that must not lose any work.
+ *
+ * Only the tab that was opened last does this, see isKeeper. Several tabs that change the same photos would have to
+ * agree on every edit, removal and undo.
  */
 
-/** What is stored of each photo, as text. Photos without an entry are not stored. */
+/** What is stored of each photo, as text. A photo that is here but not in the roll was removed. */
 const stored = new Map<string, string>();
-/** Photos that the browser did not take. They are not tried again before there is more room. */
+/** Photos that the browser did not take. They are tried again when there may be more room. */
 const refused = new Set<string>();
-/** Changes this short after each other are stored together. */
+/** Those that somebody knows about already. */
+const told = new Set<string>();
+/** New photos whose files are on their way into the storage. */
+let onTheirWay = 0;
+/** The storage does not answer any more. Only another page can try it again. */
+let isBroken = false;
+/** Edits are stored at most this often, in milliseconds. */
 const PAUSE = 300;
+const RETRY = 5000;
 
 const toRecord = (photo: PhotoItem): PhotoRecord => ({
   id: photo.id,
@@ -44,163 +59,245 @@ const toRecord = (photo: PhotoItem): PhotoRecord => ({
 const editsOf = ({ own, crop, thumbnail }: PhotoRecord) =>
   JSON.stringify([own, crop, thumbnail !== undefined]);
 
-const ownLook = (saved: unknown) =>
-  saved === undefined ? undefined : sanitizeSettings(saved, FILM_IDS, PAPER_IDS);
+/**
+ * Stored photos that nobody wants any more. Those that can still be brought back are only marked: Safari cannot store
+ * a file again that came out of the storage before.
+ */
+const removed = () => {
+  const ids = new Set([...photos.value, ...restorable.value].map((photo) => photo.id));
 
-const findPhoto = (id: string) => photos.value.find((photo) => photo.id === id);
+  return [...stored.keys()].filter((id) => !ids.has(id));
+};
 
-/** One thing at a time, so that nothing is read while it is only half written. */
-let queue: Promise<unknown> = Promise.resolve();
+const isDifferent = ({ id }: PhotoRecord, edits: string) =>
+  stored.has(id) && stored.get(id) !== edits;
 
-function inQueue<T>(work: () => Promise<T>): Promise<T> {
-  const result = queue.then(work);
-  queue = result.catch(() => {});
+const isNew = (photo: PhotoItem) =>
+  !photo.sample && !stored.has(photo.id) && !refused.has(photo.id);
 
-  return result;
+let timer: ReturnType<typeof setTimeout> | undefined;
+/** Runs after a failed deletion, until the next try. */
+let retryTimer: ReturnType<typeof setTimeout> | undefined;
+
+/** New and removed photos cannot wait. Edits come in quick rows, for example while a slider moves. */
+function saveSoon(): void {
+  if (removed().length > 0 || restorable.value.length > 0 || photos.value.some(isNew)) {
+    save();
+  } else {
+    timer ??= setTimeout(save, PAUSE);
+  }
 }
 
-const tabs = new BroadcastChannel("filmlab.photos");
+/**
+ * Stores what differs from the last time. Everything is handed to the browser at once, without waiting for any of it,
+ * because the page can end at any moment. The browser keeps to that order.
+ */
+function save(): void {
+  clearTimeout(timer);
+  timer = undefined;
 
-/** Stores what differs from the last time: new photos, changed ones and removed ones. */
-async function save(): Promise<void> {
-  let changed = false;
-  const gone = [...stored.keys()].filter((id) => !findPhoto(id));
-
-  if (gone.length > 0) {
-    await removePhotos(gone);
-    gone.forEach((id) => stored.delete(id));
-    refused.clear();
-    changed = true;
+  if (!isKeeper()) {
+    return;
   }
 
-  for (const id of photos.value.map((photo) => photo.id)) {
-    // It can have been removed or changed while the ones before were stored.
-    const photo = findPhoto(id);
+  remove(removed());
 
-    if (!photo || photo.sample || refused.has(id)) {
-      continue;
-    }
+  for (const photo of restorable.value) {
+    update({ ...toRecord(photo), removed: true }, "removed");
+  }
 
+  for (const photo of photos.value) {
     const record = toRecord(photo);
     const edits = editsOf(record);
 
-    if (stored.get(id) === edits) {
+    if (isNew(photo)) {
+      void add(record, edits, toRaw(photo.file));
+    } else {
+      update(record, edits);
+    }
+  }
+}
+
+function update(record: PhotoRecord, edits: string): void {
+  if (!isDifferent(record, edits) || isBroken) {
+    return;
+  }
+
+  stored.set(record.id, edits);
+  updateRecord(record).catch(() => {
+    // Unlike anything that a photo can have, so it is stored again.
+    stored.set(record.id, "");
+    notify("This browser could not keep your last change. Save your work before you leave.");
+  });
+}
+
+async function add(record: PhotoRecord, edits: string, file: File): Promise<void> {
+  stored.set(record.id, edits);
+  onTheirWay++;
+
+  try {
+    if (isBroken) {
+      throw new Error("The storage does not answer");
+    }
+
+    await storePhoto(record, file);
+  } catch (error) {
+    isBroken ||= isStuck(error);
+    refused.add(record.id);
+    stored.delete(record.id);
+
+    if (!isBroken) {
+      // An edit that was made in the meantime may have left something.
+      removePhotos([record.id]).catch(() => {});
+    }
+
+    if (!told.has(record.id)) {
+      told.add(record.id);
+      notify("This browser could not keep all photos. Save your work before you leave.");
+    }
+  } finally {
+    onTheirWay--;
+  }
+}
+
+function remove(ids: string[]): void {
+  if (ids.length === 0 || isBroken) {
+    return;
+  }
+
+  for (const id of ids) {
+    stored.delete(id);
+    release(id);
+  }
+
+  removePhotos(ids).then(
+    () => {
+      clearTimeout(retryTimer);
+      retryTimer = undefined;
+      // There is more room now.
+      refused.clear();
+      saveSoon();
+    },
+    () => {
+      ids.forEach((id) => stored.set(id, ""));
+
+      // Said once, because each message takes the place of the last one and its button.
+      if (retryTimer === undefined) {
+        notify("This browser could not delete the removed photos yet. Film Lab tries it again.");
+      }
+
+      clearTimeout(retryTimer);
+      retryTimer = setTimeout(saveSoon, RETRY);
+    },
+  );
+}
+
+/** Our own data, but a crop that makes no sense would stop the page each time. */
+function readCrop(saved: unknown): Crop | undefined {
+  const crop = saved as Crop | undefined;
+  const numbers = crop && [crop.turns, crop.angle, crop.x, crop.y, crop.width, crop.height];
+
+  return numbers?.every(Number.isFinite) && crop!.turns < 4 && crop!.width > 0 && crop!.height > 0
+    ? crop
+    : undefined;
+}
+
+/** Brings the photos of the last visit back. Returns how many, and how many could not be read. */
+async function load(): Promise<{ found: number; lost: number }> {
+  const all = await readRecords();
+  const records = all.filter((record) => !record.removed);
+  const found: PhotoItem[] = [];
+  let lost = 0;
+
+  for (const { id, order, seed, own, crop, thumbnail } of records) {
+    // Whatever cannot be read stays stored. Another visit may have more luck.
+    const file = await readFile(id).catch(() => undefined);
+
+    if (!file) {
+      lost++;
       continue;
     }
 
-    try {
-      await (stored.has(id) ? updateRecord(record) : storePhoto(record, toRaw(photo.file)));
-      stored.set(id, edits);
-      changed = true;
-    } catch {
-      if (!stored.has(id)) {
-        refused.add(id);
-      }
-
-      notify(
-        "This browser could not keep all photos. Save your work before you close or reload the page.",
-      );
-    }
+    found.push({
+      id,
+      file,
+      order,
+      seed,
+      own: own === undefined ? undefined : sanitizeSettings(own, FILM_IDS, PAPER_IDS),
+      crop: readCrop(crop),
+      thumbnail,
+      held: isHeld(id),
+      sample: false,
+      failed: false,
+    });
   }
 
-  if (changed) {
-    tabs.postMessage("changed");
-  }
-}
-
-/** Takes over what is stored, unless the same photo was also changed here. Returns the number of new photos. */
-async function load(): Promise<number> {
-  const records = await readRecords();
-  const added: PhotoItem[] = [];
-  const texts: [id: string, edits: string][] = [];
-
-  for (const id of [...stored.keys()].filter(
-    (key) => !records.some((record) => record.id === key),
-  )) {
-    stored.delete(id);
-    removePhoto(id);
-  }
-
-  for (const record of records) {
-    const { id, order, seed, thumbnail } = record;
-    const own = ownLook(record.own);
-    const crop = record.crop as ShapedCrop | undefined;
-    const edits = editsOf({ ...record, own });
-    const photo = findPhoto(id);
-
-    if (photo) {
-      if (stored.get(id) === editsOf(toRecord(photo)) && stored.get(id) !== edits) {
-        stored.set(id, edits);
-        Object.assign(photo, { own, crop, thumbnail: photo.thumbnail ?? thumbnail });
-      }
-    } else if (!stored.has(id)) {
-      const file = await readFile(id);
-
-      if (file) {
-        const held = stoppedAt.has(id);
-        const base = { sample: false, failed: false };
-        added.push({ ...base, id, file, order, seed, own, crop, thumbnail, held });
-        texts.push([id, edits]);
-      } else {
-        // Another tab removed the photo while this one stored a change of it.
-        await removePhotos([id]);
-      }
-    }
-  }
-
-  if (added.length > 0) {
+  if (found.length > 0) {
+    bringBack(found);
     // Only now, because a stored photo that is not in the roll counts as removed.
-    texts.forEach(([id, edits]) => stored.set(id, edits));
-    bringBack(added);
+    found.forEach((photo) => stored.set(photo.id, editsOf(photo)));
   }
 
-  return added.length;
+  remove(all.filter((record) => record.removed).map(({ id }) => id));
+
+  return { found: found.length, lost };
 }
 
-let timer: ReturnType<typeof setTimeout> | undefined;
-
-function saveSoon(): void {
-  clearTimeout(timer);
-  timer = setTimeout(saveNow, PAUSE);
+function show(): void {
+  setLeaving(false);
+  isKeeper();
+  // Somebody may have made room in the meantime.
+  refused.clear();
+  saveSoon();
 }
 
-function saveNow(): void {
-  clearTimeout(timer);
-  // Without storage, as in some private windows, everything else still works.
-  inQueue(save).catch(() => {});
-}
-
-function followOthers(): void {
-  inQueue(load).catch(() => {});
-}
-
-function leave(): void {
-  forgetOpening();
-  saveNow();
+function hide(): void {
+  setLeaving(true);
+  save();
 }
 
 /** Brings the photos of the last visit back, and keeps everything from now on. Returns whether there were any. */
 export async function keepPhotos(): Promise<boolean> {
-  watch(photos, saveSoon, { deep: true });
-  tabs.addEventListener("message", followOthers);
+  watchOpening();
+  becomeKeeper();
+
+  if (!(await hasStorage())) {
+    // As in some private windows. Adding a photo says so.
+    watch([photos, restorable], saveSoon, { deep: true });
+
+    return false;
+  }
+
+  const { found, lost } = await load().catch(() => ({ found: 0, lost: 1 }));
+  watch([photos, restorable], saveSoon, { deep: true });
+  // Photos can have been added while the others were read.
+  saveSoon();
   // A phone can end a page in the background at any time, without a further word.
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "hidden") {
-      leave();
-    } else {
-      followOthers();
+  document.addEventListener("visibilitychange", () =>
+    document.visibilityState === "hidden" ? hide() : show(),
+  );
+  window.addEventListener("pagehide", () => {
+    // Nobody can bring a removed photo back any more. If this comes too late, the next visit deletes it.
+    clearMessage();
+    hide();
+  });
+  window.addEventListener("pageshow", show);
+  window.addEventListener("beforeunload", (event) => {
+    if (onTheirWay > 0 && !isBroken) {
+      event.preventDefault();
     }
   });
-  window.addEventListener("pagehide", leave);
 
-  const count = await inQueue(load).catch(() => 0);
-
-  if (count > 0) {
-    notify(count === 1 ? "Your photo is still here." : `Your ${count} photos are still here.`, {
+  if (lost > 0) {
+    notify(
+      "Some of your photos could not be read from this browser. Reload the page to try again.",
+    );
+  } else if (found > 0) {
+    notify(found === 1 ? "Your photo is still here." : `Your ${found} photos are still here.`, {
       label: "Remove all",
       run: removeAllPhotos,
     });
   }
 
-  return count > 0;
+  return found > 0;
 }

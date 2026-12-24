@@ -396,7 +396,7 @@ test("photos can be dropped and pasted, but not behind the save window", async (
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await send("drop", "late.jpg");
   await send("paste", "late.jpg");
-  await expect(page.locator(".roll li")).toHaveCount(2);
+  await expect(page.getByRole("button", { name: /^Photo \d/ })).toHaveCount(2);
 });
 
 test("presets are saved, exported, imported and kept after a reload", async ({ page }) => {
