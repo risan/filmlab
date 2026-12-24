@@ -22,7 +22,7 @@ it("sends nothing outside the live site", () => {
   }
 });
 
-it("sends an error of the live site to the one address that the page allows", async () => {
+it("sends an error of the live site to the address that the page allows", async () => {
   const send = vi.fn(async (_url: string, _init: { body: string }) => new Response("{}"));
   vi.stubGlobal("fetch", send);
   vi.spyOn(console, "error").mockImplementation(() => {});
@@ -43,7 +43,9 @@ it("sends an error of the live site to the one address that the page allows", as
   const policy = /^ {2}Content-Security-Policy: (.*)$/m.exec(
     readFileSync("public/_headers", "utf8"),
   );
-  expect(policy![1]!.split("; ")).toContain(`connect-src 'self' ${endpoint}`);
+  expect(policy![1]!.split("; ")).toContain(
+    `connect-src 'self' ${endpoint} https://stats.risanb.com/api/v1/`,
+  );
 });
 
 it("has an unchanged export of Ooops!", () => {

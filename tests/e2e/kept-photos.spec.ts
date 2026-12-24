@@ -131,12 +131,29 @@ test("removed photos are deleted from the browser, and can be brought back at on
   await button(page, "Remove all").first().click();
   await expect(page.getByText("Drop photos here")).toBeVisible();
   await expect.poll(() => stored(page)).toMatchObject({ photos: 3, files: 3, removed: 3 });
-  // Nothing else is stored later, so this has to be stored at once.
-  await page.evaluate(() => {
-    window.setTimeout = (() => 0) as never;
+  // Edits wait for a moment, but this must not: a page that ends before would delete the photos.
+  // Until it is done, the browser asks before it leaves.
+  const storedAtOnce = await button(page, "Bring back").evaluate(async (back: HTMLElement) => {
+    const { put } = IDBObjectStore.prototype;
+    let count = 0;
+    IDBObjectStore.prototype.put = function (...values) {
+      const asks = !dispatchEvent(new Event("beforeunload", { cancelable: true }));
+      count += asks ? 1 : 0;
+
+      return put.apply(this, values);
+    };
+    back.click();
+    await new Promise((resolve) => {
+      setTimeout(resolve, 20);
+    });
+
+    return count;
   });
-  await button(page, "Bring back").click();
+  expect(storedAtOnce).toBe(3);
   await expect.poll(() => stored(page)).toMatchObject({ photos: 3, files: 3, removed: 0 });
+  expect(
+    await page.evaluate(() => dispatchEvent(new Event("beforeunload", { cancelable: true }))),
+  ).toBe(true);
   await page.reload();
   await waitForPhoto(page);
   // Not only three frames, because there are three sample photos as well.

@@ -39,7 +39,7 @@ const stored = new Map<string, string>();
 const refused = new Set<string>();
 /** Those that somebody knows about already. */
 const told = new Set<string>();
-/** New photos whose files are on their way into the storage. */
+/** Photos that would be lost when the page ended now: they are on their way into the storage. */
 let onTheirWay = 0;
 /** The storage does not answer any more. Only another page can try it again. */
 let isBroken = false;
@@ -131,12 +131,18 @@ function update(record: PhotoRecord, edits: string): void {
     return;
   }
 
+  const isBack = stored.get(record.id) === REMOVED;
   stored.set(record.id, edits);
-  updateRecord(record).catch(() => {
-    // Unlike anything that a photo can have, so it is stored again.
-    stored.set(record.id, "");
-    notify("This browser could not keep your last change. Save your work before you leave.");
-  });
+  onTheirWay += Number(isBack);
+  updateRecord(record)
+    .catch(() => {
+      // Unlike anything that a photo can have, so it is stored again. One that is still marked as removed goes first.
+      stored.set(record.id, isBack ? REMOVED : "");
+      notify("This browser could not keep your last change. Save your work before you leave.");
+    })
+    .finally(() => {
+      onTheirWay -= Number(isBack);
+    });
 }
 
 async function add(record: PhotoRecord, edits: string, file: File): Promise<void> {
