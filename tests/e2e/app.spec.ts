@@ -89,8 +89,12 @@ test("lets Cloudflare count visits, but sends nothing to other sites", async ({ 
   await openApp(page);
   await page.addScriptTag({ url: count, type: "module" });
   await expect.poll(() => sent).toEqual(["visit"]);
-  const send = () => fetch("https://example.com/", { method: "POST", body: "photo" });
-  await expect(page.evaluate(send)).rejects.toThrow(/TypeError|NetworkError/);
+  const send = () =>
+    fetch("https://example.com/", { method: "POST", body: "photo" }).then(
+      () => "sent",
+      (error: Error) => error.name,
+    );
+  expect(await page.evaluate(send)).toBe("TypeError");
   expect(sent).toEqual(["visit"]);
 });
 
@@ -374,9 +378,9 @@ test("photos can be dropped and pasted, but not behind the save window", async (
         const event =
           kind === "drop"
             ? new DragEvent("drop", { dataTransfer: data, cancelable: true })
-            : new ClipboardEvent("paste");
+            : new ClipboardEvent("paste", { clipboardData: data });
 
-        if (kind === "paste") {
+        if (event instanceof ClipboardEvent && !event.clipboardData?.files.length) {
           // Firefox leaves out the files of a paste that a script makes.
           Object.defineProperty(event, "clipboardData", { value: data });
         }
@@ -808,7 +812,10 @@ test("size and quality reach the saved file", async ({ page }) => {
   expect(await page.evaluate(() => (window as never as { quality: number }).quality)).toBe(0.7);
 });
 
-test("sections open softly, and at once for people who want less motion", async ({ page }) => {
+test("sections open softly, and at once for people who want less motion", async ({
+  page,
+  browserName,
+}) => {
   await openApp(page);
   await openTab(page, "Edit");
   const name = await page.locator("details:not([open]) summary").first().innerText();
@@ -828,13 +835,9 @@ test("sections open softly, and at once for people who want less motion", async 
   expect(closed).toBeLessThan(60);
   expect(opened).toBeGreaterThan(250);
 
-  for (const open of [true, false]) {
-    // A new page, because Safari finishes an animation that is going on, also when people now want less motion.
-    await page.reload();
-    await waitForPhoto(page);
-    await openTab(page, "Edit");
-    // Starts halfway and then hardly moves, so it does not matter how fast this computer draws. Scripts cannot stop
-    // this animation, because browsers do not list it.
+  // Starts halfway and then hardly moves, so it does not matter how fast this computer draws. Scripts cannot stop this
+  // animation, because browsers do not list it.
+  const slowDown = async () => {
     const usual = await page.evaluate(() => {
       const { style } = document.documentElement;
       const value = getComputedStyle(document.documentElement).getPropertyValue("--quick");
@@ -843,7 +846,21 @@ test("sections open softly, and at once for people who want less motion", async 
       return value;
     });
     expect(Number.parseFloat(usual)).toBeGreaterThan(0);
+  };
+  await slowDown();
+
+  for (const open of [true, false]) {
+    if (browserName === "webkit") {
+      // Safari finishes an animation that is going on, also when people now want less motion.
+      await page.reload();
+      await waitForPhoto(page);
+      await openTab(page, "Edit");
+      await slowDown();
+    }
+
+    // Both ways once without motion, which also ends an animation that is still going on.
     await page.emulateMedia({ reducedMotion: "reduce" });
+    expect(await heightAfter(open)).toBe(open ? opened : closed);
     expect(await heightAfter(!open)).toBe(open ? closed : opened);
     await page.emulateMedia({ reducedMotion: "no-preference" });
     const half = await heightAfter(open);
@@ -1323,6 +1340,7 @@ test("a closing list lets presses through, and keys always show where they are",
     // Firefox only shows it when a key brought the focus there.
     await page.keyboard.press("Tab");
     await page.keyboard.press("Shift+Tab");
+    await page.keyboard.press("ArrowRight");
     expect(await outline("input[type=range]:focus-visible")).toMatch(/^solid [1-9]/);
     await openTab(page, "Darkroom");
   }

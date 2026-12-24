@@ -17,6 +17,9 @@ const firefox = {
   // Playwright turns off the colour profiles of photos. This is what everybody has.
   launchOptions: { firefoxUserPrefs: { "gfx.color_management.mode": 2 } },
 };
+// Without its isMobile, because Firefox then hangs when a test sets the size that the page already has.
+const { viewport, deviceScaleFactor, hasTouch } = devices["Pixel 7"];
+const firefoxPhone = { ...firefox, viewport, deviceScaleFactor, hasTouch };
 
 export default defineConfig({
   testDir: "tests/e2e",
@@ -49,6 +52,11 @@ export default defineConfig({
       use: { ...devices["Pixel 7"], launchOptions, baseURL: APP },
     },
     {
+      name: "safari-package",
+      testMatch: "package.spec.ts",
+      use: { ...safari, baseURL: HARNESS },
+    },
+    {
       name: "safari-engine",
       testMatch: "engine.spec.ts",
       use: { ...safari, baseURL: HARNESS },
@@ -60,11 +68,21 @@ export default defineConfig({
       use: { ...devices["iPhone 15"], baseURL: APP },
     },
     {
+      name: "firefox-package",
+      testMatch: "package.spec.ts",
+      use: { ...firefox, baseURL: HARNESS },
+    },
+    {
       name: "firefox-engine",
       testMatch: "engine.spec.ts",
       use: { ...firefox, baseURL: HARNESS },
     },
     { name: "firefox-desktop", testMatch: "app.spec.ts", use: { ...firefox, baseURL: APP } },
+    {
+      name: "firefox-phone",
+      testMatch: "phone.spec.ts",
+      use: { ...firefoxPhone, baseURL: APP },
+    },
   ],
   // Always own servers: one that is already running can belong to another copy of the project.
   webServer: [
