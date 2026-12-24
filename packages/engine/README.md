@@ -31,7 +31,7 @@ when the canvas leaves the page. That part can still change between versions.
 
 - A browser with WebGL2 that can draw into float textures (`EXT_color_buffer_float` or
   `EXT_color_buffer_half_float`), module workers and `OffscreenCanvas`. Current Chrome, Edge, Firefox and Safari have
-  them. It is tested in Chromium, and does not run in Node.js.
+  them. It is tested in Chromium, Firefox and WebKit, the engine of Safari. It does not run in Node.js.
 - A bundler that follows `new Worker(new URL("file", import.meta.url))`, and also the files that such a worker loads
   itself. Only Vite 8 is tested. It needs this setting:
 

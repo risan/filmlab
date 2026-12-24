@@ -1,3 +1,5 @@
+import { decodeSrgb, encodeSrgb, multiply, RGB_TO_XYZ, XYZ_TO_SRGB } from "../engine/color";
+
 /** Reads the parts of a HEIC container that the decoder does not hand out: colours and camera information. */
 
 export function text(view: DataView, offset: number, length: number): string {
@@ -362,4 +364,26 @@ export function heifColorSpace(view: DataView): PredefinedColorSpace {
   }
 
   return space;
+}
+
+const LIGHT_STEPS = 16384;
+
+/** Writes Display P3 pixels as sRGB. Stronger colours than sRGB can hold move to its edge. */
+export function p3ToSrgb(pixels: Uint8ClampedArray): void {
+  const matrix = multiply(XYZ_TO_SRGB, RGB_TO_XYZ.p3);
+  // Tables, because a photo has millions of pixels.
+  const light = Float32Array.from({ length: 256 }, (_, i) => decodeSrgb(i / 255));
+  const numbers = Uint8ClampedArray.from(
+    { length: LIGHT_STEPS + 1 },
+    (_, i) => encodeSrgb(i / LIGHT_STEPS) * 255,
+  );
+  const encode = (value: number) =>
+    numbers[Math.round(Math.min(1, Math.max(0, value)) * LIGHT_STEPS)]!;
+
+  for (let i = 0; i < pixels.length; i += 4) {
+    const [r, g, b] = [light[pixels[i]!]!, light[pixels[i + 1]!]!, light[pixels[i + 2]!]!];
+    pixels[i] = encode(matrix[0] * r + matrix[1] * g + matrix[2] * b);
+    pixels[i + 1] = encode(matrix[3] * r + matrix[4] * g + matrix[5] * b);
+    pixels[i + 2] = encode(matrix[6] * r + matrix[7] * g + matrix[8] * b);
+  }
 }

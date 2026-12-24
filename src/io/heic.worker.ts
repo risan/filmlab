@@ -1,6 +1,6 @@
 import createLibheif from "libheif-js/libheif-wasm/libheif-bundle.mjs";
 import { serve } from "../worker-client";
-import { heifColorSpace } from "./heif";
+import { heifColorSpace, p3ToSrgb } from "./heif";
 
 interface HeifPixels {
   data: Uint8ClampedArray<ArrayBuffer>;
@@ -53,9 +53,14 @@ serve<{ file: Blob }>(async ({ file }) => {
         },
       );
     });
-    const bitmap = await createImageBitmap(
-      new ImageData(pixels.data, width, height, { colorSpace }),
-    );
+    const picture = new ImageData(pixels.data, width, height, { colorSpace });
+
+    // Firefox does not know the colour space of pixels, and would show the colours of an iPhone too dull.
+    if (colorSpace === "display-p3" && picture.colorSpace !== colorSpace) {
+      p3ToSrgb(picture.data);
+    }
+
+    const bitmap = await createImageBitmap(picture);
 
     return { result: bitmap, transfer: [bitmap] };
   } finally {

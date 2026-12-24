@@ -1,6 +1,8 @@
 import { expect, test } from "@playwright/test";
 import { fixture, openApp } from "./app-page";
 
+const FINGERS = "Only in Chromium, a test can move fingers over the screen";
+
 test("fits every phone screen, and every control can be reached", async ({ page }) => {
   await openApp(page);
 
@@ -103,7 +105,8 @@ test("a deleted preset with a long name can be brought back", async ({ page }) =
 });
 
 for (const mode of ["Slider", "Result only"]) {
-  test(`two fingers zoom into the photo: ${mode}`, async ({ page }) => {
+  test(`two fingers zoom into the photo: ${mode}`, async ({ page, browserName }) => {
+    test.skip(browserName !== "chromium", FINGERS);
     await openApp(page);
     await page.getByRole("button", { name: mode, exact: true }).tap();
     const area = page.locator(".area");
@@ -197,7 +200,11 @@ test("shares finished photos, and drops them when the choices change", async ({ 
   await expect(page.getByRole("button", { name: "Save photo" })).toBeVisible();
 });
 
-test("the smallest crop can still be moved and enlarged with a finger", async ({ page }) => {
+test("the smallest crop can still be moved and enlarged with a finger", async ({
+  page,
+  browserName,
+}) => {
+  test.skip(browserName !== "chromium", FINGERS);
   await openApp(page);
   await page.getByRole("tab", { name: "Crop" }).tap();
   const box = page.getByTestId("crop");
