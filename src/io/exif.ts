@@ -135,6 +135,26 @@ export function readExif(file: ArrayBuffer): CameraInfo | undefined {
   }
 }
 
+/** When the picture was taken or scanned, then when the file was changed. */
+const DATE_TAGS = [0x9003, 0x9004, 0x0132];
+
+/** The day a photo was taken, such as 2026-12-24. Missing when the file does not say. */
+export function dayTaken({ photo, image }: CameraInfo): string | undefined {
+  for (const tag of DATE_TAGS) {
+    const entry = [...photo, ...image].find((item) => item.tag === tag);
+    const [, year, month, day] =
+      /^(\d{4}):(\d\d):(\d\d)/.exec(new TextDecoder("latin1").decode(entry?.data)) ?? [];
+    const date = `${year}-${month}-${day}`;
+
+    // Cameras without a clock write zeros.
+    if (year && Number(year) > 0 && !Number.isNaN(Date.parse(date))) {
+      return date;
+    }
+  }
+
+  return undefined;
+}
+
 /** Writes directories one after the other, each followed by its longer values. */
 function writeTiff(info: CameraInfo, width: number, height: number): Uint8Array<ArrayBuffer> {
   const { little } = info;

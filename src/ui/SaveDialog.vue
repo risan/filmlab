@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, reactive, ref, shallowRef, toRaw, useTemplateRef, watch } from "vue";
+import type { Settings } from "../engine/settings";
 import { filmCard } from "../films";
+import { dayOf, loadFrameFont, makeFrame, type Border } from "../frame";
 import {
   Batch,
   download,
@@ -11,6 +13,7 @@ import {
 } from "../io/export";
 import { active, photos, settingsOf, type PhotoItem } from "../store";
 import { engine } from "./engine-host";
+import FramePreview from "./FramePreview.vue";
 import AppIcon from "./kit/AppIcon.vue";
 import SelectField, { type Choice } from "./kit/SelectField.vue";
 import SliderField from "./kit/SliderField.vue";
@@ -33,6 +36,17 @@ const SIZES: Choice<number>[] = [
   { value: 2048, name: "2048 pixels", detail: "On the long side, for the web" },
   { value: 1080, name: "1080 pixels", detail: "On the long side, for social media" },
 ];
+const BORDERS: Choice<Border>[] = [
+  { value: "none", name: "None" },
+  { value: "white", name: "White", detail: "Like a photo print" },
+  { value: "film", name: "Edge of the film", detail: "With the name of the film" },
+];
+type Stamp = "none" | "taken" | "own";
+const STAMPS: Choice<Stamp>[] = [
+  { value: "none", name: "None" },
+  { value: "taken", name: "Day of the photo", detail: "As the camera wrote it into the file" },
+  { value: "own", name: "Another day", detail: "The same for all photos that you save" },
+];
 const QUALITIES = { min: 60, max: 100, step: 1 };
 const USUAL_QUALITY = 92;
 
@@ -43,6 +57,14 @@ const options = reactive<ExportOptions>({
   longSide: 0,
   // On from the start: many people do not know that a photo tells where it was taken.
   removePlace: true,
+});
+const now = new Date();
+/** What is added to the picture. */
+const finish = reactive({
+  border: "none" as Border,
+  stamp: "none" as Stamp,
+  /** Today, where this person is. */
+  ownDay: new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString().slice(0, 10),
 });
 const scope = ref<"one" | "all">("one");
 const progress = ref<{ done: number; total: number }>();
@@ -73,7 +95,64 @@ function forget(): void {
 }
 
 // Finished photos belong to the choices they were made with.
-watch([options, scope], forget);
+watch([options, finish, scope], forget);
+
+const numberOf = (photo: PhotoItem) => photos.value.indexOf(photo) + 1;
+const frameOf = (
+  number: number,
+  { film, format }: Settings,
+  { border }: { border: Border },
+  date?: string,
+) => {
+  const { fullName, group } = filmCard(film);
+
+  return makeFrame({
+    border,
+    date,
+    film: fullName,
+    mono: group === "Black and white",
+    format,
+    number,
+  });
+};
+
+/** The day that goes on the open photo. */
+const shownDay = ref<string>();
+/** The day of the photo is wanted, but its file has none. */
+const isUndated = ref(false);
+const isOpen = ref(false);
+
+watch(
+  [isOpen, () => active.value?.id, finish],
+  async (_, __, onCleanup) => {
+    let isCurrent = true;
+    onCleanup(() => {
+      isCurrent = false;
+    });
+    isUndated.value = false;
+
+    if (!isOpen.value || !active.value || finish.stamp !== "taken") {
+      shownDay.value = finish.stamp === "own" ? finish.ownDay : undefined;
+
+      return;
+    }
+
+    const day = await dayOf(toRaw(active.value.file)).catch(() => undefined);
+
+    if (isCurrent) {
+      shownDay.value = day;
+      isUndated.value = !day;
+    }
+  },
+  { flush: "sync" },
+);
+
+const shownFrame = computed(
+  () =>
+    isOpen.value &&
+    active.value?.thumbnail &&
+    frameOf(numberOf(active.value), settingsOf(active.value), finish, shownDay.value),
+);
 
 function open(): void {
   // The photo that was being developed when somebody pressed Stop may still be finishing.
@@ -83,6 +162,7 @@ function open(): void {
     forget();
   }
 
+  isOpen.value = true;
   dialog.value!.showModal();
 }
 
@@ -99,12 +179,14 @@ function close(): void {
 /** Finished photos are dropped to free their memory. */
 function closed(): void {
   if (!dialog.value!.open) {
+    isOpen.value = false;
     forget();
   }
 }
 
 async function save(): Promise<void> {
   const choice = { ...options };
+  const added = { ...finish };
   // Everything is decided now, so nothing that happens during a long batch can change it.
   const jobs = chosen.value.map((photo) => {
     const settings = { ...toRaw(settingsOf(photo)) };
@@ -118,6 +200,7 @@ async function save(): Promise<void> {
     return {
       source,
       settings,
+      number: numberOf(photo),
       name: exportName(source, filmCard(settings.film).name, choice.format),
     };
   });
@@ -125,15 +208,30 @@ async function save(): Promise<void> {
   const run = { stopped: false };
   batchRun = run;
   const files: NamedBlob[] = [];
+  let undated = 0;
   forget();
+  progress.value = { done: 0, total: jobs.length };
 
-  for (const [index, { source, settings, name }] of jobs.entries()) {
+  if (added.border === "film") {
+    await loadFrameFont();
+  }
+
+  for (const [index, { source, settings, number, name }] of jobs.entries()) {
     progress.value = { done: index, total: jobs.length };
 
     try {
-      const blob = await exportPhoto(engine.value!, source, settings, choice, () => !run.stopped);
+      const day = added.stamp === "taken" ? await dayOf(source.file) : undefined;
+      const blob = await exportPhoto(
+        engine.value!,
+        source,
+        settings,
+        choice,
+        () => !run.stopped,
+        frameOf(number, settings, added, added.stamp === "own" ? added.ownDay : day),
+      );
 
       if (!run.stopped) {
+        undated += Number(added.stamp === "taken" && !day);
         files.push({ name: jobs.length > 1 ? await batch.add(name, blob) : name, blob });
       }
     } catch (error) {
@@ -155,6 +253,10 @@ async function save(): Promise<void> {
     forget();
   } else if (files.length > 0) {
     deliver(files, jobs.length > 1 ? batch.finish() : files, choice);
+
+    if (undated > 0) {
+      result.value += ` ${describeUndated(undated, files.length)}`;
+    }
   }
 }
 
@@ -184,6 +286,17 @@ function describeDownload(count: number, { name }: NamedBlob): string {
   return `${what} to your downloads${name.endsWith(".zip") ? " as one ZIP file" : ""}.`;
 }
 
+/** The own day is one choice away. */
+function describeUndated(count: number, all: number): string {
+  if (all === 1) {
+    return "It has no date on it, because its file does not say when it was taken.";
+  }
+
+  return count === 1
+    ? "One has no date on it, because its file does not say when it was taken."
+    : `${count} have no date on them, because their files do not say when they were taken.`;
+}
+
 async function share(): Promise<void> {
   try {
     await navigator.share({ files: ready.value!.share });
@@ -210,8 +323,30 @@ defineExpose({ open });
             All {{ photos.length }} photos
           </button>
         </div>
-        <SelectField v-model="options.format" label="File type" :choices="FILE_TYPES" />
-        <SelectField v-model="options.longSide" label="Size" :choices="SIZES" />
+        <FramePreview v-if="shownFrame && active" :photo="active" :frame="shownFrame" />
+        <div class="pair">
+          <SelectField v-model="finish.border" label="Border" :choices="BORDERS" />
+          <SelectField v-model="finish.stamp" label="Date in the corner" :choices="STAMPS" />
+        </div>
+        <label v-if="finish.stamp === 'own'">
+          Day
+          <input
+            v-model="finish.ownDay"
+            class="field"
+            type="date"
+            required
+            min="1900-01-01"
+            max="2099-12-31"
+          />
+        </label>
+        <p v-if="isUndated" class="hint">
+          The file of the open photo does not say when it was taken, so there is no date on it. You
+          can choose another day.
+        </p>
+        <div class="pair">
+          <SelectField v-model="options.format" label="File type" :choices="FILE_TYPES" />
+          <SelectField v-model="options.longSide" label="Size" :choices="SIZES" />
+        </div>
         <SliderField
           v-if="options.format === 'jpeg'"
           label="JPEG quality"
@@ -302,6 +437,12 @@ label {
 
 input {
   accent-color: var(--accent);
+}
+
+.pair {
+  display: grid;
+  gap: var(--space-4) var(--space-3);
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
 }
 
 .check {

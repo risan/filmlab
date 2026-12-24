@@ -822,6 +822,8 @@ export class Engine {
     begin: (width: number, height: number) => void,
     tile: (pixels: TilePixels, area: Rect) => void,
     wanted?: () => boolean,
+    /** What `longSide` counts, for a picture that gets something around it. */
+    longest: (width: number, height: number) => number = Math.max,
   ): Promise<void> {
     const { renderer } = this;
     const { context } = renderer;
@@ -841,7 +843,7 @@ export class Engine {
       textures = renderer.upload(tables);
       overview = renderer.uploadPhoto(() => wholePhoto(context, decoded.overview));
       closePixels(decoded.overview);
-      const scale = Math.min(1, longSide / Math.max(frame.width, frame.height));
+      const scale = Math.min(1, longSide / longest(frame.width, frame.height));
       const frameWidth = Math.max(1, Math.round(frame.width * scale));
       const frameHeight = Math.max(1, Math.round(frame.height * scale));
       /** Pixels of the photo for each pixel of the picture. */
