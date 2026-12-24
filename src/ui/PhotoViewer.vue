@@ -875,8 +875,22 @@ canvas {
   }
 }
 
+@media (max-width: 899px), (max-height: 500px) {
+  .area {
+    margin: var(--space-2) var(--space-2) 0;
+  }
+
+  .bar {
+    padding: var(--space-2);
+  }
+}
+
 /* The same with larger text. */
 @container viewer (width < calc(248px + 3.6rem)) {
+  .bar {
+    padding: var(--space-2) var(--space-1);
+  }
+
   .segments button,
   .hold {
     padding: 0 var(--space-1);
@@ -885,16 +899,6 @@ canvas {
   /* So the tile stays wider than its text. */
   .zoom button::before {
     inset: var(--space-1) 0;
-  }
-}
-
-@media (max-width: 899px), (max-height: 500px) {
-  .area {
-    margin: var(--space-2) var(--space-2) 0;
-  }
-
-  .bar {
-    padding: var(--space-2);
   }
 }
 </style>

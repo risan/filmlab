@@ -470,7 +470,9 @@ main {
   grid-area: main;
   min-width: 0;
   min-height: 0;
-  grid-template-rows: minmax(0, 1fr);
+  /* On a low screen with large text, what is under the toolbar can be scrolled to. The toolbar always stays. */
+  overflow: hidden auto;
+  grid-template-rows: minmax(min-content, 1fr);
   grid-auto-rows: auto;
 }
 
