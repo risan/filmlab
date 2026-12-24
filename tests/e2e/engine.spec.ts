@@ -266,7 +266,8 @@ test("film without a backing layer glows around lamps, but not around white thin
     expect(reach(glow)).toBeLessThanOrEqual(0.9);
   }
 
-  expect(Math.abs(result.small[2]! - result.lamps[0]![2]!), "in a small picture").toBeLessThan(30);
+  // Where the glow is even, because one pixel of the small picture is 0.12 mm wide.
+  expect(Math.abs(result.small[1]! - result.lamps[0]![1]!), "in a small picture").toBeLessThan(30);
   expect(reach(result.large), "a larger lamp has a thin edge").toBeLessThan(0.4);
 
   for (const glow of result.things) {
