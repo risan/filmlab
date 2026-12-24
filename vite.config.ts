@@ -3,11 +3,13 @@ import vue from "@vitejs/plugin-vue";
 import { loadEnv, type Plugin } from "vite";
 import { defineConfig } from "vitest/config";
 
+type Part = [name: string, folder: string, files: string[], inside?: string[]];
+
 /**
  * Everything that ends up in the built site, with the files that hold its licence. The last list names files in
  * licenses/, for code inside the WebAssembly files whose licence does not come with the package.
  */
-const PARTS: [name: string, folder: string, files: string[], inside?: string[]][] = [
+const PARTS: Part[] = [
   ["Film Lab", ".", ["LICENSE", "public/film-data-license.txt"]],
   ["Vue", "node_modules/vue", ["LICENSE"]],
   ["Archivo font", "node_modules/@fontsource-variable/archivo", ["LICENSE"]],
@@ -27,7 +29,7 @@ const PARTS: [name: string, folder: string, files: string[], inside?: string[]][
 ];
 
 /** Stops the build when it contains a package that is missing above. Workers are built on their own. */
-function onlyListedPackages(): Plugin {
+export function onlyListedPackages(): Plugin {
   // The parts of Vue come from one project with one licence.
   const isListed = (name: string) =>
     name.startsWith("@vue/") || PARTS.some(([, folder]) => folder === `node_modules/${name}`);
@@ -50,22 +52,25 @@ function onlyListedPackages(): Plugin {
 }
 
 /** Puts the licences of all parts into the built site, as those licences ask for. */
-function licenses(sourceUrl: string | undefined): Plugin {
+export function licenses(sourceUrl: string | undefined, without: string[] = []): Plugin {
   return {
     name: "licenses",
     apply: "build",
     generateBundle() {
-      const source = PARTS.map(([name, folder, files, inside = []]) => {
-        const { version, homepage } = JSON.parse(readFileSync(`${folder}/package.json`, "utf8"));
-        const heading = `${name} ${version}\n${folder === "." ? (sourceUrl ?? "") : (homepage ?? "")}`;
+      const parts = PARTS.filter(([name]) => !without.includes(name));
+      const source = parts
+        .map(([name, folder, files, inside = []]) => {
+          const { version, homepage } = JSON.parse(readFileSync(`${folder}/package.json`, "utf8"));
+          const heading = `${name} ${version}\n${folder === "." ? (sourceUrl ?? "") : (homepage ?? "")}`;
 
-        const paths = [
-          ...files.map((file) => `${folder}/${file}`),
-          ...inside.map((file) => `licenses/${file}`),
-        ];
+          const paths = [
+            ...files.map((file) => `${folder}/${file}`),
+            ...inside.map((file) => `licenses/${file}`),
+          ];
 
-        return [heading, ...paths.map((path) => readFileSync(path, "utf8"))].join("\n\n");
-      }).join(`\n\n${"=".repeat(100)}\n\n`);
+          return [heading, ...paths.map((path) => readFileSync(path, "utf8"))].join("\n\n");
+        })
+        .join(`\n\n${"=".repeat(100)}\n\n`);
       this.emitFile({ type: "asset", fileName: "licenses.txt", source });
     },
   };

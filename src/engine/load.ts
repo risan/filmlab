@@ -1,4 +1,5 @@
-import { filmInfo, parseCore, parseFilm, STOCK_VERSION } from "./stocks";
+import { stockUrl } from "./stock-url";
+import { filmInfo, parseCore, parseFilm } from "./stocks";
 import type { CoreData, FilmData } from "./types";
 
 const films = new Map<string, Promise<FilmData>>();
@@ -10,7 +11,7 @@ export const FILM_UNAVAILABLE = "film unavailable";
 export const FILM_OUTDATED = "film outdated";
 
 async function fetchStock(name: string): Promise<ArrayBuffer> {
-  const response = await fetch(`/stocks/${STOCK_VERSION}/${name}.bin`).catch(() => undefined);
+  const response = await fetch(stockUrl(name)).catch(() => undefined);
 
   if (!response?.ok) {
     throw new Error(response?.status === 404 ? FILM_OUTDATED : FILM_UNAVAILABLE);
