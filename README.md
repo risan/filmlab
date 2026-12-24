@@ -43,6 +43,13 @@ Build of the Worker:
 `npm run deploy` stops when `VITE_SOURCE_URL` is not set. The GPL requires a public link to the source code, and
 the page shows that link. The build also writes `licenses.txt` with the licences of all parts.
 
+## Use the engine in another app
+
+`packages/engine` turns the engine into a package for npm, without the interface. Its
+[README](packages/engine/README.md) shows how to use it. `npm run build:engine` builds it, and
+`npm publish ./packages/engine` publishes it. A test packs it, installs it in an empty project and compares the picture
+with the one of the site.
+
 ## Design
 
 `src/ui/style.css` is the design system: every space, text style and colour of the interface, for light and dark

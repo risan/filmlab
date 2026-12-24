@@ -148,6 +148,8 @@ export class Engine {
   onHistogram?: (counts: Uint32Array) => void;
   private measuring = false;
   private measureAgain = false;
+  /** Ends when the engine does. */
+  private readonly life = new AbortController();
   /** What the last drawing showed. */
   private shown?: { shot: Shot; view: View };
 
@@ -155,8 +157,9 @@ export class Engine {
     this.renderer = new Renderer(canvas);
     this.preview = new Pipeline(this.renderer);
     this.small = new Pipeline(this.renderer);
-    canvas.addEventListener("webglcontextlost", (event) => event.preventDefault());
-    canvas.addEventListener("webglcontextrestored", () => this.restore());
+    const { signal } = this.life;
+    canvas.addEventListener("webglcontextlost", (event) => event.preventDefault(), { signal });
+    canvas.addEventListener("webglcontextrestored", () => this.restore(), { signal });
   }
 
   private restore(): void {
@@ -291,6 +294,19 @@ export class Engine {
     this.close();
   }
 
+  /** Stops the worker and frees the memory, for a page that goes on without this engine. It cannot be used again. */
+  destroy(): void {
+    this.life.abort();
+    this.wanted = undefined;
+    this.building = undefined;
+    this.clear();
+    this.renderer.release(this.textures);
+    this.textures = undefined;
+    this.preview.dispose();
+    this.small.dispose();
+    this.tableWorker.fail(new Error("The engine was destroyed"));
+  }
+
   private dropFull(): void {
     if (this.full?.pixels) {
       closePixels(this.full.pixels);
@@ -377,6 +393,11 @@ export class Engine {
   }
 
   private buildTables(settings: Settings, size: number): Promise<Tables> {
+    // The worker would start again.
+    if (this.life.signal.aborted) {
+      return Promise.reject(new Error("The engine was destroyed"));
+    }
+
     return this.tableWorker.request<Tables>({ settings, size });
   }
 
@@ -388,7 +409,10 @@ export class Engine {
     this.scheduled = true;
     requestAnimationFrame(() => {
       this.scheduled = false;
-      this.draw();
+
+      if (!this.life.signal.aborted) {
+        this.draw();
+      }
     });
   }
 

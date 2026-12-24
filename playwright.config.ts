@@ -15,6 +15,11 @@ export default defineConfig({
   use: { launchOptions: { args }, trace: "retain-on-failure" },
   projects: [
     {
+      name: "package",
+      testMatch: "package.spec.ts",
+      use: { ...devices["Desktop Chrome"], baseURL: HARNESS },
+    },
+    {
       name: "engine",
       testMatch: "engine.spec.ts",
       use: { ...devices["Desktop Chrome"], baseURL: HARNESS },
