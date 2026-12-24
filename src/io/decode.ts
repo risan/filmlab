@@ -273,7 +273,11 @@ async function decodeBitmap(file: Blob, wanted?: Limit): Promise<Decoded> {
 
 /** Kept as a small JPEG file. Hundreds of opened pictures would need far more memory. */
 export interface Thumbnail {
-  picture: Blob;
+  /**
+   * A JPEG as plain bytes. It is stored with every edit of a photo, and Safari has to copy a blob to the disk first: the
+   * edit is lost when the page ends before that, and it fails when the blob came out of the storage.
+   */
+  picture: ArrayBuffer;
   width: number;
   height: number;
 }
@@ -295,8 +299,10 @@ async function toThumbnail(bitmap: ImageBitmap): Promise<Thumbnail> {
     context.drawImage(bitmap, 0, 0);
   }
 
+  const picture = await context.canvas.convertToBlob({ type: "image/jpeg", quality: 0.92 });
+
   return {
-    picture: await context.canvas.convertToBlob({ type: "image/jpeg", quality: 0.92 }),
+    picture: await picture.arrayBuffer(),
     width,
     height,
   };

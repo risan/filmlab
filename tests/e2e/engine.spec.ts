@@ -312,7 +312,8 @@ test("small pictures keep their own grain, and leave no memory behind", async ({
     const { harness } = window;
     const { DEFAULTS } = await import("/src/engine/settings.ts" as string);
     const area = { x: 0, y: 0, width: 240, height: 160, color: "rgb(118 118 118)" };
-    const source = { picture: await harness.paint(240, 160, [area]), width: 240, height: 160 };
+    const picture = await (await harness.paint(240, 160, [area])).arrayBuffer();
+    const source = { picture, width: 240, height: 160 };
     const memory = harness.watchMemory();
     const draw = async (seed: number) => {
       const target = document.createElement("canvas");

@@ -7,7 +7,8 @@ export interface PhotoRecord {
   seed: number;
   own?: unknown;
   crop?: unknown;
-  thumbnail?: Thumbnail;
+  /** The first version kept a blob as `thumbnail`. It must not find anything else there, should it ever come back. */
+  preview?: Thumbnail;
   /** Removed, but it could still be brought back when this page ended. */
   removed?: boolean;
 }

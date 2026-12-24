@@ -749,7 +749,7 @@ export class Engine {
     const { gl } = renderer.context;
 
     if (this.smallPhoto?.source !== source) {
-      const bitmap = await createImageBitmap(source.picture);
+      const bitmap = await createImageBitmap(new Blob([source.picture]));
 
       try {
         if (!wanted() || gl.isContextLost()) {

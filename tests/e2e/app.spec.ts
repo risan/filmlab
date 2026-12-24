@@ -151,10 +151,13 @@ test("counts visits and broken links on the live address, and sends nothing else
     missing: "",
   });
 
+  // The browser names a request before the list has it.
+  const all = ["/script.js", "/api/v1/views", "/script.js", "/api/v1/views"];
+  await expect.poll(() => sent).toEqual(all);
+
   // A copy on another address sends nothing, also from its 404 page.
-  const before = sent.length;
   await page.goto("/404.html", { waitUntil: "networkidle" });
-  expect(sent).toHaveLength(before);
+  expect(sent).toEqual(all);
 });
 
 test("finds films by kind, and follows the film when it changes", async ({ page }) => {
@@ -1583,29 +1586,41 @@ test("the logo moves when the page opens and under the pointer, unless people wa
   await expect.poll(moves).toEqual(both("animation"));
   // At rest, it is the plain letter.
   expect(await transform()).toBe("none");
-  await page.getByRole("heading", { level: 1 }).hover();
-  // A slow browser can take the pointer off the logo and back on while it still arranges the page.
-  await expect
-    .poll(async () => {
-      const all = await moves();
-
-      return all.filter((move, i) => !move.startsWith("transition") || move !== all[i - 1]);
-    })
-    .toEqual([
-      ...both("animation"),
-      ...["end", "run"].flatMap((at) =>
-        ["first", "holes", "second"].map((part) => `transition${at} ${part}`),
-      ),
-    ]);
-  expect(await transform()).toBe("matrix(1, 0, 0, 1, 0, -6.5)");
+  const title = page.getByRole("heading", { level: 1 });
+  const under = ["end", "run"].flatMap((at) =>
+    ["first", "holes", "second"].map((part) => `transition${at} ${part}`),
+  );
+  // Firefox can lose the pointer while it still arranges the page. Then all of this starts again.
+  await expect(async () => {
+    await page.mouse.move(600, 400);
+    await expect.poll(transform, { timeout: 1000 }).toBe("none");
+    await page.evaluate(() => {
+      (window as never as { moves: string[] }).moves.length = 0;
+    });
+    await title.hover();
+    await expect.poll(moves, { timeout: 1000 }).toEqual(under);
+    // Longer than the move itself, so nothing can still be on its way.
+    await page.waitForTimeout(500);
+    expect(await title.evaluate((element) => element.matches(":hover"))).toBe(true);
+    expect(await moves()).toEqual(under);
+    expect(await transform()).toBe("matrix(1, 0, 0, 1, 0, -6.5)");
+  }).toPass();
 
   await page.mouse.move(600, 400);
   await page.emulateMedia({ reducedMotion: "reduce" });
   await openApp(page);
-  await page.getByRole("heading", { level: 1 }).hover();
-  await page.waitForTimeout(300);
+  await expect(async () => {
+    await page.mouse.move(600, 400);
+    await title.hover();
+    await page.waitForTimeout(500);
+    expect(await title.evaluate((element) => element.matches(":hover"))).toBe(true);
+  }).toPass();
+  // Nothing since the page opened, also not in a try that lost the pointer, and nothing that is still to come.
   expect(await moves()).toEqual([]);
   expect(await transform()).toBe("none");
+  expect(
+    await page.locator(".logo").evaluate((logo) => logo.getAnimations({ subtree: true }).length),
+  ).toBe(0);
 });
 
 test("favourite films stay on this device, also after a reload", async ({ page }) => {
