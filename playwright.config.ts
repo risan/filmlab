@@ -10,7 +10,9 @@ export default defineConfig({
   testDir: "tests/e2e",
   workers: 2,
   fullyParallel: true,
-  timeout: 60_000,
+  // The computers of GitHub draw more slowly.
+  timeout: process.env.CI ? 120_000 : 60_000,
+  expect: { timeout: process.env.CI ? 15_000 : 5_000 },
   reporter: [["list"]],
   use: { launchOptions: { args }, trace: "retain-on-failure" },
   projects: [

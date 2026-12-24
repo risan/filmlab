@@ -27,10 +27,16 @@ jobs:
           node-version: 24
           package-manager-cache: false
       - run: npm ci
+        id: install
+      # All of them, also when one fails.
       - run: npm run format:check
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
       - run: npm run lint
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
       - run: npm run typecheck
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
       - run: npm test
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
 
   browser:
     name: Browser tests ${{ matrix.part }}/4
@@ -50,4 +56,4 @@ jobs:
           package-manager-cache: false
       - run: npm ci
       - run: npx playwright install --only-shell chromium
-      - run: npm run test:e2e -- --shard=${{ matrix.part }}/4
+      - run: npm run test:e2e -- --forbid-only --shard=${{ matrix.part }}/4

@@ -796,6 +796,8 @@ test("size and quality reach the saved file", async ({ page }) => {
 test("sections open softly, and at once for people who want less motion", async ({ page }) => {
   await openApp(page);
   await openTab(page, "Edit");
+  // Slower than for people, so that a computer that draws few pictures per second sees some of it too.
+  await page.evaluate(() => document.documentElement.style.setProperty("--quick", "1s linear"));
   const heights = () =>
     page.evaluate(async () => {
       const section = [...document.querySelectorAll("details")].find((item) => !item.open)!;
@@ -804,7 +806,7 @@ test("sections open softly, and at once for people who want less motion", async 
         section.open = open;
         const seen: number[] = [];
 
-        for (const start = performance.now(); performance.now() - start < 400;) {
+        for (const start = performance.now(); performance.now() - start < 1500;) {
           await new Promise(requestAnimationFrame);
           seen.push(height());
         }
@@ -1306,18 +1308,39 @@ test("a closing list lets presses through, and keys always show where they are",
   }
 });
 
-test("crops to the shapes of social media, whichever way the photo is turned", async ({ page }) => {
+/** Opens the crop of a photo, with what the tests of the shapes for social media need. */
+async function openShapes(page: Page) {
   await openApp(page);
   await addPhotos(page, "rotated.jpg", "photo.webp");
   await openTab(page, "Crop");
   const social = page.getByRole("group", { name: "For social media" });
+  const button = (name: string) => social.getByRole("button", { name });
+  const chosen = (name: string) => expect(button(name)).toHaveAttribute("aria-pressed", "true");
+  const pixels = () => page.getByText(/^\d+ × \d+ pixels$/).textContent();
   const ratio = async () => {
-    const [width, height] = (await page.getByText(/^\d+ × \d+ pixels$/).textContent())!
-      .match(/\d+/g)!
-      .map(Number) as [number, number];
+    const [width, height] = (await pixels())!.match(/\d+/g)!.map(Number) as [number, number];
 
     return width / height;
   };
+  const isTall = () =>
+    page.locator(".area .frame").evaluate((frame) => {
+      const { width, height } = frame.getBoundingClientRect();
+
+      return height > width;
+    });
+  /** The photo lies the other way after a turn, and the story still stands. */
+  const turnsUpright = async (name: string, now: boolean) => {
+    await page.getByRole("button", { name }).click();
+    await expect.poll(isTall).toBe(now);
+    await expect.poll(ratio).toBeCloseTo(9 / 16, 1);
+    await chosen("Instagram and TikTok story");
+  };
+
+  return { social, button, chosen, pixels, ratio, isTall, turnsUpright };
+}
+
+test("crops to the shapes of social media, whichever way the photo is turned", async ({ page }) => {
+  const { social, button, chosen, ratio, isTall, turnsUpright } = await openShapes(page);
 
   for (const [name, shape] of [
     ["Instagram post", 4 / 5],
@@ -1336,22 +1359,7 @@ test("crops to the shapes of social media, whichever way the photo is turned", a
   await expect(social.getByRole("button")).toHaveCount(8);
   // Every app has its badge, and a story is for two of them.
   await expect(social.locator("svg")).toHaveCount(9);
-  const button = (name: string) => social.getByRole("button", { name });
-  const chosen = (name: string) => expect(button(name)).toHaveAttribute("aria-pressed", "true");
-  const isTall = () =>
-    page.locator(".area .frame").evaluate((frame) => {
-      const { width, height } = frame.getBoundingClientRect();
-
-      return height > width;
-    });
   const upright = await isTall();
-  /** The photo lies the other way after a turn, and the story still stands. */
-  const turnsUpright = async (name: string, now: boolean) => {
-    await page.getByRole("button", { name }).click();
-    await expect.poll(isTall).toBe(now);
-    await expect.poll(ratio).toBeCloseTo(9 / 16, 1);
-    await chosen("Instagram and TikTok story");
-  };
   await button("Instagram and TikTok story").click();
   // It cannot lie on its side, so there is no choice of direction.
   await expect(page.getByRole("group", { name: "Direction" })).toBeHidden();
@@ -1375,9 +1383,16 @@ test("crops to the shapes of social media, whichever way the photo is turned", a
   await page.getByRole("button", { name: /^Photo 1/ }).click();
   await chosen("Instagram and TikTok story");
   await turnsUpright("Turn right", upright);
+});
+
+test("a social crop keeps its size in a turn, and its shape when a drag is undone", async ({
+  page,
+}) => {
+  const { button, chosen, pixels, ratio, isTall, turnsUpright } = await openShapes(page);
+  const upright = await isTall();
+  await button("Instagram and TikTok story").click();
 
   // A small crop keeps its size when the photo is turned.
-  const pixels = () => page.getByText(/^\d+ × \d+ pixels$/).textContent();
   const corner = (await page.getByRole("button", { name: "Bottom right corner" }).boundingBox())!;
   const at = [corner.x + corner.width / 2 - 8, corner.y + corner.height / 2 - 8] as const;
   await page.mouse.move(...at);
