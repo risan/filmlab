@@ -130,7 +130,8 @@ shaders in `src/engine/gl/` apply them to every pixel.
 1. **Photo to light.** Phone photos have a contrast curve. It is undone, so the film receives the light of the scene.
    RAW files already hold that light.
 2. **Exposure.** The spectral sensitivity of the film decides how much each of its three layers receives.
-3. **Spread and halation.** Light scatters in the film and bounces off its back. Both happen before development.
+3. **Spread and halation.** Light scatters in the film and bounces off its back. Both happen before development. On
+   CineStill, clipped light in a dark place counts as a lamp, which is far brighter than the phone could record.
 4. **Development.** Characteristic curves turn exposure into dye density. Dye couplers let layers hold back each other.
 5. **Grain.** Random density with the granularity of each film, measured in micrometres, so it fits every image size.
    Fine grain is shared by the three layers, and only coarse blotches have a colour, as in real scans.
@@ -148,7 +149,7 @@ tests compare both: colours differ by 0.3 of 255 on average.
 | Velvia 50, T-MAX 400, Fomapan | Read from the graphs in the makers' data sheets (`tools/digitize_*.py`)                                                                                                                                                                                        |
 | Lab scan                      | Fitted to [scans of a colour chart](https://discuss.pixls.us/t/spectral-film-simulations-from-scratch/48209/898) on Portra 400, made on a Noritsu at three exposures; average error 4 ΔE once the lab's brightness and colour balance of each scan are matched |
 | Couplers                      | Never published. Portra 400 comes closest to real prints and scans at 60 % of spektrafilm's values, so all colour negatives use that. Velvia 50 is fitted, so that it is a little stronger than Provia, as in scans of the same scene                          |
-| CineStill 800T                | No data is published. Kodak Vision3 500T without its backing layer and with more contrast; the size of the glow is measured in photos, its strength is set by eye                                                                                              |
+| CineStill 800T                | No data is published. Kodak Vision3 500T without its backing layer and with more contrast; the size and strength of the glow are matched to scans of street lamps                                                                                              |
 | Grain                         | RMS granularity or Print Grain Index from the data sheets; for Portra 400NC, 400VC, Lomography 100, Phoenix 200, CineStill 400D and Eterna an estimate. Its strength in a scan is measured on Portra 400                                                       |
 | Fomapan sensitivity           | The graph in the data sheet has no scale, so its height is an estimate                                                                                                                                                                                         |
 | Undoing the phone's contrast  | A typical camera curve; the real one differs per phone and photo                                                                                                                                                                                               |
