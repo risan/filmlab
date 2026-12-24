@@ -4,7 +4,7 @@ import { FILM, shownControls } from "../controls";
 import { DEFAULTS } from "../engine/settings";
 import { FILM_GROUPS, filmCard, filmsByMaker, type FilmGroup } from "../films";
 import { active, change, dragging, settings } from "../store";
-import { clearSmall, drawSmall } from "./engine-host";
+import { clearSmall, drawSmall, restored } from "./engine-host";
 import MakerBadge from "./kit/MakerBadge.vue";
 import SliderRow from "./kit/SliderRow.vue";
 
@@ -28,7 +28,7 @@ watch(
 
 /** Shows the open photo on every film. Runs again when the photo or the list changes. */
 watch(
-  [() => active.value?.thumbnail, cards, canvases, () => active.value?.crop, dragging],
+  [() => active.value?.thumbnail, cards, canvases, () => active.value?.crop, dragging, restored],
   async ([thumbnail]) => {
     const mine = ++turn;
 

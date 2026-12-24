@@ -21,7 +21,8 @@ const CHANNELS: { key: CurveKey; label: string; color: string }[] = [
 ];
 /** A press this close to a point, in pixels, takes the point. */
 const REACH = 20;
-const SAMPLES = 96;
+/** Steps between two points. */
+const STEPS = 16;
 
 const chart = useTemplateRef<HTMLDivElement>("chart");
 const channel = shallowRef(CHANNELS[0]!);
@@ -30,11 +31,15 @@ const points = computed(() => parseCurve(settings.value[channel.value.key]));
 const canRemove = computed(() => chosen.value > 0 && chosen.value < points.value.length - 1);
 const path = computed(() => {
   const curve = curveFunction(points.value);
-  const line = Array.from({ length: SAMPLES + 1 }, (_, i) => {
-    const x = i / SAMPLES;
+  // Goes through every point, so not even the steepest peak is left out.
+  const stops = [0, ...points.value.map((point) => point.x), CURVE_TOP];
+  const line = stops.slice(1).flatMap((stop, i) =>
+    Array.from({ length: STEPS + 1 }, (_, step) => {
+      const x = (stops[i]! + ((stop - stops[i]!) * step) / STEPS) / CURVE_TOP;
 
-    return `${(x * 100).toFixed(2)} ${((1 - curve(x)) * 100).toFixed(2)}`;
-  });
+      return `${(x * 100).toFixed(2)} ${((1 - curve(x)) * 100).toFixed(2)}`;
+    }),
+  );
 
   return `M${line.join("L")}`;
 });
@@ -84,15 +89,20 @@ async function addBetween(): Promise<void> {
   const x = left.x + Math.round(Math.max(...gaps) / 2);
 
   if (add(x, clamp(curveFunction(list)(x / CURVE_TOP) * CURVE_TOP))) {
-    await nextTick();
-    chart.value!.querySelectorAll<HTMLElement>(".point")[chosen.value]!.focus();
+    await focusChosen();
   }
 }
 
-function remove(): void {
+async function focusChosen(): Promise<void> {
+  await nextTick();
+  chart.value!.querySelectorAll<HTMLElement>(".point")[chosen.value]!.focus();
+}
+
+async function remove(): Promise<void> {
   if (canRemove.value) {
     store(points.value.toSpliced(chosen.value, 1));
     chosen.value--;
+    await focusChosen();
   }
 }
 
@@ -135,11 +145,6 @@ function drag(event: PointerEvent): void {
   }
 }
 
-function finish(): void {
-  dragging.value = false;
-  endGesture();
-}
-
 function nudge(event: KeyboardEvent, x: number, y: number): void {
   const step = event.shiftKey ? 10 : 1;
   const point = points.value[chosen.value]!;
@@ -170,9 +175,9 @@ function nudge(event: KeyboardEvent, x: number, y: number): void {
       :style="{ '--line-color': channel.color }"
       @pointerdown="press"
       @pointermove="drag"
-      @pointerup="finish"
-      @pointercancel="finish"
-      @lostpointercapture="finish"
+      @pointerup="endGesture"
+      @pointercancel="endGesture"
+      @lostpointercapture="endGesture"
       @dblclick="remove"
     >
       <ToneHistogram />

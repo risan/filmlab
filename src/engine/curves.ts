@@ -11,14 +11,17 @@ const STRAIGHT: CurvePoint[] = [
   { x: CURVE_TOP, y: CURVE_TOP },
 ];
 
-const isValue = (value: number) => Number.isInteger(value) && value >= 0 && value <= CURVE_TOP;
+/** The longest curve that makes sense. Imported files can hold anything. */
+const MAX_LENGTH = MAX_POINTS * "255,255 ".length;
+const isValue = (value: number) => value <= CURVE_TOP;
 
 /** Reads a curve like "0,10 128,140 255,255". Anything that is not a curve is a straight one. */
 export function parseCurve(text: string): CurvePoint[] {
-  const points = text.split(" ").map((pair) => {
-    const [x = Number.NaN, y = Number.NaN, ...rest] = pair.split(",").map(Number);
+  const points = (text.length > MAX_LENGTH ? "" : text).split(" ").map((pair) => {
+    const [, x, y] = /^(\d+),(\d+)$/.exec(pair) ?? [];
 
-    return { x: rest.length > 0 ? Number.NaN : x, y };
+    // Without a match, this is not a number.
+    return { x: Number(x), y: Number(y) };
   });
   const fits =
     points.length >= 2 &&

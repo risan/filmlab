@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { DARKROOM, EDIT, FILM } from "../../src/controls";
 
 const system = readFileSync("src/ui/style.css", "utf8");
 const [light, dark] = [
@@ -103,6 +104,14 @@ it("components and pages take colours, text styles and spaces from the design sy
       file,
     ).toEqual([]);
   }
+
+  // The colours of sliders come from the same place.
+  const controls = readFileSync("src/controls.ts", "utf8");
+  expect(controls.match(/#[\da-f]{3,8}\b|\b(rgb|hsl)\(|\boklch\((?!var\()/gi)).toBeNull();
+  const groups = [...EDIT, ...FILM, ...DARKROOM];
+  const names = [...JSON.stringify(groups).matchAll(/var\((--[\w-]+)/g)].map(([, name]) => name!);
+  expect(names.length).toBeGreaterThan(50);
+  expect(names.filter((name) => !(name in themes.light))).toEqual([]);
 
   // These pages must also work without the stylesheet.
   const colors = Object.values(themes).flatMap((theme) => Object.values(theme));

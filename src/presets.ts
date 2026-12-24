@@ -39,7 +39,7 @@ export const BUILT_IN: Preset[] = [
 ];
 
 const FILE_KIND = "filmlab-presets";
-const FILE_VERSION = 2;
+const FILE_VERSION = 3;
 const MAX_NAME = 60;
 export const MAX_PRESETS = 1000;
 /** In bytes. A thousand presets with the longest names and all curves need less than 4 MB. */
@@ -59,7 +59,7 @@ export function parsePresets(text: string): Preset[] {
   if (
     !isObject(data) ||
     data.kind !== FILE_KIND ||
-    (data.version !== 1 && data.version !== FILE_VERSION) ||
+    (data.version !== 1 && data.version !== 2 && data.version !== FILE_VERSION) ||
     !Array.isArray(data.presets) ||
     data.presets.length > MAX_PRESETS
   ) {

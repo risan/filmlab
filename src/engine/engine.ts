@@ -8,7 +8,7 @@ import {
   type Thumbnail,
 } from "../io/decode";
 import { WorkerClient } from "../worker-client";
-import { framing, photoArea, sourceLimit, uncropped, WHOLE, type Crop, type Framing } from "./crop";
+import { framing, photoArea, uncropped, WHOLE, type Crop, type Framing } from "./crop";
 import type { Target } from "./gl/context";
 import { tablesKey, usedSettings } from "./film-model";
 import {
@@ -120,6 +120,8 @@ export class Engine {
   onError: (error: unknown) => void = () => {};
   onLayout: (layout: Layout) => void = () => {};
   onLook: (look: Look) => void = () => {};
+  /** After the graphics card was lost and came back. */
+  onRestore: () => void = () => {};
 
   private renderer: Renderer;
   private preview: Pipeline;
@@ -171,6 +173,7 @@ export class Engine {
     }
 
     void this.sync();
+    this.onRestore();
   }
 
   /** Largest canvas size for a given area on screen. */
@@ -491,7 +494,9 @@ export class Engine {
 
   /** Counts the tones of the picture for a histogram. While one is being counted, only the last request stays. */
   private async measure(film: Target, view: View): Promise<void> {
-    if (!this.onHistogram) {
+    const { onHistogram, open } = this;
+
+    if (!onHistogram) {
       return;
     }
 
@@ -513,7 +518,11 @@ export class Engine {
       const pixels = new Uint8ClampedArray(size.width * size.height * 4);
       context.attach([small]);
       await this.readBack({ x: 0, y: 0, ...size }, pixels);
-      this.onHistogram(countTones(pixels));
+
+      // Meanwhile another photo can be open, or nobody wants to know any more.
+      if (this.onHistogram === onHistogram && this.open === open) {
+        onHistogram(countTones(pixels));
+      }
     } catch (error) {
       // A picture without its histogram is still fine. The next change tries again.
       console.warn(error);
@@ -796,12 +805,7 @@ export class Engine {
     // First, because without the film there is no reason to decode a large photo.
     const tables = await this.buildTables(settings, FINAL_SIZE);
     const crop = photo.crop ?? WHOLE;
-    const decoded = await decodeFull(
-      photo.file,
-      context.pictureSpace,
-      sourceLimit(crop, longSide),
-      { wanted },
-    );
+    const decoded = await decodeFull(photo.file, context.pictureSpace, longSide, { wanted }, crop);
     const { full: pixels, look, fullWidth, fullHeight } = decoded;
     const frame = framing(crop, { width: fullWidth, height: fullHeight });
     let pipeline: Pipeline | undefined;

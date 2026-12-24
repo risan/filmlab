@@ -9,10 +9,12 @@ import type { Thumbnail } from "../io/decode";
 export const engine = shallowRef<Engine>();
 export const engineError = shallowRef("");
 
-/** Size of the whole open photo. */
+/** Size of the whole open photo. Missing while it is opening. */
 export const photoSize = shallowRef<{ width: number; height: number }>();
 /** How often each tone is in the picture: 64 counts for red, then green, then blue. */
 export const histogram = shallowRef<Uint32Array>();
+/** Goes up when the graphics card had a reset. Small pictures that failed meanwhile are drawn again. */
+export const restored = shallowRef(0);
 /** While this is set, the next press on the photo gives it the colour there. */
 export const picking = shallowRef<(color: Vec3) => void>();
 

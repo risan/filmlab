@@ -77,6 +77,7 @@ function type(event: Event): void {
       @input="$emit('drag', ($event.target as HTMLInputElement).valueAsNumber)"
       @change="$emit('finish')"
       @pointerup="$emit('finish')"
+      @pointercancel="$emit('finish')"
       @dblclick="$emit('set', neutral)"
     />
     <p v-if="hint" class="hint">{{ hint }}</p>

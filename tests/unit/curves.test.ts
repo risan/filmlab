@@ -16,8 +16,17 @@ describe("tone curves", () => {
     expect(formatCurve(STRAIGHT)).toBe("");
     const tooMany = Array.from({ length: MAX_POINTS + 1 }, (_, i) => `${i},${i}`).join(" ");
     const damaged = ["", "0,0", "0,0 0,9", "9,0 3,9", "0,0 255,256", "0,0 9,1.5", "a,b 9,9"];
+    const missing = ["0,70 255,", ",80 255,255", "0,70  255,255", "0,1e2 255,255", "0,0x9 255,9"];
 
-    for (const text of [...damaged, "0,0,0 255,255", "-1,0 255,255", "0, 255,255", tooMany]) {
+    for (const text of [
+      ...damaged,
+      ...missing,
+      "0,9 ".repeat(1e6),
+      "0,0,0 255,255",
+      "-1,0 255,255",
+      "0, 255,255",
+      tooMany,
+    ]) {
       expect(parseCurve(text), text).toEqual(STRAIGHT);
     }
   });

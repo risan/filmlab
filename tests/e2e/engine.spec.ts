@@ -1021,7 +1021,18 @@ test("edits change what they say, and nothing else", async ({ page }) => {
       plain: await develop({}),
       blueGone: await develop({ mixBlueSaturation: -100, mixPurpleSaturation: -100 }),
       redTurned: await develop({ mixRedHue: 100 }),
-      vibrant: await develop({ vibrance: 100 }),
+      vibrant: await develop({ vibrance: 60 }),
+      pale: await develop({ vibrance: -100 }),
+      greenCurve: await develop({ curveGreen: "0,0 128,170 255,255" }),
+      blueCurve: await develop({ curveBlue: "0,0 128,90 255,255" }),
+      whiter: await develop({ whites: 100 }),
+      middle: await develop({ toneMidtonesAmount: 60, toneMidtonesHue: 142 }),
+      balanced: await develop({
+        toneHighlightsAmount: 60,
+        toneHighlightsHue: 60,
+        toneBalance: 100,
+      }),
+      unbalanced: await develop({ toneHighlightsAmount: 60, toneHighlightsHue: 60 }),
       curved: await develop({ curve: "0,0 90,60 150,180 255,255" }),
       redCurve: await develop({ curveRed: "0,0 128,170 255,255" }),
       tinted: await develop({ toneShadowsAmount: 60, toneShadowsHue: 255 }),
@@ -1052,6 +1063,25 @@ test("edits change what they say, and nothing else", async ({ page }) => {
     3,
   );
   same(result.vibrant.grays, plain.grays);
+  // The paler colour gains more than the strong one.
+  const gain = (i: number) => spread(result.vibrant.colors[i]!) / spread(plain.colors[i]!);
+  expect(gain(1)).toBeGreaterThan(1.03);
+  expect(gain(1)).toBeGreaterThan(gain(0));
+  expect(spread(result.pale.colors[1]!)).toBeLessThan(spread(plain.colors[1]!) * 0.9);
+  expect(result.greenCurve.grays[2]![1]).toBeGreaterThan(plain.grays[2]![1] + 25);
+  expect(Math.abs(result.greenCurve.grays[2]![0] - plain.grays[2]![0])).toBeLessThan(1.5);
+  expect(result.blueCurve.grays[1]![2]).toBeLessThan(plain.grays[1]![2] - 15);
+  expect(Math.abs(result.blueCurve.grays[1]![1] - plain.grays[1]![1])).toBeLessThan(1.5);
+  expect(result.whiter.grays[3]![0]).toBeGreaterThan(plain.grays[3]![0] + 10);
+  same([result.whiter.grays[0]!], [plain.grays[0]!]);
+  // Green in the middle, and less of it at both ends.
+  const green = (i: number) => result.middle.grays[i]![1] - result.middle.grays[i]![0];
+  expect(green(2)).toBeGreaterThan(15);
+  expect(green(0)).toBeLessThan(green(2) / 2);
+  // With this balance, middle gray counts as bright.
+  expect(spread(result.balanced.grays[1]!)).toBeGreaterThan(
+    spread(result.unbalanced.grays[1]!) + 8,
+  );
   // The curve goes exactly through its points.
   [30, 60, 180, 220].forEach((value, i) => {
     if (i === 1 || i === 2) {
@@ -1117,6 +1147,74 @@ test("clarity sees the whole photo, so tiles and sizes match", async ({ page }) 
   });
 });
 
+test("clarity and curves together are even across tiles, from the first drawing on", async ({
+  page,
+}) => {
+  const result = await page.evaluate(async () => {
+    const { harness } = window;
+    const file = await harness.paint(2400, 300, [
+      { x: 0, y: 0, width: 2400, height: 300, color: "rgb(120 100 90)" },
+    ]);
+    const edits = { clarity: 100, whites: 40, curve: "0,20 128,150 255,255" };
+    const flat = { ...harness.FLAT, strength: 0 };
+    await harness.develop(file, { ...flat, ...edits });
+    const at = (x: number) => harness.measure({ x, y: 100, width: 60, height: 60 }).mean;
+    const both = [at(300), at(1400), at(2200)];
+    await harness.develop(file, { ...flat, ...edits, clarity: 0 });
+
+    return { both, curves: at(300) };
+  });
+
+  // A plain area has no details, so clarity must not change it.
+  for (const color of result.both) {
+    expect(distance(color, result.curves)).toBeLessThan(0.6);
+  }
+});
+
+test("a small export of a crop needs little memory, and its tiles are the same picture", async ({
+  page,
+}) => {
+  const result = await page.evaluate(async () => {
+    const { harness } = window;
+    const { WHOLE } = await import("/src/engine/crop.ts" as string);
+    const gl = harness.canvas.getContext("webgl2")!;
+    const sizes: number[] = [];
+    const upload = gl.texImage2D.bind(gl) as (...values: unknown[]) => void;
+    gl.texImage2D = ((...values: unknown[]) => {
+      sizes.push(...(values.slice(3, 5) as number[]));
+      upload(...values);
+    }) as typeof gl.texImage2D;
+    const flat = { ...harness.FLAT, strength: 0 };
+    // Fine lines that never repeat, which show every difference in how the photo is reduced.
+    const lines = Array.from({ length: 900 }, (_, i) => ({
+      x: Math.round(i * 10.7 + (i % 7)),
+      y: 0,
+      width: 2 + (i % 5),
+      height: 2400,
+      color: `rgb(${(i * 53) % 256} ${(i * 97) % 256} ${(i * 31) % 256})`,
+    }));
+    const file = await harness.paint(9600, 2400, lines);
+    const strip = { ...WHOLE, x: 0.0125, width: 0.975, y: 0.4, height: 0.2 };
+    const size = await harness.develop(file, flat, { longSide: 2048 }, strip);
+    const read = (from: number) =>
+      Array.from(
+        { length: 60 },
+        (_, i) => harness.measure({ x: from + i, y: 20, width: 1, height: 1 }).mean,
+      );
+    // The second tile starts at 1024. In the right half alone, the same place is at the start of the first one.
+    const joined = read(1024);
+    const largest = Math.max(...sizes);
+    await harness.develop(file, flat, { longSide: 1024 }, { ...strip, x: 0.5, width: 0.4875 });
+
+    return { size, largest, joined, alone: read(0) };
+  });
+  expect(result.size.width).toBe(2048);
+  expect(result.largest).toBeLessThanOrEqual(2560);
+  result.joined.forEach((color, i) => {
+    expect(distance(color, result.alone[i]!), `${i}`).toBeLessThan(3);
+  });
+});
+
 test("counts tones and reads colours without changing the picture", async ({ page }) => {
   const result = await page.evaluate(async (corners) => {
     const { harness } = window;
@@ -1152,12 +1250,20 @@ test("counts tones and reads colours without changing the picture", async ({ pag
     const histogram = [...(await counts)];
     const color = engine.colorAt(94, 224)!.map((value) => value * 255) as [number, number, number];
     const outside = engine.colorAt(-5, 10);
+    // Counts that arrive after the photo was closed belong to nothing on screen.
+    let late = 0;
+    engine.onHistogram = () => late++;
+    await harness.lookAtScreen();
+    engine.close();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    await engine.show({ id: "a", file, seed: 1 });
     await harness.lookAtScreen();
 
-    return { before, after: at(), color, outside, histogram };
+    return { before, after: at(), color, outside, histogram, late };
   }, CORNERS);
   expect(distance(result.color, [50, 80, 200])).toBeLessThan(4);
   expect(result.outside).toBeUndefined();
+  expect(result.late).toBe(0);
   expect(Math.max(...result.before) - Math.min(...result.before)).toBeLessThan(25);
   expect(distance(result.after, result.before)).toBeLessThan(1);
   // Two of four areas have 200 in red, which is in group 50. Each channel counts every pixel once.

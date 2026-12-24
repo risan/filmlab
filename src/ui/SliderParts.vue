@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onDeactivated, ref } from "vue";
+import { computed, onDeactivated, ref, useTemplateRef } from "vue";
 import { isChanged, type Control, type ControlGroup } from "../controls";
 import { mixColorOf } from "../engine/edit";
 import { notify, settings } from "../store";
@@ -14,6 +14,7 @@ const { group } = defineProps<{
 /** Eight colours speak for themselves, and have no room for words. */
 const hasNames = group.parts.length <= 3;
 const chosen = ref(group.parts[0]!.name);
+const picker = useTemplateRef<HTMLButtonElement>("picker");
 const shown = computed(() =>
   group.controls.filter(({ part }) => part === undefined || part === chosen.value),
 );
@@ -25,6 +26,7 @@ function pick(): void {
     ? undefined
     : (rgb) => {
         const name = mixColorOf(rgb);
+        picker.value?.focus();
 
         if (name) {
           chosen.value = name;
@@ -58,6 +60,7 @@ onDeactivated(() => {
   </div>
   <button
     v-if="group.tool === 'mixer'"
+    ref="picker"
     type="button"
     class="button"
     :class="{ primary: picking }"

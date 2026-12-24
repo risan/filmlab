@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {
   computed,
+  nextTick,
   onBeforeUnmount,
   onMounted,
   reactive,
@@ -15,7 +16,15 @@ import { UnsupportedError } from "../engine/gl/context";
 import { filmCard } from "../films";
 import { active, dragging, notify, photos, settings } from "../store";
 import CropBox from "./CropBox.vue";
-import { engine, engineError, photoSize, picking, setEngine } from "./engine-host";
+import {
+  engine,
+  engineError,
+  histogram,
+  photoSize,
+  picking,
+  restored,
+  setEngine,
+} from "./engine-host";
 import AppIcon from "./kit/AppIcon.vue";
 import type { IconName } from "./kit/icons";
 import { advice, isOutdated } from "./problems";
@@ -90,6 +99,9 @@ onMounted(() => {
     };
     created.onLook = (next) => {
       look.value = next;
+    };
+    created.onRestore = () => {
+      restored.value++;
     };
     created.onError = (error) => {
       console.error(error);
@@ -191,6 +203,8 @@ watch(
     fit();
     failed.value = "";
     layout.value = undefined;
+    photoSize.value = undefined;
+    histogram.value = undefined;
 
     if (!engine.value) {
       return;
@@ -308,13 +322,34 @@ function wheel(event: WheelEvent): void {
   }
 }
 
-/** Gives the colour under the pointer to whoever asked for it. */
-function pick(event: PointerEvent): void {
-  const { left, top } = area.value!.getBoundingClientRect();
-  const color = engine.value?.colorAt(
-    (event.clientX - left) * density.value,
-    (event.clientY - top) * density.value,
-  );
+/** For keys: where the colour would be picked, from 0 to 1 across the visible picture. */
+const sampler = useTemplateRef<HTMLButtonElement>("sampler");
+const sample = reactive({ x: 0.5, y: 0.5 });
+const SAMPLE_STEP = 0.02;
+
+watch(
+  () => picking.value !== undefined,
+  async (on) => {
+    if (on) {
+      await nextTick();
+      sampler.value?.focus();
+    }
+  },
+);
+
+function moveSample(x: number, y: number): void {
+  sample.x = Math.min(0.99, Math.max(0.01, sample.x + x * SAMPLE_STEP));
+  sample.y = Math.min(0.99, Math.max(0.01, sample.y + y * SAMPLE_STEP));
+}
+
+function pickSample(): void {
+  const { left, top, width, height } = layout.value!;
+  pick(left + sample.x * width, top + sample.y * height);
+}
+
+/** Gives the colour at a place on the canvas to whoever asked for it. */
+function pick(x: number, y: number): void {
+  const color = engine.value?.colorAt(x, y);
 
   if (color) {
     const give = picking.value!;
@@ -325,7 +360,8 @@ function pick(event: PointerEvent): void {
 
 function press(event: PointerEvent): void {
   if (picking.value) {
-    pick(event);
+    const { left, top } = area.value!.getBoundingClientRect();
+    pick((event.clientX - left) * density.value, (event.clientY - top) * density.value);
 
     return;
   }
@@ -450,8 +486,21 @@ defineExpose({ hold, toggleZoom });
       ></canvas>
 
       <div v-if="frame && active && !failed" class="frame" :style="frame">
-        <CropBox v-if="cropping" />
-        <template v-else-if="compare === 'slider' && !holding">
+        <CropBox v-if="cropping" :key="active.id" />
+        <button
+          v-if="picking"
+          ref="sampler"
+          type="button"
+          class="sampler"
+          aria-label="Place to pick a colour. The arrow keys move it, Enter picks."
+          :style="{ left: `${sample.x * 100}%`, top: `${sample.y * 100}%` }"
+          @keydown.left.prevent="moveSample(-1, 0)"
+          @keydown.right.prevent="moveSample(1, 0)"
+          @keydown.up.prevent="moveSample(0, -1)"
+          @keydown.down.prevent="moveSample(0, 1)"
+          @click="pickSample"
+        ></button>
+        <template v-if="compare === 'slider' && !holding && !cropping">
           <span v-if="split > 0.2" class="tag left">Original</span>
           <span v-if="split < 0.8" class="tag right">{{ shownFilm }}</span>
           <div
@@ -580,6 +629,21 @@ defineExpose({ hold, toggleZoom });
 
 .area.picking {
   cursor: crosshair;
+}
+
+/* Only for people who use the keyboard. A mouse has its own pointer. */
+.sampler {
+  position: absolute;
+  width: var(--space-6);
+  height: var(--space-6);
+  border: 2px solid var(--on-photo);
+  border-radius: var(--radius-round);
+  box-shadow: var(--photo-shadow);
+  transform: translate(-50%, -50%);
+}
+
+.sampler:not(:focus-visible) {
+  opacity: 0;
 }
 
 canvas {

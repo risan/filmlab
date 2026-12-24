@@ -52,9 +52,9 @@ export const FILM: Control[] = [
   { key: "grain", label: "Grain", unit: "%" },
 ];
 
-/** A clear colour with this hue in degrees. OkLCh keeps all of them equally light. */
-const color = (hue: number, lightness = 0.72, chroma = 0.14) =>
-  `oklch(${lightness} ${chroma} ${(hue + 360) % 360})`;
+/** A colour with this hue in degrees. The stylesheet says how light and how strong each kind is. */
+const color = (hue: number, kind: "clear" | "gray" | "deep" | "pale" = "clear") =>
+  `oklch(var(--hue-${kind}) ${(hue + 360) % 360})`;
 const RAINBOW = Array.from({ length: 13 }, (_, i) => color(i * 30)).join(", ");
 
 export const EDIT: ControlGroup[] = [
@@ -110,13 +110,13 @@ export const EDIT: ControlGroup[] = [
           key: `mix${part}Saturation`,
           part,
           label: `${part} saturation`,
-          colors: `${color(hue, 0.72, 0)}, ${color(hue)}`,
+          colors: `${color(hue, "gray")}, ${color(hue)}`,
         },
         {
           key: `mix${part}Lightness`,
           part,
           label: `${part} lightness`,
-          colors: `${color(hue, 0.4, 0.1)}, ${color(hue)}, ${color(hue, 0.9, 0.06)}`,
+          colors: `${color(hue, "deep")}, ${color(hue)}, ${color(hue, "pale")}`,
         },
       ];
     }),
@@ -125,9 +125,9 @@ export const EDIT: ControlGroup[] = [
     title: "Colour grading",
     about: "Gives dark, middle and bright tones a tint of their own. Choose an amount, then a hue.",
     parts: [
-      { name: "Shadows", color: color(0, 0.35, 0) },
-      { name: "Midtones", color: color(0, 0.62, 0) },
-      { name: "Highlights", color: color(0, 0.92, 0) },
+      { name: "Shadows", color: "var(--tone-shadows)" },
+      { name: "Midtones", color: "var(--tone-midtones)" },
+      { name: "Highlights", color: "var(--tone-highlights)" },
     ],
     controls: [
       ...TONES.flatMap((part): Control[] => [

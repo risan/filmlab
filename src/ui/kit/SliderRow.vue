@@ -10,11 +10,6 @@ function drag(value: number): void {
   dragging.value = true;
   change({ [control.key]: value }, control.key);
 }
-
-function finish(): void {
-  dragging.value = false;
-  endGesture();
-}
 </script>
 
 <template>
@@ -28,6 +23,6 @@ function finish(): void {
     :colors="control.colors"
     @drag="drag"
     @set="change({ [control.key]: $event })"
-    @finish="finish"
+    @finish="endGesture"
   />
 </template>

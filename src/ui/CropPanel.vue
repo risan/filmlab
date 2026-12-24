@@ -29,11 +29,8 @@ function fitShape(): void {
 }
 
 function choose(next: Shape): void {
-  if (photoSize.value) {
-    const { width, height } = turnedSize(crop.value, photoSize.value);
-    tall.value = height > width;
-  }
-
+  const { width, height } = turnedSize(crop.value, photoSize.value!);
+  tall.value = height > width;
   shape.value = next;
   fitShape();
 }
@@ -60,11 +57,6 @@ function straighten(angle: number): void {
   setCrop({ ...crop.value, angle }, "angle");
 }
 
-function finish(): void {
-  dragging.value = false;
-  endGesture();
-}
-
 function reset(): void {
   shape.value = SHAPES[0];
   setCrop({ ...WHOLE });
@@ -74,7 +66,7 @@ function reset(): void {
 <template>
   <h2>Crop</h2>
   <p class="intro">Only for the open photo. You can change it again at any time.</p>
-  <template v-if="active">
+  <fieldset v-if="active" :disabled="!photoSize">
     <div class="turns">
       <button type="button" class="button" aria-label="Turn left" @click="turn(3)">
         <AppIcon name="turnLeft" />Left
@@ -94,7 +86,7 @@ function reset(): void {
       unit="°"
       @drag="straighten"
       @set="setCrop({ ...crop, angle: $event })"
-      @finish="finish"
+      @finish="endGesture"
     />
     <section>
       <h3>Shape</h3>
@@ -124,13 +116,20 @@ function reset(): void {
     <button type="button" class="link" :disabled="isWhole" @click="reset">
       <AppIcon name="reset" />Reset crop
     </button>
-  </template>
+  </fieldset>
 </template>
 
 <style scoped>
 .intro {
   margin-top: var(--space-half);
   color: var(--muted);
+}
+
+fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
 }
 
 .turns {

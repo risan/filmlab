@@ -419,6 +419,8 @@ export class Pipeline {
     const grain = ((settings.grain / 100) * sharpening) / pixel;
     // Fine grain stays at every position of the slider: the blotches take at most two thirds.
     const ownShare = settings.grainColor / (settings.grainColor + 50);
+    // Making a texture takes the place of one that is in use, so this comes before all others.
+    const curves = this.curveTexture(settings);
     context.attach([output]);
     gl.viewport(0, 0, view.width, view.height);
     const program = programs.finish.use();
@@ -442,18 +444,24 @@ export class Pipeline {
       .float("uStrength", settings.strength / 100)
       .int("uMono", film.mono ? 1 : 0)
       .float("uDither", this.outputFormat === "byte" ? 1 : 0);
-    this.setEdits(program, shot, settings, view);
+    this.setEdits(program, curves, shot, settings, view);
     program.draw();
   }
 
   /** What is not in use is switched off, so a picture without edits stays exactly as it was. */
-  private setEdits(program: Program, shot: Shot, settings: Settings, view: View): void {
+  private setEdits(
+    program: Program,
+    curves: WebGLTexture | undefined,
+    shot: Shot,
+    settings: Settings,
+    view: View,
+  ): void {
     program
       .texture("uOverview", shot.overview.texture)
       .matrix("uOverviewMap", textureMap(shot.overview, shot.framing, view))
       .float("uClarity", settings.clarity / 100)
       .int("uUseCurves", usesCurves(settings) ? 1 : 0)
-      .texture("uEditCurves", this.curveTexture(settings) ?? shot.overview.texture)
+      .texture("uEditCurves", curves ?? shot.overview.texture)
       .int("uUseMixer", usesMixer(settings) ? 1 : 0)
       .vectors("uMixer", mixerValues(settings))
       .float("uVibrance", settings.vibrance / 100)

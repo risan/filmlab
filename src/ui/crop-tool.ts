@@ -34,6 +34,29 @@ export const ratio = computed(() => {
   return undefined;
 });
 
+/** Whether the crop has the chosen shape. */
+function fits(): boolean {
+  if (!ratio.value || !photoSize.value) {
+    return true;
+  }
+
+  const { width, height } = turnedSize(crop.value, photoSize.value);
+  const actual = (crop.value.width * width) / (crop.value.height * height);
+
+  return Math.abs(actual / ratio.value - 1) < 0.01;
+}
+
+// Undo can bring back a crop that has another shape, or lies on its side.
+watch(crop, () => {
+  if (!fits()) {
+    tall.value = !tall.value;
+
+    if (!fits()) {
+      shape.value = SHAPES[0];
+    }
+  }
+});
+
 // Another photo has a crop of its own, which may have any shape.
 watch(activeId, () => {
   shape.value = SHAPES[0];

@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, toRaw, useTemplateRef, watch } from "vue";
 import { framing, WHOLE } from "../engine/crop";
 import { dragging, settingsOf, type PhotoItem } from "../store";
-import { clearSmall, drawSmall } from "./engine-host";
+import { clearSmall, drawSmall, restored } from "./engine-host";
 
 const { photo } = defineProps<{ photo: PhotoItem }>();
 const canvas = useTemplateRef<HTMLCanvasElement>("canvas");
@@ -16,7 +16,7 @@ let observer: IntersectionObserver | undefined;
 
 /** Shows the photo with its current look. Waits until a slider is let go. */
 watch(
-  [look, () => photo.thumbnail, visible, dragging],
+  [look, () => photo.thumbnail, visible, dragging, restored],
   async () => {
     const mine = ++turn;
     const target = canvas.value;

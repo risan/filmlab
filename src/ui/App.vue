@@ -6,6 +6,7 @@ import {
   ref,
   shallowRef,
   useTemplateRef,
+  watch,
   type Component,
 } from "vue";
 import { DEFAULTS, type Settings } from "../engine/settings";
@@ -19,6 +20,7 @@ import {
   canUndo,
   change,
   clearMessage,
+  endGesture,
   followStorage,
   message,
   messageAction,
@@ -62,6 +64,9 @@ const onlySamples = computed(
   () => photos.value.length > 0 && photos.value.every((photo) => photo.sample),
 );
 const sliders = (Object.keys(DEFAULTS) as (keyof Settings)[]).filter((key) => key !== "film");
+
+// Something that was being dragged there is gone now, and cannot say that it was let go.
+watch([tab, panelOpen], endGesture);
 
 function openTab(item: (typeof TABS)[number]): void {
   tab.value = item;

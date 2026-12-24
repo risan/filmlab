@@ -77,13 +77,15 @@ describe("the picture that a crop makes", () => {
   });
 
   it("asks for enough pixels of the photo, for any shape and angle", () => {
-    expect(sourceLimit(WHOLE, 1080)).toBe(1080);
+    expect(sourceLimit(WHOLE, 1080, PHOTO)).toBe(1080);
+    // Only the height is cut, and the width decides.
+    expect(sourceLimit(crop({ height: 0.1 }), 1080, PHOTO)).toBe(1080);
 
     for (const value of [part, crop({ angle: 20 }), crop({ ...part, angle: -45, turns: 3 })]) {
       for (const photo of [PHOTO, { width: 3000, height: 4000 }, { width: 9000, height: 3000 }]) {
         const { width, height } = framing(value, photo);
         const share = Math.max(width, height) / Math.max(photo.width, photo.height);
-        expect(sourceLimit(value, 1080) * share).toBeGreaterThan(1079);
+        expect(sourceLimit(value, 1080, photo) * share).toBeCloseTo(1080, 6);
       }
     }
   });
@@ -135,6 +137,26 @@ describe("changing a crop", () => {
       height: MIN_CROP,
     });
     expect(moved(part, 5, -5)).toMatchObject({ x: 0.5, y: 0, width: 0.5, height: 0.3 });
+  });
+
+  it("changes size with a single key at every corner, also with a chosen shape", () => {
+    const start = crop({ x: 0.3, y: 0.3, width: 0.3, height: 0.4 });
+    const shape = PHOTO.height / PHOTO.width;
+
+    for (const x of [-1, 1] as const) {
+      for (const y of [-1, 1] as const) {
+        const corner = {
+          x: start.x + (x > 0 ? start.width : 0),
+          y: start.y + (y > 0 ? start.height : 0),
+        };
+        const width = (dx: number, dy: number) =>
+          resized(start, [x, y], { x: corner.x + dx * x, y: corner.y + dy * y }, shape).width;
+        expect(width(0.01, 0)).toBeGreaterThan(start.width);
+        expect(width(0, 0.01)).toBeGreaterThan(start.width);
+        expect(width(-0.01, 0)).toBeLessThan(start.width);
+        expect(width(0, -0.01)).toBeLessThan(start.width);
+      }
+    }
   });
 
   it("keeps a chosen shape at every grip", () => {

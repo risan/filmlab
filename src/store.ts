@@ -25,9 +25,15 @@ export interface PhotoItem {
   crop?: Crop;
 }
 
-const LOOK_KEY = "filmlab.look2";
+/**
+ * Each version of the settings has its own place. An older version of this site can still be open in another tab, and
+ * would write everything back without the settings that it does not know.
+ */
+const LOOK_KEY = "filmlab.look3";
+const SECOND_LOOK_KEY = "filmlab.look2";
 const FIRST_LOOK_KEY = "filmlab.look";
-const PRESETS_KEY = "filmlab.presets";
+const PRESETS_KEY = "filmlab.presets3";
+const OLD_PRESETS_KEY = "filmlab.presets";
 const PANEL_KEY = "filmlab.panel";
 const HISTORY_LIMIT = 100;
 
@@ -54,7 +60,7 @@ function writeStorage(key: string, value: string): boolean {
 function savedLook(): Settings {
   const read = (text: string | null) =>
     sanitizeSettings(JSON.parse(text ?? "null"), FILM_IDS, PAPER_IDS);
-  const saved = readStorage(LOOK_KEY);
+  const saved = readStorage(LOOK_KEY) ?? readStorage(SECOND_LOOK_KEY);
 
   try {
     return saved ? read(saved) : fromFirstVersion(read(readStorage(FIRST_LOOK_KEY)));
@@ -64,7 +70,7 @@ function savedLook(): Settings {
 }
 
 function savedPresets(): Preset[] {
-  const saved = readStorage(PRESETS_KEY);
+  const saved = readStorage(PRESETS_KEY) ?? readStorage(OLD_PRESETS_KEY);
 
   try {
     return saved ? parsePresets(saved) : [];
@@ -126,7 +132,17 @@ const past = ref<Step[]>([]);
 const future = ref<Step[]>([]);
 export const canUndo = computed(() => past.value.length > 0);
 export const canRedo = computed(() => future.value.length > 0);
+/** The gesture that is going on, and what it changes. */
 let openChange: string | undefined;
+
+/** Says whether a change starts a new step. One gesture can go on after another photo was opened. */
+function startsStep(gesture: string | undefined, target: string): boolean {
+  const wanted = gesture && `${gesture}/${target}`;
+  const isNew = !wanted || wanted !== openChange;
+  openChange = wanted;
+
+  return isNew;
+}
 
 function remember(step: Step): void {
   future.value = [];
@@ -145,14 +161,12 @@ export function change(values: Partial<Settings>, gesture?: string): void {
     return;
   }
 
-  if (!gesture || gesture !== openChange) {
-    remember({
-      photoId: active.value?.own ? active.value.id : undefined,
-      settings: { ...toRaw(current) },
-    });
+  const photoId = active.value?.own ? active.value.id : undefined;
+
+  if (startsStep(gesture, photoId ?? "shared")) {
+    remember({ photoId, settings: { ...toRaw(current) } });
   }
 
-  openChange = gesture;
   Object.assign(current, values);
 }
 
@@ -165,17 +179,20 @@ export function setCrop(crop: Crop, gesture?: string): void {
     return;
   }
 
-  if (!gesture || gesture !== openChange) {
+  if (startsStep(gesture, photo.id)) {
     remember({ photoId: photo.id, crop: { ...toRaw(current) } });
   }
 
-  openChange = gesture;
   photo.crop = crop;
 }
 
 export function endGesture(): void {
+  dragging.value = false;
   openChange = undefined;
 }
+
+// Whoever still drags something meant the photo before.
+watch(activeId, endGesture, { flush: "sync" });
 
 /** Takes the last step of one list back, and puts the way back to now on the other list. */
 function travel(from: Step[], to: Step[]): void {

@@ -64,6 +64,15 @@
   --track-tint: #3f9e5a, #8f8f8f, #c8559f;
   --track-saturation: #8f8f8f, #a0826e, #e0522a;
 
+  /* Lightness and strength in OkLCh, where every hue looks equally light. The hues are those of the colour mixer. */
+  --hue-clear: 0.72 0.14;
+  --hue-gray: 0.72 0;
+  --hue-deep: 0.4 0.1;
+  --hue-pale: 0.9 0.06;
+  --tone-shadows: #3b3b3b;
+  --tone-midtones: #868686;
+  --tone-highlights: #e5e5e5;
+
   --layer-red: #c8372d;
   --layer-green: #1a8754;
   --layer-blue: #2f62c9;

@@ -122,16 +122,12 @@ export function photoArea(
   };
 }
 
-/** The longest side a photo needs for a picture with a long side of `longSide`, whatever shape the photo has. */
-export function sourceLimit(crop: Crop, longSide: number): number {
-  const isWhole = crop.width === 1 && crop.height === 1 && crop.angle === 0;
-
-  // No camera makes photos that are longer than this. For one that is, a small export gets a little softer.
-  return isWhole
-    ? longSide
-    : (longSide * enlargement(crop.angle, { width: 4, height: 1 })) /
-        Math.min(crop.width, crop.height);
-}
+/**
+ * The long side a photo needs for a picture with a long side of `longSide`. Then one pixel of the picture is one pixel
+ * of the photo, which takes the least memory, and lets tiles join without a trace.
+ */
+export const sourceLimit = (crop: Crop, longSide: number, photo: Size): number =>
+  longSide / framing(crop, photo).reach;
 
 /** Turns the picture as it is seen by a quarter, clockwise. The crop keeps the same part of the photo. */
 export function turned(crop: Crop): Crop {
@@ -186,15 +182,18 @@ export function resized(
   const fixedY = vertical < 0 ? crop.y + crop.height : crop.y;
   const roomX = horizontal < 0 ? fixedX : 1 - fixedX;
   const roomY = vertical < 0 ? fixedY : 1 - fixedY;
-  const limit = (value: number, room: number) => Math.min(room, Math.max(MIN_CROP, value));
-  let width = horizontal ? limit((to.x - fixedX) * horizontal, roomX) : crop.width;
-  let height = vertical ? limit((to.y - fixedY) * vertical, roomY) : crop.height;
+  let width = horizontal ? (to.x - fixedX) * horizontal : crop.width;
+  let height = vertical ? (to.y - fixedY) * vertical : crop.height;
 
   if (shape) {
-    // Follows the side that was pulled further, then shrinks until both fit.
-    width = horizontal && (!vertical || width / shape > height) ? width : height * shape;
+    // A corner follows both directions, each by half.
+    const wide = vertical ? height * shape : width;
+    width = horizontal ? (width + wide) / 2 : wide;
     width = Math.min(roomX, roomY * shape, Math.max(width, MIN_CROP, MIN_CROP * shape));
     height = width / shape;
+  } else {
+    width = Math.min(roomX, Math.max(MIN_CROP, width));
+    height = Math.min(roomY, Math.max(MIN_CROP, height));
   }
 
   return {

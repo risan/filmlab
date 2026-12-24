@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, useTemplateRef } from "vue";
+import { computed, onBeforeUnmount, useTemplateRef } from "vue";
 import { moved, resized, turnedSize, type Crop, type Grip } from "../engine/crop";
 import { dragging, endGesture, setCrop } from "../store";
 import { crop, ratio } from "./crop-tool";
@@ -27,6 +27,23 @@ const box = computed(() => ({
   width: percent(crop.value.width),
   height: percent(crop.value.height),
 }));
+/**
+ * Where a grip can be touched along one side: half a finger outside of the box, and at most a quarter of the box inside.
+ * The middle always stays free for moving.
+ */
+function reach(side: -1 | 0 | 1, start: string, end: string, size: string): Record<string, string> {
+  const inside = "min(var(--control) / 2, 25%)";
+
+  if (side === 0) {
+    return { [start]: `calc(50% - ${inside})`, [size]: "min(var(--control), 50%)" };
+  }
+
+  return {
+    [side < 0 ? start : end]: "calc(var(--control) / -2)",
+    [size]: `calc(var(--control) / 2 + ${inside})`,
+  };
+}
+
 /** The shape to keep, in shares of the photo. */
 const shares = computed(() => {
   if (!ratio.value || !photoSize.value) {
@@ -72,10 +89,15 @@ function drag(event: PointerEvent): void {
 function finish(event: PointerEvent): void {
   if (start?.id === event.pointerId) {
     start = undefined;
-    dragging.value = false;
     endGesture();
   }
 }
+
+onBeforeUnmount(() => {
+  if (start) {
+    endGesture();
+  }
+});
 
 function nudge(event: KeyboardEvent, grip?: Grip): void {
   const steps: Record<string, [number, number]> = {
@@ -97,6 +119,7 @@ function nudge(event: KeyboardEvent, grip?: Grip): void {
   <div
     ref="whole"
     class="whole"
+    @pointerdown="press($event)"
     @pointermove="drag"
     @pointerup="finish"
     @pointercancel="finish"
@@ -117,13 +140,16 @@ function nudge(event: KeyboardEvent, grip?: Grip): void {
         :key="name"
         type="button"
         class="grip"
-        :class="{ edge: !grip[0] || !grip[1], beside: !grip[1] }"
+        :class="{
+          left: grip[0] < 0,
+          right: grip[0] > 0,
+          top: grip[1] < 0,
+          bottom: grip[1] > 0,
+        }"
         :aria-label="name"
         :style="{
-          '--x': grip[0],
-          '--y': grip[1],
-          left: percent((grip[0] + 1) / 2),
-          top: percent((grip[1] + 1) / 2),
+          ...reach(grip[0], 'left', 'right', 'width'),
+          ...reach(grip[1], 'top', 'bottom', 'height'),
           cursor: !grip[0]
             ? 'ns-resize'
             : !grip[1]
@@ -140,9 +166,11 @@ function nudge(event: KeyboardEvent, grip?: Grip): void {
 </template>
 
 <style scoped>
+/* What is cut off can be dragged too. On a small crop, a finger would only find the grips. */
 .whole {
   position: absolute;
   inset: 0;
+  cursor: move;
   pointer-events: auto;
   touch-action: none;
 }
@@ -162,33 +190,59 @@ function nudge(event: KeyboardEvent, grip?: Grip): void {
 
 .grip {
   position: absolute;
-  width: var(--control);
-  height: var(--control);
   touch-action: none;
-  transform: translate(-50%, -50%);
 }
 
+/* The mark lies inside of the box, because at the edge of the photo there may be no room outside. */
 .grip::after {
   position: absolute;
   inset: 0;
-  width: 12px;
-  height: 12px;
+  width: 24px;
+  height: 24px;
+  max-width: 100%;
+  max-height: 100%;
   margin: auto;
   border-radius: var(--space-half);
   background: var(--on-photo);
   box-shadow: var(--photo-shadow);
   content: "";
-  /* On the inside, because at the edge of the photo there may be no room outside. */
-  transform: translate(calc(var(--x) * -6px), calc(var(--y) * -6px));
 }
 
-.grip.edge::after {
-  width: 24px;
+.left::after {
+  right: auto;
+  left: calc(var(--control) / 2);
+}
+
+.right::after {
+  right: calc(var(--control) / 2);
+  left: auto;
+}
+
+.top::after {
+  top: calc(var(--control) / 2);
+  bottom: auto;
+}
+
+.bottom::after {
+  top: auto;
+  bottom: calc(var(--control) / 2);
+}
+
+.left::after,
+.right::after {
+  width: 4px;
+}
+
+.top::after,
+.bottom::after {
   height: 4px;
 }
 
-.grip.beside::after {
-  width: 4px;
-  height: 24px;
+.left.top::after,
+.left.bottom::after,
+.right.top::after,
+.right.bottom::after {
+  width: 12px;
+  height: 12px;
 }
 </style>
