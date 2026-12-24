@@ -383,15 +383,19 @@ test("a message of the server is shown to those who have nothing stored", async 
 });
 
 for (const name of ["open", "match", "put"] as const) {
-  test(`the site works when the storage fails to ${name}`, async ({ page, context, site }) => {
+  test(`the site works when the storage fails to ${name}`, async ({
+    page,
+    context,
+    site,
+    browserName,
+  }) => {
+    test.skip(browserName !== "chromium", "Playwright only reaches the worker of Chromium");
     await visit(page, site);
-
-    for (const worker of context.serviceWorkers()) {
-      await worker.evaluate((method) => {
-        const owner: object = method === "open" ? CacheStorage.prototype : Cache.prototype;
-        Object.assign(owner, { [method]: () => Promise.reject(new Error("Full")) });
-      }, name);
-    }
+    const [worker] = context.serviceWorkers();
+    await worker!.evaluate((method) => {
+      const owner: object = method === "open" ? CacheStorage.prototype : Cache.prototype;
+      Object.assign(owner, { [method]: () => Promise.reject(new Error("Full")) });
+    }, name);
 
     await page.reload();
     await waitForPhoto(page);

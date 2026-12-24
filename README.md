@@ -102,10 +102,10 @@ no Astro either: this is one page, and `index.html` holds the text that search e
 
 ## Without internet
 
-`build/offline.ts` writes a service worker, `src/service-worker.js`, into the built site. The first visit stores what the
-app needs to open, and every film that somebody looks at. The second visit, or the installed app, stores the rest: about
-6 MB, unless the browser is set to save data. With internet, the page always comes from the server, so a new version is
-there at once.
+A service worker, `public/sw.js`, stores what the app needs. The first visit stores what it takes to open, and every film
+that somebody looks at. The second visit, or the installed app, stores the rest: about 6 MB, unless the browser is set to
+save data. `build/offline.ts` writes the names of all files into the page, so the worker is the same for every version.
+With internet, the page always comes from the server, so a new version is there at once.
 
 ## How it works
 
