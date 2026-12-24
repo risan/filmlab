@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import { addExif, readExif } from "../../src/io/exif";
-import { addPhotos, colorAt, difference, fixture, openApp } from "./app-page";
+import { addPhotos, colorAt, difference, fixture, openApp, openTab } from "./app-page";
 
 const slider = (page: Page, name: string) => page.getByRole("slider", { name, exact: true });
 
@@ -97,11 +97,17 @@ test("finds films by kind, and follows the film when it changes", async ({ page 
       return Math.max(...color) - Math.min(...color);
     })
     .toBeLessThan(3);
+  await openTab(page, "Edit");
+  await expect(page.getByRole("slider", { name: "Contrast" })).toBeVisible();
   await expect(page.getByRole("slider", { name: "Saturation" })).toBeHidden();
+  await openTab(page, "Film");
   // Portra is not a black and white film, so the list moves on to its own kind.
   await page.getByRole("button", { name: "Undo" }).click();
   await expect(kind("Colour negative")).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator(".film[aria-pressed=true]")).toContainText("Portra 400");
+  // Longer lists are sorted by maker.
+  await expect(page.locator(".maker").first()).toHaveText("Kodak");
+  await openTab(page, "Edit");
   await expect(page.getByRole("slider", { name: "Saturation" })).toBeVisible();
 });
 
@@ -153,9 +159,65 @@ test("compares by slider, side by side, and by holding a button", async ({ page 
     .toBeGreaterThan(12);
 });
 
+test("pressing the photo shows the original, and still moves and zooms it", async ({ page }) => {
+  await openApp(page);
+  await addPhotos(page, "rotated.jpg");
+  await page.getByRole("button", { name: "Result only" }).click();
+  await setSlider(page, "Grain", "0");
+  const area = page.locator(".area");
+  const box = (await area.boundingBox())!;
+  const at = (x: number, y: number) => [box.x + box.width * x, box.y + box.height * y] as const;
+  const original = page.getByText("Original", { exact: true });
+  const fromOriginal = async () => difference(await colorAt(page, 0.3, 0.3), [200, 60, 50]);
+  await expect.poll(fromOriginal).toBeGreaterThan(12);
+  await page.mouse.move(...at(0.3, 0.6));
+  await page.mouse.down();
+  await expect.poll(fromOriginal).toBeLessThan(6);
+  await page.mouse.up();
+  await expect.poll(fromOriginal).toBeGreaterThan(12);
+
+  // The same at full size, where a drag still moves the photo.
+  await page.mouse.dblclick(...at(0.3, 0.3));
+  await expect(area).toHaveClass(/zoomed/);
+  await page.mouse.down();
+  await expect.poll(fromOriginal).toBeLessThan(6);
+  await page.mouse.up();
+  const before = await colorAt(page, 0.3, 0.3);
+  await page.mouse.move(...at(0.9, 0.9));
+  await page.mouse.down();
+  await page.mouse.move(...at(0.05, 0.05), { steps: 5 });
+  await expect(original).toBeHidden();
+  await expect
+    .poll(async () => difference(await colorAt(page, 0.3, 0.3), before))
+    .toBeGreaterThan(20);
+  await page.mouse.up();
+  await page.mouse.dblclick(...at(0.5, 0.5));
+  await expect(area).not.toHaveClass(/zoomed/);
+
+  // The key works too. Each way to look at the original only ends itself.
+  await page.keyboard.down("o");
+  await expect.poll(fromOriginal).toBeLessThan(6);
+  await page.mouse.click(...at(0.5, 0.5));
+  await expect(original).toBeVisible();
+  await page.keyboard.down("Control");
+  await page.keyboard.up("o");
+  await page.keyboard.up("Control");
+  await expect(original).toBeHidden();
+  await expect.poll(fromOriginal).toBeGreaterThan(12);
+  await page.getByRole("button", { name: "Hold for original" }).click();
+  await page.mouse.move(...at(0.5, 0.5));
+  await page.mouse.down();
+  await expect(original).toBeVisible();
+  // In another window, nobody hears that the button is up again.
+  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+  await expect(original).toBeHidden();
+  await page.mouse.up();
+});
+
 test("sliders change the picture, undo and reset bring it back", async ({ page }) => {
   await openApp(page);
   const undo = page.getByRole("button", { name: "Undo" });
+  await openTab(page, "Edit");
   // A whole drag is one step, and an emptied field is none.
   const contrast = slider(page, "Contrast");
   await contrast.scrollIntoViewIfNeeded();
@@ -165,8 +227,17 @@ test("sliders change the picture, undo and reset bring it back", async ({ page }
   await page.mouse.move(box.x + box.width * 0.8, box.y + box.height / 2, { steps: 8 });
   await page.mouse.up();
   await expect(contrast).not.toHaveValue("0");
+  const moved = await contrast.inputValue();
   await undo.click();
   await expect(contrast).toHaveValue("0");
+  await page.getByRole("button", { name: "Redo" }).click();
+  await expect(contrast).toHaveValue(moved);
+  await page.keyboard.press("Control+z");
+  await expect(contrast).toHaveValue("0");
+  await page.keyboard.press("Control+Shift+z");
+  await expect(contrast).toHaveValue(moved);
+  await undo.click();
+  await openTab(page, "Film");
   const exact = page.getByRole("spinbutton", { name: "Strength, exact value" });
   await exact.fill("");
   await exact.press("Enter");
@@ -176,6 +247,7 @@ test("sliders change the picture, undo and reset bring it back", async ({ page }
   await page.getByRole("button", { name: "Result only" }).click();
   await setSlider(page, "Grain", "0");
   const before = await colorAt(page, 0.5, 0.75);
+  await openTab(page, "Edit");
   await setSlider(page, "Brightness", "1.5");
   await expect
     .poll(async () => (await colorAt(page, 0.5, 0.75))[1] - before[1])
@@ -184,6 +256,7 @@ test("sliders change the picture, undo and reset bring it back", async ({ page }
   await expect(slider(page, "Brightness")).toHaveValue("0");
   await expect.poll(async () => difference(await colorAt(page, 0.5, 0.75), before)).toBeLessThan(3);
   await page.getByRole("button", { name: "Reset all sliders" }).click();
+  await openTab(page, "Film");
   await expect(slider(page, "Grain")).toHaveValue("100");
 });
 
@@ -310,14 +383,20 @@ test("photos can be dropped and pasted, but not behind the save window", async (
 test("presets are saved, exported, imported and kept after a reload", async ({ page }) => {
   await openApp(page);
   await page.getByRole("button", { name: "Gold 200" }).click();
+  await openTab(page, "Edit");
   await setSlider(page, "Warmth", "25");
-  await page.getByRole("tab", { name: "Presets" }).click();
+  await openTab(page, "Presets");
   await page.getByLabel("Preset name").fill("Summer");
   await page.getByRole("button", { name: "Save preset" }).click();
   const { name, data } = await save(page, "Export file");
   expect(name).toBe("filmlab-presets.json");
+  const summer = page.getByRole("button", { name: /^Summer/ });
   await page.getByRole("button", { name: "Delete Summer" }).click();
-  await expect(page.getByRole("button", { name: "Summer" })).toBeHidden();
+  await expect(summer).toBeHidden();
+  await page.getByRole("button", { name: "Undo delete" }).click();
+  await expect(summer).toBeVisible();
+  await page.getByRole("button", { name: "Delete Summer" }).click();
+  await expect(summer).toBeHidden();
   await page
     .getByTestId("preset-file")
     .setInputFiles({ name, mimeType: "application/json", buffer: data });
@@ -326,8 +405,9 @@ test("presets are saved, exported, imported and kept after a reload", async ({ p
   await page.reload();
   await page.getByRole("tab", { name: "Presets" }).click();
   await page.getByRole("button", { name: /^Summer/ }).click();
-  await page.getByRole("tab", { name: "Look" }).click();
+  await openTab(page, "Film");
   await expect(page.getByRole("heading", { name: "Kodak Gold 200" })).toBeVisible();
+  await openTab(page, "Edit");
   await expect(slider(page, "Warmth")).toHaveValue("25");
   await page.getByRole("tab", { name: "Presets" }).click();
   await page
@@ -336,11 +416,11 @@ test("presets are saved, exported, imported and kept after a reload", async ({ p
   await expect(page.getByText("This is not a preset file.")).toBeVisible();
 });
 
-test("the pro panel changes the picture and shows the film's curves", async ({ page }) => {
+test("the darkroom changes the picture and shows the film's curves", async ({ page }) => {
   const watch = await openApp(page);
   await page.getByRole("button", { name: "Result only" }).click();
   const before = await colorAt(page, 0.5, 0.75);
-  await page.getByRole("tab", { name: "Pro" }).click();
+  await page.getByRole("tab", { name: "Darkroom" }).click();
   await page.getByText("Scan or print", { exact: true }).click();
   await setSlider(page, "Yellow filter", "30");
   await expect
@@ -353,6 +433,108 @@ test("the pro panel changes the picture and shows the film's curves", async ({ p
   await chart.hover();
   await expect(page.locator(".at").first()).toBeVisible();
   expect(watch.problems).toEqual([]);
+});
+
+test("the controls can be hidden, and stay hidden after a reload", async ({ page }) => {
+  await openApp(page);
+  const controls = page.getByRole("tab", { name: "Film" });
+  const toggle = page.getByRole("button", { name: "Controls" });
+  const width = async () => (await page.locator(".area").boundingBox())!.width;
+  const before = await width();
+  await toggle.click();
+  await expect(controls).toBeHidden();
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  expect(await width()).toBeGreaterThan(before + 300);
+  await page.reload();
+  await expect(page.getByRole("button", { name: /^Photo 1/ })).toBeVisible();
+  await expect(controls).toBeHidden();
+  await page.keyboard.press("h");
+  await expect(controls).toBeVisible();
+});
+
+test("undo works right after a choice from a list, and resets reach hidden sliders", async ({
+  page,
+}) => {
+  await openApp(page);
+  await openTab(page, "Darkroom");
+  const format = page.getByLabel("Film format");
+  const start = await format.inputValue();
+  await format.selectOption({ index: 0 });
+  await expect(format).not.toHaveValue(start);
+  await page.keyboard.press("Control+z");
+  await expect(format).toHaveValue(start);
+  await page.keyboard.press("Control+Shift+z");
+  await expect(format).not.toHaveValue(start);
+
+  // Black and white film is printed on paper, and only paper can be preflashed.
+  await openTab(page, "Film");
+  await page.getByRole("button", { name: "Black and white" }).click();
+  await page.getByRole("button", { name: "Kodak Tri-X 400" }).click();
+  await openTab(page, "Darkroom");
+  await page.getByText("Scan or print", { exact: true }).click();
+  await setSlider(page, "Preflash", "30");
+  await page.getByLabel("Scan or paper").selectOption("Lab scan");
+  await expect(slider(page, "Preflash")).toBeHidden();
+  await page.getByRole("button", { name: "Reset scan or print" }).click();
+  await expect(slider(page, "Preflash")).toHaveValue("0");
+  await expect(page.getByRole("button", { name: "Reset scan or print" })).toBeHidden();
+});
+
+test("keys work, but not while somebody types or a window is open", async ({ page }) => {
+  await openApp(page);
+  const current = page.locator(".roll [aria-current]");
+  await page.keyboard.press("ArrowRight");
+  await expect(current).toHaveAccessibleName(/^Photo 2/);
+  // A slider keeps its arrow keys, and so do the tabs.
+  await slider(page, "Grain").focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(slider(page, "Grain")).toHaveValue("105");
+  await page.getByRole("tab", { name: "Film" }).focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(page.getByRole("tab", { name: "Edit" })).toBeFocused();
+  await expect(current).toHaveAccessibleName(/^Photo 2/);
+  await openTab(page, "Presets");
+  await page.getByLabel("Preset name").pressSequentially("ohz?");
+  await expect(page.getByLabel("Preset name")).toHaveValue("ohz?");
+  await expect(page.getByRole("tab", { name: "Film" })).toBeVisible();
+  await expect(page.getByText("Original", { exact: true })).toBeVisible();
+  await page.getByRole("tab", { name: "Presets" }).focus();
+  await page.keyboard.press("?");
+  await expect(page.getByRole("dialog", { name: "Help" })).toBeVisible();
+  await page.keyboard.press("h");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("tab", { name: "Film" })).toBeVisible();
+  await page.keyboard.press("z");
+  await expect(page.locator(".area")).toHaveClass(/zoomed/);
+  await page.keyboard.press("Control+s");
+  await expect(page.getByRole("dialog", { name: "Save" })).toBeVisible();
+});
+
+test("search engines find the text without running the app", async ({ request }) => {
+  const html = await (await request.get("/")).text();
+  expect(html).toContain("<h1>Film Lab: free film simulation for your photos</h1>");
+  const data = JSON.parse(/<script type="application\/ld\+json">(.*?)<\/script>/s.exec(html)![1]!);
+  expect(data["@type"]).toBe("WebApplication");
+  const site = "https://filmlab.risanb.com";
+  expect(html).toContain(`<link rel="canonical" href="${site}/" />`);
+
+  for (const path of ["/share.jpg", "/apple-touch-icon.png", "/icon-192.png", "/icon-512.png"]) {
+    const type = (await request.get(path)).headers()["content-type"];
+    expect(type, path).toMatch(/^image\//);
+  }
+
+  const manifest = await (
+    await request.get(/rel="manifest" href="([^"]+)"/.exec(html)![1]!)
+  ).json();
+  expect(manifest).toMatchObject({ name: "Film Lab", start_url: "/", display: "standalone" });
+  expect(manifest.icons.length).toBeGreaterThan(1);
+
+  for (const { src, type } of manifest.icons) {
+    expect((await request.get(src)).headers()["content-type"], src).toContain(type);
+  }
+
+  expect(await (await request.get("/robots.txt")).text()).toContain(`${site}/sitemap.xml`);
+  expect(await (await request.get("/sitemap.xml")).text()).toContain(`<loc>${site}/</loc>`);
 });
 
 test("recovers when the graphics card resets", async ({ page }) => {
@@ -368,6 +550,7 @@ test("recovers when the graphics card resets", async ({ page }) => {
     extension.restoreContext();
   });
   await expect.poll(async () => difference(await colorAt(page, 0.3, 0.3), before)).toBeLessThan(3);
+  await openTab(page, "Edit");
   await setSlider(page, "Brightness", "1");
   await expect
     .poll(async () => difference(await colorAt(page, 0.3, 0.3), before))
@@ -434,7 +617,13 @@ test("a film that cannot be loaded says so and can be tried again", async ({ pag
   await expect(notice).toContainText("This film could not be loaded");
   // The picture still shows the film from before, and says so.
   await expect(page.getByRole("img", { name: "desert.jpg on Portra 400" })).toBeVisible();
+  await openTab(page, "Darkroom");
+  await page.getByText("Film data", { exact: true }).click();
+  const reload = page.getByRole("button", { name: "Load film data" });
+  await expect(reload).toBeVisible();
   await page.unroute("**/kodak_ektar_100.bin");
+  await reload.click();
+  await expect(page.getByRole("img", { name: /^Characteristic curves/ })).toBeVisible();
   await notice.getByRole("button", { name: "Try again" }).click();
   await expect(notice).toBeHidden();
   await expect(page.getByRole("img", { name: "desert.jpg on Ektar 100" })).toBeVisible();

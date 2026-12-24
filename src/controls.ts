@@ -1,5 +1,5 @@
 import { unusedControls } from "./engine/film-model";
-import type { NumericKey, Settings } from "./engine/settings";
+import { AUTO_PAPER, DEFAULTS, type NumericKey, type Settings } from "./engine/settings";
 
 /** How a slider is presented. Ranges and defaults live with the engine's settings. */
 export interface Control {
@@ -7,15 +7,22 @@ export interface Control {
   label: string;
   hint?: string;
   unit?: string;
+  /** CSS colours from left to right that show what the slider does. */
+  colors?: string;
 }
 
 export interface ControlGroup {
   title: string;
-  about: string;
+  about?: string;
   controls: Control[];
   /** Has the choice between a lab scan and photo papers. */
   paper?: boolean;
 }
+
+export const isChanged = (settings: Settings, keys: (keyof Settings)[]): boolean =>
+  keys.some((key) => settings[key] !== DEFAULTS[key]);
+
+export const keysOf = (controls: Control[]): NumericKey[] => controls.map(({ key }) => key);
 
 /** Controls that would do nothing for the current film are not shown. */
 export function shownControls(controls: Control[], settings: Settings): Control[] {
@@ -24,21 +31,36 @@ export function shownControls(controls: Control[], settings: Settings): Control[
   return controls.filter(({ key }) => !unused.has(key));
 }
 
-export const BASIC: Control[] = [
+/** Belongs to the choice of the film. */
+export const FILM: Control[] = [
   { key: "strength", label: "Strength", unit: "%" },
-  { key: "brightness", label: "Brightness" },
-  { key: "contrast", label: "Contrast" },
-  { key: "highlights", label: "Highlights" },
-  { key: "shadows", label: "Shadows" },
-  { key: "saturation", label: "Saturation" },
-  { key: "warmth", label: "Warmth" },
   { key: "grain", label: "Grain", unit: "%" },
 ];
 
-export const PRO: ControlGroup[] = [
+export const EDIT: ControlGroup[] = [
   {
-    title: "Photo",
-    about: "Prepares the phone photo before it reaches the film.",
+    title: "Light",
+    controls: [
+      { key: "brightness", label: "Brightness" },
+      { key: "contrast", label: "Contrast" },
+      { key: "highlights", label: "Highlights" },
+      { key: "shadows", label: "Shadows" },
+    ],
+  },
+  {
+    title: "Colour",
+    controls: [
+      { key: "warmth", label: "Warmth", colors: "var(--track-warmth)" },
+      { key: "tint", label: "Tint", colors: "var(--track-tint)" },
+      { key: "saturation", label: "Saturation", colors: "var(--track-saturation)" },
+    ],
+  },
+];
+
+export const DARKROOM: ControlGroup[] = [
+  {
+    title: "Light of the scene",
+    about: "Turns the finished phone photo back into the light that the film would have seen.",
     controls: [
       {
         key: "flatten",
@@ -46,7 +68,6 @@ export const PRO: ControlGroup[] = [
         unit: "%",
         hint: "Phones add contrast. Film needs the light of the real scene. Not used for RAW.",
       },
-      { key: "tint", label: "Tint", hint: "Left is greener, right is pinker." },
       {
         key: "lights",
         label: "Brighter lamps",
@@ -104,7 +125,7 @@ export const PRO: ControlGroup[] = [
   },
   {
     title: "Grain",
-    about: "The amount comes from each film's data sheet. Set it under Look.",
+    about: "The amount comes from each film's data sheet. Set it under Film.",
     controls: [
       { key: "grainSize", label: "Size", unit: "%" },
       {
@@ -148,3 +169,16 @@ export const PRO: ControlGroup[] = [
     ],
   },
 ];
+
+/**
+ * The values that bring a whole group back to its start. Also those of hidden controls: a reset can bring them back
+ * into view, for example when the usual paper returns.
+ */
+export function resetValues(title: string): Partial<Settings> {
+  const { controls, paper } = [...EDIT, ...DARKROOM].find((group) => group.title === title)!;
+
+  return {
+    ...Object.fromEntries(keysOf(controls).map((key) => [key, DEFAULTS[key]])),
+    ...(paper && { paper: AUTO_PAPER }),
+  };
+}

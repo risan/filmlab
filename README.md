@@ -10,7 +10,7 @@ numbers that the film makers publish. No photo ever leaves the device.
 - Negatives scanned by a photo lab, or printed on one of 9 papers
 - Opens JPEG, HEIC, WebP, PNG, AVIF and RAW (DNG, Apple ProRAW, CR3, NEF, ARW, RAF and more)
 - Compare by slider, side by side, or by holding a button; edit and save many photos at once
-- Simple sliders, a pro panel with every step of the process, and presets that can be shared as files
+- Simple sliders, a darkroom with every step of the process, and presets that can be shared as files
 - Saves JPEG (keeps date and camera, and the GPS location only if you want), PNG and 16-bit TIFF
 
 ## Run it
@@ -40,6 +40,15 @@ Build of the Worker:
 
 `npm run deploy` stops when `VITE_SOURCE_URL` is not set. The GPL requires a public link to the source code, and
 the About window shows that link. The build also writes `licenses.txt` with the licences of all parts.
+
+## Design
+
+`src/ui/style.css` is the design system: every space, text style and colour of the interface, for light and dark
+screens. `tests/unit/design.test.ts` checks that components use nothing else and that all text can be read. The icons,
+the logo and the badges of the film makers are drawn for Film Lab and live in `src/ui/kit/`.
+
+It is plain CSS without Tailwind, because each component already keeps its own few styles next to its markup. There is
+no Astro either: this is one page, and `index.html` holds the text that search engines need.
 
 ## How it works
 

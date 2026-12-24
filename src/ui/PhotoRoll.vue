@@ -1,11 +1,21 @@
 <script setup lang="ts">
+import { nextTick, useTemplateRef, watch } from "vue";
 import { filmCard } from "../films";
 import { activeId, photos, removePhoto, settingsOf } from "../store";
+import AppIcon from "./kit/AppIcon.vue";
 import RollFrame from "./RollFrame.vue";
+
+const roll = useTemplateRef<HTMLElement>("roll");
+
+/** Keys and undo can open a photo that is outside of the visible part. */
+watch(activeId, async () => {
+  await nextTick();
+  roll.value?.querySelector(".active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+});
 </script>
 
 <template>
-  <nav class="roll" aria-label="Photos">
+  <nav ref="roll" class="roll" aria-label="Photos">
     <ol>
       <li
         v-for="(photo, index) in photos"
@@ -31,7 +41,7 @@ import RollFrame from "./RollFrame.vue";
           :aria-label="`Remove ${photo.file.name}`"
           @click="removePhoto(photo.id)"
         >
-          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8" /></svg>
+          <AppIcon name="close" />
         </button>
       </li>
     </ol>
@@ -40,44 +50,37 @@ import RollFrame from "./RollFrame.vue";
 
 <style scoped>
 .roll {
-  --hole: 8px;
   overflow-x: auto;
   background: var(--strip);
-  scrollbar-color: #555 var(--strip);
+  scrollbar-color: var(--track) var(--strip);
   scrollbar-width: thin;
 }
 
 ol {
   display: flex;
+  gap: var(--space-2);
   width: max-content;
   min-width: 100%;
   margin: 0;
-  padding: 16px 12px 0;
+  padding: var(--space-4) var(--space-4) 0;
   /* The holes along the edge of 35mm film. */
-  background:
-    radial-gradient(#0000 0 0) no-repeat,
-    linear-gradient(90deg, var(--table) var(--hole), #0000 0) 5px 5px / 16px 6px repeat-x;
+  background: linear-gradient(90deg, var(--strip-hole) 8px, #0000 0) 4px 5px / 16px 6px repeat-x;
   list-style: none;
 }
 
 li {
   position: relative;
-  padding: 0 5px;
 }
 
 .frame {
   display: block;
   position: relative;
-  height: 66px;
-  border-radius: 2px;
-}
-
-.frame:focus-visible {
-  outline-color: #fff;
+  height: 64px;
+  border-radius: var(--space-half);
 }
 
 .active .frame {
-  outline: 2px solid #fff;
+  outline: 2px solid var(--brand);
   outline-offset: 1px;
 }
 
@@ -86,43 +89,40 @@ li {
   inset: 0;
   display: grid;
   place-items: center;
-  color: #fff;
-  font-size: 11px;
+  color: var(--on-photo);
+  font: var(--type-micro);
 }
 
+/* The numbers and names that makers expose on the edge of a film. */
 .print {
   display: flex;
-  gap: 8px;
-  max-width: 100%;
-  overflow: hidden;
-  height: 20px;
+  gap: var(--space-1);
+  padding: var(--space-1) 0;
   contain: inline-size;
-  color: var(--edge-print);
-  font-size: 11px;
+  color: var(--brand-light);
+  font: var(--type-micro);
   font-stretch: 80%;
-  font-weight: 600;
-  line-height: 20px;
   white-space: nowrap;
 }
 
-.remove {
-  position: absolute;
-  top: 2px;
-  right: 7px;
-  display: grid;
-  width: 24px;
-  height: 24px;
-  place-items: center;
-  border-radius: 50%;
-  background: rgb(0 0 0 / 0.7);
-  opacity: 0;
+.print span {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.remove svg {
-  width: 14px;
-  stroke: #fff;
-  stroke-linecap: round;
-  stroke-width: 2;
+.remove {
+  --icon: 16px;
+  position: absolute;
+  top: var(--space-1);
+  right: var(--space-1);
+  display: grid;
+  width: var(--space-6);
+  height: var(--space-6);
+  place-items: center;
+  border-radius: var(--radius-round);
+  background: var(--photo-shade);
+  color: var(--on-photo);
+  opacity: 0;
 }
 
 li:hover .remove,

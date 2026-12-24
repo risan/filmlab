@@ -2,14 +2,42 @@
 import { useTemplateRef } from "vue";
 
 const dialog = useTemplateRef<HTMLDialogElement>("dialog");
+const KEYS: [keys: string, does: string][] = [
+  ["Ctrl Z", "Undo"],
+  ["Ctrl Shift Z", "Redo"],
+  ["Ctrl S", "Save"],
+  ["O", "Hold to see the original"],
+  ["Z", "Zoom to full size and back"],
+  ["← →", "Photo before or after"],
+  ["H", "Hide or show the controls"],
+  ["?", "This help"],
+];
 const sourceUrl = import.meta.env.VITE_SOURCE_URL as string | undefined;
 
 defineExpose({ open: () => dialog.value!.showModal() });
 </script>
 
 <template>
-  <dialog ref="dialog" aria-labelledby="about-title">
-    <h2 id="about-title">About Film Lab</h2>
+  <dialog ref="dialog" aria-labelledby="help-title">
+    <h2 id="help-title">Help</h2>
+    <ol>
+      <li>Add your photos. You can also drop them anywhere, or paste them.</li>
+      <li>Choose a film. Every photo gets the same look, unless you choose “This photo only”.</li>
+      <li>Change what you like under Edit, then save. The original file stays as it is.</li>
+    </ol>
+    <p>Double-click a slider to bring it back to the start.</p>
+    <section class="keys">
+      <h3>Keys</h3>
+      <dl>
+        <div v-for="[keys, does] in KEYS" :key="keys">
+          <dt>
+            <kbd v-for="key in keys.split(' ')" :key="key">{{ key }}</kbd>
+          </dt>
+          <dd>{{ does }}</dd>
+        </div>
+      </dl>
+    </section>
+    <h3>What Film Lab does</h3>
     <p>
       Film Lab does not use filters or preset colour tables. It calculates what film does with
       light: how each layer reacts to colour, how the dyes form, and how a lab scans the negative or
@@ -62,27 +90,69 @@ defineExpose({ open: () => dialog.value!.showModal() });
 
 <style scoped>
 dialog {
-  width: min(560px, calc(100vw - 32px));
+  width: min(560px, calc(100vw - 2 * var(--space-4)));
 }
 
-h2 {
-  margin-bottom: 12px;
-  font-size: 20px;
+ol {
+  display: grid;
+  gap: var(--space-1);
+  margin: var(--space-3) 0;
+  padding-left: var(--space-5);
 }
 
 h3 {
-  margin: 18px 0 4px;
-  font-size: 15px;
+  margin: var(--space-5) 0 var(--space-1);
+}
+
+dl {
+  display: grid;
+  gap: var(--space-2) var(--space-6);
+  margin: var(--space-2) 0 0;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+}
+
+dl div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+dt {
+  display: flex;
+  order: 1;
+  gap: var(--space-half);
+}
+
+dd {
+  margin: 0;
+}
+
+kbd {
+  min-width: var(--space-6);
+  padding: var(--space-half) var(--space-1);
+  border-radius: var(--radius-small);
+  background: var(--raised);
+  box-shadow: inset 0 0 0 1px var(--line);
+  font: var(--type-caption);
+  text-align: center;
 }
 
 .small {
-  margin: 18px 0;
+  margin: var(--space-5) 0;
   color: var(--muted);
-  font-size: 13px;
+  font: var(--type-caption);
 }
 
 form {
   display: flex;
   justify-content: flex-end;
+}
+
+/* Keys are for people with a keyboard. */
+@media (pointer: coarse) {
+  .keys {
+    display: none;
+  }
 }
 </style>

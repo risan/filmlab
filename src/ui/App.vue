@@ -1,44 +1,76 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef } from "vue";
-import { BASIC, shownControls } from "../controls";
-import { DEFAULTS } from "../engine/settings";
-import { filmCard } from "../films";
+import {
+  computed,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  shallowRef,
+  useTemplateRef,
+  type Component,
+} from "vue";
+import { DEFAULTS, type Settings } from "../engine/settings";
+import { isChanged } from "../controls";
 import { ACCEPT } from "../io/decode";
 import {
   active,
   addFiles,
   addSamples,
+  canRedo,
   canUndo,
   change,
+  clearMessage,
+  followStorage,
   message,
+  messageAction,
+  panelOpen,
   photos,
+  redo,
   setOwnLook,
   settings,
+  showNext,
   undo,
 } from "../store";
-import AboutDialog from "./AboutDialog.vue";
-import FilmPicker from "./FilmPicker.vue";
+import DarkroomPanel from "./DarkroomPanel.vue";
+import EditPanel from "./EditPanel.vue";
+import FilmPanel from "./FilmPanel.vue";
+import HelpDialog from "./HelpDialog.vue";
+import AppIcon from "./kit/AppIcon.vue";
+import AppLogo from "./kit/AppLogo.vue";
+import type { IconName } from "./kit/icons";
 import PhotoRoll from "./PhotoRoll.vue";
 import PhotoViewer from "./PhotoViewer.vue";
 import PresetPanel from "./PresetPanel.vue";
-import ProPanel from "./ProPanel.vue";
 import SaveDialog from "./SaveDialog.vue";
-import SliderRow from "./SliderRow.vue";
 
-const TABS = [
-  { id: "look", label: "Look" },
-  { id: "pro", label: "Pro" },
-  { id: "presets", label: "Presets" },
-] as const;
+const TABS: { id: string; label: string; icon: IconName; panel: Component }[] = [
+  { id: "film", label: "Film", icon: "film", panel: FilmPanel },
+  { id: "edit", label: "Edit", icon: "edit", panel: EditPanel },
+  { id: "darkroom", label: "Darkroom", icon: "darkroom", panel: DarkroomPanel },
+  { id: "presets", label: "Presets", icon: "presets", panel: PresetPanel },
+];
 
-const tab = ref<(typeof TABS)[number]["id"]>("look");
+const tab = shallowRef(TABS[0]!);
 const picker = useTemplateRef<HTMLInputElement>("picker");
+const viewer = useTemplateRef("viewer");
 const saveDialog = useTemplateRef("saveDialog");
-const aboutDialog = useTemplateRef("aboutDialog");
+const helpDialog = useTemplateRef("helpDialog");
 const dropping = ref(false);
 const onlySamples = computed(
   () => photos.value.length > 0 && photos.value.every((photo) => photo.sample),
 );
+const sliders = (Object.keys(DEFAULTS) as (keyof Settings)[]).filter((key) => key !== "film");
+
+function openTab(item: (typeof TABS)[number]): void {
+  tab.value = item;
+  panelOpen.value = true;
+}
+
+/** Arrow keys move between tabs, as in every other program. */
+function moveTab(event: KeyboardEvent, step: number): void {
+  const next = TABS[(TABS.indexOf(tab.value) + step + TABS.length) % TABS.length]!;
+  openTab(next);
+  (event.currentTarget as HTMLElement).querySelector<HTMLElement>(`#tab-${next.id}`)!.focus();
+}
 
 function pick(event: Event): void {
   const input = event.target as HTMLInputElement;
@@ -83,46 +115,115 @@ function paste(event: ClipboardEvent): void {
   }
 }
 
-function shortcut(event: KeyboardEvent): void {
-  const typing = event.target instanceof HTMLInputElement && event.target.type !== "range";
+/** Keys that work together with Ctrl, or Cmd on a Mac. */
+const COMMANDS: Record<string, () => void> = {
+  z: undo,
+  "shift+z": redo,
+  y: redo,
+  s: () => active.value && saveDialog.value!.open(),
+};
+const KEYS: Record<string, () => void> = {
+  h: () => {
+    panelOpen.value = !panelOpen.value;
+  },
+  z: () => viewer.value!.toggleZoom(),
+  arrowleft: () => showNext(-1),
+  arrowright: () => showNext(1),
+  "?": () => helpDialog.value!.open(),
+  o: () => viewer.value!.hold("key", true),
+};
 
-  if (
-    (event.ctrlKey || event.metaKey) &&
-    !event.shiftKey &&
-    event.key.toLowerCase() === "z" &&
-    !typing &&
-    !isBlocked()
-  ) {
-    event.preventDefault();
-    undo();
+/** Also when Ctrl is down by now, or a window has opened: the key is up in any case. */
+function keyUp(event: KeyboardEvent): void {
+  if (event.key.toLowerCase() === "o") {
+    viewer.value!.hold("key", false);
   }
 }
 
+const isTyping = (target: EventTarget | null) =>
+  target instanceof HTMLInputElement && target.type !== "range";
+
+function shortcut(event: KeyboardEvent): void {
+  const target = event.target as HTMLElement;
+  const key = event.key.toLowerCase();
+  const command = event.ctrlKey || event.metaKey;
+  // Letters choose from a list, but have no meaning there together with Ctrl.
+  const choosing = target instanceof HTMLSelectElement && !command;
+
+  if (isTyping(target) || choosing || event.altKey || isBlocked()) {
+    return;
+  }
+
+  const action = command ? COMMANDS[event.shiftKey ? `shift+${key}` : key] : KEYS[key];
+  // Sliders, tabs and the comparison handle use the arrow keys themselves.
+  const taken = key.startsWith("arrow") && (event.defaultPrevented || target.closest("input"));
+
+  if (action && !taken) {
+    event.preventDefault();
+    action();
+  }
+}
+
+/** Runs the action of a message. What the action itself has to say must stay on screen. */
+function answer(run: () => void): void {
+  clearMessage();
+  run();
+}
+
+const EVENTS: [keyof WindowEventMap, (event: never) => void][] = [
+  ["dragover", dragOver],
+  ["dragleave", dragLeave],
+  ["drop", drop],
+  ["paste", paste],
+  ["keydown", shortcut],
+  ["keyup", keyUp],
+  ["storage", followStorage],
+];
+
 onMounted(() => {
-  window.addEventListener("dragover", dragOver);
-  window.addEventListener("dragleave", dragLeave);
-  window.addEventListener("drop", drop);
-  window.addEventListener("paste", paste);
-  window.addEventListener("keydown", shortcut);
+  EVENTS.forEach(([name, listener]) => window.addEventListener(name, listener as EventListener));
   void addSamples();
 });
 
 onBeforeUnmount(() => {
-  window.removeEventListener("dragover", dragOver);
-  window.removeEventListener("dragleave", dragLeave);
-  window.removeEventListener("drop", drop);
-  window.removeEventListener("paste", paste);
-  window.removeEventListener("keydown", shortcut);
+  EVENTS.forEach(([name, listener]) => window.removeEventListener(name, listener as EventListener));
 });
 </script>
 
 <template>
-  <div class="app" :style="{ '--film': filmCard(settings.film).color }">
+  <div class="app" :class="{ closed: !panelOpen }">
     <header>
-      <h1>Film Lab</h1>
-      <button type="button" class="about" @click="aboutDialog!.open()">About</button>
+      <h1><AppLogo />Film Lab</h1>
+      <button
+        type="button"
+        class="icon-button"
+        aria-label="Help"
+        data-tip="Help and shortcuts"
+        @click="helpDialog!.open()"
+      >
+        <AppIcon name="help" />
+      </button>
       <span class="space"></span>
-      <button type="button" class="button undo" :disabled="!canUndo" @click="undo">Undo</button>
+      <button
+        type="button"
+        class="icon-button"
+        aria-label="Undo"
+        data-tip="Undo"
+        :disabled="!canUndo"
+        @click="undo"
+      >
+        <AppIcon name="undo" />
+      </button>
+      <button
+        type="button"
+        class="icon-button"
+        aria-label="Redo"
+        data-tip="Redo"
+        :disabled="!canRedo"
+        @click="redo"
+      >
+        <AppIcon name="redo" />
+      </button>
       <button
         type="button"
         class="button"
@@ -130,16 +231,29 @@ onBeforeUnmount(() => {
         aria-label="Add photos"
         @click="picker!.click()"
       >
-        <span>Add<span class="wide-only"> photos</span></span>
+        <AppIcon name="addPhotos" />
+        <span class="word">Add<span class="wide-only"> photos</span></span>
       </button>
       <button
         type="button"
         class="button"
         :class="{ primary: !onlySamples && photos.length > 0 }"
         :disabled="!active"
+        aria-label="Save"
         @click="saveDialog!.open()"
       >
-        Save
+        <AppIcon name="save" /><span class="word">Save</span>
+      </button>
+      <button
+        type="button"
+        class="icon-button tip-left panel-button"
+        aria-label="Controls"
+        aria-controls="controls"
+        :aria-expanded="panelOpen"
+        :data-tip="panelOpen ? 'Hide controls' : 'Show controls'"
+        @click="panelOpen = !panelOpen"
+      >
+        <AppIcon name="sidebar" />
       </button>
       <input
         ref="picker"
@@ -153,59 +267,85 @@ onBeforeUnmount(() => {
     </header>
 
     <main>
-      <PhotoViewer />
+      <PhotoViewer ref="viewer" @choose="picker!.click()" />
       <p v-if="onlySamples" class="sample">Sample photos. Yours will never leave your device.</p>
       <PhotoRoll v-if="photos.length > 0" />
     </main>
 
-    <aside aria-label="Controls">
-      <div class="tabs segments" role="tablist" aria-label="Controls">
+    <aside id="controls" aria-label="Controls">
+      <div
+        class="tabs"
+        role="tablist"
+        aria-label="Controls"
+        @keydown.left.exact.prevent="moveTab($event, -1)"
+        @keydown.right.exact.prevent="moveTab($event, 1)"
+      >
         <button
           v-for="item in TABS"
           :id="`tab-${item.id}`"
           :key="item.id"
           type="button"
           role="tab"
-          :aria-selected="tab === item.id"
+          :aria-selected="tab === item"
+          :tabindex="tab === item ? 0 : -1"
           aria-controls="panel"
-          @click="tab = item.id"
+          @click="openTab(item)"
         >
-          {{ item.label }}
+          <AppIcon :name="item.icon" />{{ item.label }}
         </button>
       </div>
-      <div id="panel" class="panel" role="tabpanel" :aria-labelledby="`tab-${tab}`">
-        <div v-if="photos.length > 1 && active && !onlySamples" class="scope">
-          <div class="segments" role="group" aria-label="Changes apply to">
-            <button type="button" :aria-pressed="!active.own" @click="setOwnLook(false)">
-              All photos
-            </button>
-            <button type="button" :aria-pressed="!!active.own" @click="setOwnLook(true)">
-              This photo only
-            </button>
-          </div>
-        </div>
-        <div v-show="tab === 'look'" class="look">
-          <FilmPicker />
-          <div class="sliders">
-            <SliderRow
-              v-for="control in shownControls(BASIC, settings)"
-              :key="control.key"
-              :control="control"
-            />
-          </div>
-          <button type="button" class="reset" @click="change({ ...DEFAULTS, film: settings.film })">
-            Reset all sliders
+      <button
+        type="button"
+        class="icon-button fold"
+        aria-label="Controls"
+        aria-controls="panel"
+        :aria-expanded="panelOpen"
+        @click="panelOpen = !panelOpen"
+      >
+        <AppIcon name="chevron" />
+      </button>
+      <div
+        v-show="panelOpen"
+        id="panel"
+        class="panel"
+        role="tabpanel"
+        :aria-labelledby="`tab-${tab.id}`"
+      >
+        <div
+          v-if="photos.length > 1 && active && !onlySamples"
+          class="segments scope"
+          role="group"
+          aria-label="Changes apply to"
+        >
+          <button type="button" :aria-pressed="!active.own" @click="setOwnLook(false)">
+            All photos
+          </button>
+          <button type="button" :aria-pressed="!!active.own" @click="setOwnLook(true)">
+            This photo only
           </button>
         </div>
-        <ProPanel v-if="tab === 'pro'" />
-        <PresetPanel v-if="tab === 'presets'" />
+        <KeepAlive><component :is="tab.panel" /></KeepAlive>
+        <button
+          v-if="tab.id !== 'presets'"
+          type="button"
+          class="link reset"
+          :disabled="!isChanged(settings, sliders)"
+          @click="change({ ...DEFAULTS, film: settings.film })"
+        >
+          <AppIcon name="reset" />Reset all sliders
+        </button>
       </div>
     </aside>
 
-    <p v-if="message" class="message" role="status">{{ message }}</p>
+    <div v-if="message" class="message">
+      <span role="status">{{ message }}</span>
+      <button v-if="messageAction" type="button" @click="answer(messageAction.run)">
+        {{ messageAction.label }}
+      </button>
+    </div>
     <div v-if="dropping" class="drop">Drop to add photos</div>
     <SaveDialog ref="saveDialog" />
-    <AboutDialog ref="aboutDialog" />
+    <HelpDialog ref="helpDialog" />
   </div>
 </template>
 
@@ -213,29 +353,27 @@ onBeforeUnmount(() => {
 .app {
   display: grid;
   height: 100dvh;
-  grid-template: "header header" auto "main aside" minmax(0, 1fr) / minmax(0, 1fr) 348px;
+  grid-template: "header header" auto "main aside" minmax(0, 1fr) / minmax(0, 1fr) auto;
 }
 
 header {
   display: flex;
   grid-area: header;
   align-items: center;
-  gap: 8px;
-  padding: 8px 16px;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3) var(--space-2) var(--space-4);
   border-bottom: 1px solid var(--line);
   background: var(--panel);
 }
 
 h1 {
-  font-size: 19px;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font: var(--type-title);
   font-stretch: 112%;
-  font-weight: 700;
-}
-
-.about {
-  min-height: 38px;
-  padding: 0 8px;
-  color: var(--muted);
+  font-weight: 750;
+  white-space: nowrap;
 }
 
 .space {
@@ -252,132 +390,215 @@ main {
 }
 
 .sample {
-  padding: 0 16px 12px;
+  padding: 0 var(--space-4) var(--space-3);
+  color: var(--muted);
   text-align: center;
 }
 
 aside {
+  position: relative;
   display: flex;
   grid-area: aside;
+  width: 360px;
   min-height: 0;
   flex-direction: column;
   border-left: 1px solid var(--line);
   background: var(--panel);
 }
 
-.tabs {
-  margin: 12px 16px 0;
+.closed aside,
+.fold {
+  display: none;
 }
 
-.tabs button,
-.scope button {
+.tabs {
+  display: flex;
+  flex: none;
+  padding: 0 var(--space-2);
+  border-bottom: 1px solid var(--line);
+}
+
+.tabs button {
+  position: relative;
+  display: grid;
   flex: 1;
+  gap: var(--space-1);
+  padding: var(--space-2) 0;
+  justify-items: center;
+  color: var(--muted);
+  font: var(--type-micro);
+}
+
+.tabs button:hover {
+  color: var(--ink);
+}
+
+.tabs button:focus-visible {
+  outline-offset: -2px;
+}
+
+.tabs button[aria-selected="true"] {
+  color: var(--ink);
+}
+
+.tabs button[aria-selected="true"]::after {
+  position: absolute;
+  right: var(--space-3);
+  bottom: -1px;
+  left: var(--space-3);
+  height: 2px;
+  border-radius: var(--radius-round);
+  background: var(--accent);
+  content: "";
 }
 
 .panel {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 16px;
+  padding: var(--space-4);
+  scrollbar-color: var(--track) transparent;
+  scrollbar-width: thin;
 }
 
 .scope {
-  margin-bottom: 16px;
-}
-
-.scope .segments {
-  display: flex;
-}
-
-.sliders {
-  display: grid;
-  gap: 6px;
-  margin-top: 12px;
+  margin-bottom: var(--space-4);
 }
 
 .reset {
-  min-height: 40px;
-  color: var(--muted);
-  text-decoration: underline;
+  --icon: 16px;
+  margin-top: var(--space-3);
 }
 
 .message {
   position: fixed;
   z-index: 10;
-  bottom: 24px;
+  bottom: var(--space-6);
   left: 50%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
   width: max-content;
-  max-width: calc(100vw - 32px);
-  padding: 10px 16px;
+  max-width: calc(100vw - 2 * var(--space-4));
+  padding: var(--space-3) var(--space-4);
   border-radius: var(--radius);
   background: var(--ink);
   color: var(--panel);
   transform: translateX(-50%);
 }
 
+.message span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.message button {
+  flex: none;
+  font: var(--type-label);
+  text-decoration: underline;
+}
+
 .drop {
   position: fixed;
   z-index: 20;
-  inset: 12px;
+  inset: var(--space-3);
   display: grid;
   place-items: center;
-  border: 3px dashed var(--ink);
-  border-radius: 16px;
+  border: 2px dashed var(--accent);
+  border-radius: var(--radius-large);
   background: color-mix(in srgb, var(--panel) 85%, transparent);
-  font-size: 24px;
-  font-weight: 600;
+  font: var(--type-heading);
   pointer-events: none;
 }
 
 @media (max-width: 899px) {
   .app {
-    grid-template: "header" auto "main" minmax(0, 1fr) "aside" minmax(230px, 40dvh) / minmax(0, 1fr);
+    grid-template: "header" auto "main" minmax(0, 1fr) "aside" minmax(
+        min(240px, 50dvh),
+        42dvh
+      ) / minmax(0, 1fr);
+  }
+
+  /* The tabs stay, so one tap opens the controls again. */
+  .app.closed {
+    grid-template-rows: auto minmax(0, 1fr) auto;
   }
 
   header {
-    gap: 6px;
-    padding: 6px 10px;
+    gap: var(--space-1);
+    padding: var(--space-1) var(--space-2) var(--space-1) var(--space-3);
   }
 
   header .button {
-    padding: 0 11px;
-  }
-
-  .about {
-    padding: 0 4px;
+    padding: 0 var(--space-3) 0 var(--space-2);
   }
 
   .sample {
-    padding: 0 12px 8px;
-    font-size: 13px;
+    padding: 0 var(--space-3) var(--space-2);
+    font: var(--type-caption);
   }
 
-  aside {
+  aside,
+  .closed aside {
+    display: flex;
+    width: auto;
     border-top: 1px solid var(--line);
     border-left: 0;
   }
 
-  .tabs {
-    margin: 8px 16px 0;
+  .panel {
+    padding: var(--space-3) var(--space-4) calc(var(--space-4) + env(safe-area-inset-bottom));
   }
 
-  .panel {
-    padding: 12px 16px calc(16px + env(safe-area-inset-bottom));
+  .panel-button {
+    display: none;
+  }
+
+  .tabs {
+    padding-right: calc(var(--control) + var(--space-1));
+  }
+
+  .fold {
+    position: absolute;
+    top: var(--space-1);
+    right: var(--space-1);
+    display: grid;
+  }
+
+  .closed .fold .icon {
+    transform: rotate(180deg);
+  }
+
+  .closed .tabs {
+    padding-bottom: env(safe-area-inset-bottom);
+    border-bottom: 0;
   }
 }
 
 /* A phone on its side is too low to stack everything, so the controls go next to the photo. */
-@media (max-width: 899px) and (max-height: 500px) {
-  .app {
-    grid-template: "header header" auto "main aside" minmax(0, 1fr) / minmax(0, 1fr) minmax(
-        260px,
-        38vw
-      );
+@media (min-width: 560px) and (max-width: 899px) and (max-height: 500px) {
+  .app,
+  .app.closed {
+    grid-template: "header header" auto "main aside" minmax(0, 1fr) / minmax(0, 1fr) auto;
   }
 
   aside {
+    width: max(260px, 38vw);
     border-top: 0;
     border-left: 1px solid var(--line);
+  }
+
+  .closed aside,
+  .fold {
+    display: none;
+  }
+
+  .tabs {
+    padding-right: var(--space-2);
+  }
+
+  .panel-button {
+    display: grid;
   }
 
   .sample {
@@ -385,8 +606,26 @@ aside {
   }
 }
 
-@media (max-width: 419px) {
+@media (max-width: 479px) {
   .wide-only {
+    display: none;
+  }
+}
+
+/* The smallest phones have no room for the name next to all buttons. The logo stays. */
+@media (max-width: 449px) {
+  h1 {
+    gap: 0;
+    font-size: 0;
+  }
+}
+
+@media (max-width: 359px) {
+  header .button {
+    padding: 0 var(--space-3);
+  }
+
+  .word {
     display: none;
   }
 }

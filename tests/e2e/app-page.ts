@@ -45,6 +45,8 @@ export async function waitForPhoto(page: Page): Promise<void> {
   await expect(page.getByText("Opening photo…")).toBeHidden();
 }
 
+export const openTab = (page: Page, name: string) => page.getByRole("tab", { name }).click();
+
 export const fixture = (name: string) => `tests/fixtures/${name}`;
 
 export async function addPhotos(page: Page, ...names: string[]): Promise<void> {

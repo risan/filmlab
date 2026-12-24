@@ -4,65 +4,115 @@ import { fixture, openApp } from "./app-page";
 test("fits every phone screen, and every control can be reached", async ({ page }) => {
   await openApp(page);
 
-  for (const size of [page.viewportSize()!, { width: 360, height: 640 }]) {
+  for (const [width, height] of [
+    [412, 839],
+    [360, 640],
+    [320, 568],
+    [568, 320],
+    [844, 390],
+  ] as const) {
+    const size = { width, height };
     await page.setViewportSize(size);
-    const names = ["Undo", "Add photos", "Save", "Result only", "Hold for original"];
+    const names = ["Undo", "Redo", "Add photos", "Save", "Result only", "Hold for original"];
 
-    // The smallest phones zoom with two fingers only.
-    for (const name of size.width > 360 ? [...names, "100%"] : names) {
+    for (const name of [...names, "100%", "Controls"]) {
       const box = (await page.getByRole("button", { name, exact: true }).boundingBox())!;
-      expect(box.x + box.width, name).toBeLessThanOrEqual(size.width);
+      expect(box.x, `${name} at ${width}`).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width, `${name} at ${width}`).toBeLessThanOrEqual(width);
+      expect(box.height, name).toBeGreaterThanOrEqual(40);
     }
 
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
       size.width,
     );
+    // The buttons under the photo end where the controls begin.
+    const bar = page.locator(".bar");
+    expect(await bar.evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0);
   }
 
+  await page.setViewportSize({ width: 412, height: 839 });
   await page.getByRole("button", { name: "CineStill 800T" }).tap();
   await expect(page.getByRole("heading", { name: "CineStill 800T" })).toBeVisible();
   const strength = page.getByRole("slider", { name: "Strength" });
   await strength.scrollIntoViewIfNeeded();
   await expect(strength).toBeInViewport();
+  // Folded away, the photo gets the room, and a tab brings the controls back.
+  const height = async () => (await page.locator(".area").boundingBox())!.height;
+  const before = await height();
+  await page.getByRole("button", { name: "Controls" }).tap();
+  await expect(strength).toBeHidden();
+  expect(await height()).toBeGreaterThan(before + 150);
+  await page.getByRole("tab", { name: "Edit" }).tap();
+  await expect(page.getByRole("slider", { name: "Contrast" })).toBeVisible();
 });
 
-test("two fingers zoom into the photo", async ({ page }) => {
+test("a deleted preset with a long name can be brought back", async ({ page }) => {
   await openApp(page);
-  const area = page.locator(".area");
-  const box = (await area.boundingBox())!;
-  const middle = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
-  const touch = await page.context().newCDPSession(page);
-  const fingers = (type: "touchStart" | "touchMove" | "touchEnd", gap: number, still = -gap) =>
-    touch.send("Input.dispatchTouchEvent", {
-      type,
-      touchPoints:
-        type === "touchEnd"
-          ? []
-          : [
-              { x: middle.x + still, y: middle.y, id: 0 },
-              { x: middle.x + gap, y: middle.y, id: 1 },
-            ],
-    });
-  // Both fingers start on the comparison handle.
-  await fingers("touchStart", 15);
-
-  for (const gap of [50, 80, 110]) {
-    await fingers("touchMove", gap);
-  }
-
-  await fingers("touchEnd", 0);
-  await expect(area).toHaveClass(/zoomed/);
-
-  // Back again, with one finger on the handle and one on the photo.
-  for (let i = 0; i < 3; i++) {
-    await fingers("touchStart", 120, 0);
-    await fingers("touchMove", 60, 0);
-    await fingers("touchMove", 30, 0);
-    await fingers("touchEnd", 0);
-  }
-
-  await expect(area).not.toHaveClass(/zoomed/);
+  await page.setViewportSize({ width: 360, height: 640 });
+  await page.getByRole("tab", { name: "Presets" }).tap();
+  const name = "W".repeat(60);
+  await page.getByLabel("Preset name").fill(name);
+  await page.getByRole("button", { name: "Save preset" }).tap();
+  await page.getByRole("button", { name: `Delete ${name}` }).tap();
+  const undo = page.getByRole("button", { name: "Undo delete" });
+  const box = (await undo.boundingBox())!;
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(360);
+  await undo.tap();
+  await expect(page.getByRole("button", { name: `Delete ${name}` })).toBeVisible();
 });
+
+for (const mode of ["Slider", "Result only"]) {
+  test(`two fingers zoom into the photo: ${mode}`, async ({ page }) => {
+    await openApp(page);
+    await page.getByRole("button", { name: mode, exact: true }).tap();
+    const area = page.locator(".area");
+    const box = (await area.boundingBox())!;
+    const middle = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    const touch = await page.context().newCDPSession(page);
+    const fingers = (type: "touchStart" | "touchMove" | "touchEnd", gap: number, still = -gap) =>
+      touch.send("Input.dispatchTouchEvent", {
+        type,
+        touchPoints:
+          type === "touchEnd"
+            ? []
+            : [
+                { x: middle.x + still, y: middle.y, id: 0 },
+                { x: middle.x + gap, y: middle.y, id: 1 },
+              ],
+      });
+
+    if (mode === "Result only") {
+      // One finger looks at the original, until the second one joins.
+      const original = page.getByText("Original", { exact: true });
+      const touchPoints = [{ x: middle.x - 15, y: middle.y, id: 0 }];
+      await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints });
+      await expect(original).toBeVisible();
+      await fingers("touchStart", 15);
+      await expect(original).toBeHidden();
+    } else {
+      // Both fingers start on the comparison handle.
+      await fingers("touchStart", 15);
+    }
+
+    for (const gap of [50, 80, 110]) {
+      await fingers("touchMove", gap);
+    }
+
+    await fingers("touchEnd", 0);
+    await expect(area).toHaveClass(/zoomed/);
+
+    // Back again, with one finger on the handle and one on the photo.
+    for (let i = 0; i < 3; i++) {
+      await fingers("touchStart", 120, 0);
+      await fingers("touchMove", 60, 0);
+      await fingers("touchMove", 30, 0);
+      await fingers("touchEnd", 0);
+    }
+
+    await expect(area).not.toHaveClass(/zoomed/);
+  });
+}
 
 test("shows the photo and the controls on a phone held sideways", async ({ page }) => {
   await openApp(page);
@@ -73,7 +123,7 @@ test("shows the photo and the controls on a phone held sideways", async ({ page 
       .poll(async () => (await page.locator(".area .frame").boundingBox())!.height)
       .toBeGreaterThan(130);
     await expect(page.getByRole("slider", { name: "Compare original and film" })).toBeInViewport();
-    await expect(page.getByRole("tab", { name: "Look" })).toBeInViewport();
+    await expect(page.getByRole("tab", { name: "Film" })).toBeInViewport();
   }
 });
 

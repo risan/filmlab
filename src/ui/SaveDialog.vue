@@ -11,6 +11,7 @@ import {
 } from "../io/export";
 import { active, photos, settingsOf, type PhotoItem } from "../store";
 import { engine } from "./engine-host";
+import AppIcon from "./kit/AppIcon.vue";
 import { advice } from "./problems";
 
 /** Finished photos that wait for the user to take them. */
@@ -180,7 +181,7 @@ defineExpose({ open });
     <h2 id="save-title">Save</h2>
     <form @submit.prevent="save">
       <fieldset :disabled="progress !== undefined">
-        <div v-if="photos.length > 1" class="segments wide" role="group" aria-label="Which photos">
+        <div v-if="photos.length > 1" class="segments" role="group" aria-label="Which photos">
           <button type="button" :aria-pressed="scope === 'one'" @click="scope = 'one'">
             This photo
           </button>
@@ -244,10 +245,11 @@ defineExpose({ open });
             class="button"
             @click="download(file)"
           >
+            <AppIcon name="save" />
             {{ ready.downloads.length === 1 ? "Download" : `Download part ${index + 1}` }}
           </button>
           <button v-if="ready.share.length > 0" type="button" class="button primary" @click="share">
-            Share or save to Photos
+            <AppIcon name="exportFile" />Share or save to Photos
           </button>
         </template>
         <button
@@ -256,6 +258,7 @@ defineExpose({ open });
           class="button primary"
           :disabled="progress !== undefined || chosen.length === 0"
         >
+          <AppIcon name="save" />
           {{ chosen.length > 1 ? `Save ${chosen.length} photos` : "Save photo" }}
         </button>
       </div>
@@ -264,15 +267,14 @@ defineExpose({ open });
 </template>
 
 <style scoped>
-h2 {
-  margin-bottom: 16px;
-  font-size: 20px;
-}
-
 form,
 fieldset {
   display: grid;
-  gap: 16px;
+  gap: var(--space-4);
+}
+
+form {
+  margin-top: var(--space-4);
 }
 
 fieldset {
@@ -284,44 +286,41 @@ fieldset {
 
 label {
   display: grid;
-  gap: 4px;
-}
-
-.wide button {
-  flex: 1;
+  gap: var(--space-1);
 }
 
 .row {
   display: flex;
   justify-content: space-between;
+  font-variant-numeric: tabular-nums;
 }
 
 input {
-  accent-color: var(--ink);
+  accent-color: var(--accent);
 }
 
 .check {
   grid-template-columns: auto 1fr;
-  gap: 10px;
+  gap: var(--space-3);
   align-items: center;
-  min-height: 44px;
+  min-height: var(--control);
 }
 
 .check input {
-  width: 20px;
-  height: 20px;
+  width: var(--space-5);
+  height: var(--space-5);
   margin: 0;
 }
 
 progress {
   width: 100%;
-  accent-color: var(--ink);
+  accent-color: var(--accent);
 }
 
 .actions {
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-end;
-  gap: 8px;
+  gap: var(--space-2);
 }
 </style>

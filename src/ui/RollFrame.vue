@@ -83,6 +83,7 @@ onBeforeUnmount(() => {
     ref="canvas"
     width="3"
     height="2"
+    :class="{ empty: !photo.thumbnail }"
     :style="{
       aspectRatio: photo.thumbnail
         ? `${photo.thumbnail.width} / ${photo.thumbnail.height}`
@@ -97,8 +98,13 @@ canvas {
   display: block;
   width: auto;
   height: 100%;
-  min-width: 48px;
-  border-radius: 2px;
-  background: #2b2b2b;
+  /* Room for the name of a film below a narrow picture. */
+  min-width: 72px;
+  border-radius: var(--space-half);
+  object-fit: contain;
+}
+
+.empty {
+  background: var(--strip-hole);
 }
 </style>

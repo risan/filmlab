@@ -1,17 +1,47 @@
 <!doctype html>
 <html lang="en">
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Page not found: Film Lab</title>
-  <body
-    style="
-      font-family: system-ui, sans-serif;
-      display: grid;
-      place-content: center;
-      min-height: 90vh;
-      text-align: center;
-    "
-  >
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <title>Page not found: Film Lab</title>
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <style>
+      :root {
+        color-scheme: light dark;
+      }
+
+      body {
+        display: grid;
+        min-height: 90vh;
+        margin: 0;
+        place-content: center;
+        justify-items: center;
+        gap: 16px;
+        background: light-dark(#f6f6f6, #1f1f1f);
+        color: light-dark(#1a1a1a, #f0f0f0);
+        font:
+          16px/24px system-ui,
+          sans-serif;
+      }
+
+      h1,
+      p {
+        margin: 0;
+      }
+
+      h1 {
+        font-size: 20px;
+        line-height: 28px;
+      }
+
+      a {
+        color: light-dark(#bd4208, #ff7d45);
+      }
+    </style>
+  </head>
+  <body>
+    <img src="/icon.svg" alt="" width="64" height="64" />
     <h1>This page does not exist</h1>
     <p><a href="/">Open Film Lab</a></p>
   </body>

@@ -1,10 +1,12 @@
 import { expect, it } from "vitest";
-import { PRO, shownControls } from "../../src/controls";
+import { DARKROOM, EDIT, FILM, shownControls } from "../../src/controls";
 import { paperFor, tablesKey, usedSettings } from "../../src/engine/film-model";
 import { tileMargin } from "../../src/engine/gl/renderer";
 import { DEFAULTS, RANGES, type NumericKey } from "../../src/engine/settings";
 import { filmInfo, LAB_SCAN } from "../../src/engine/stocks";
-import { FILM_CARDS, FILM_GROUPS, filmsIn } from "../../src/films";
+import { FILM_CARDS, FILM_GROUPS, filmsByMaker, filmsIn } from "../../src/films";
+
+const CONTROLS = [...FILM, ...[...EDIT, ...DARKROOM].flatMap((group) => group.controls)];
 
 it("shows every film in one group, with a name and a text of its own", () => {
   const [, ...kinds] = FILM_GROUPS;
@@ -18,6 +20,13 @@ it("shows every film in one group, with a name and a text of its own", () => {
   expect(new Set(FILM_CARDS.map((film) => film.fullName)).size).toBe(FILM_CARDS.length);
   expect(new Set(FILM_CARDS.map((film) => film.about)).size).toBe(FILM_CARDS.length);
   expect(new Set(filmsIn("Popular").map((film) => film.id)).size).toBe(12);
+
+  // The headings of the makers must not lose a film.
+  for (const group of FILM_GROUPS) {
+    const listed = filmsByMaker(group).flatMap((section) => section.films);
+    expect(new Set(listed)).toEqual(new Set(filmsIn(group)));
+    expect(listed).toHaveLength(filmsIn(group).length);
+  }
 });
 
 it.each([
@@ -37,10 +46,9 @@ it("gives hidden sliders no effect and no cost", () => {
   for (const film of ["kodak_portra_400", "kodak_tri_x_400", "fujifilm_velvia_50"]) {
     const settings = { ...DEFAULTS, film };
     const moved = { ...settings };
-    const controls = PRO.flatMap((group) => group.controls);
-    const shown = shownControls(controls, settings);
+    const shown = shownControls(CONTROLS, settings);
 
-    for (const { key } of controls.filter((control) => !shown.includes(control))) {
+    for (const { key } of CONTROLS.filter((control) => !shown.includes(control))) {
       moved[key as NumericKey] = RANGES[key].max;
     }
 
@@ -58,14 +66,12 @@ it("gives hidden sliders no effect and no cost", () => {
 
 it("shows only the sliders that do something for the film", () => {
   const shown = (film: string, paper = DEFAULTS.paper) =>
-    PRO.flatMap((group) => shownControls(group.controls, { ...DEFAULTS, film, paper })).map(
-      (control) => control.key,
-    );
+    shownControls(CONTROLS, { ...DEFAULTS, film, paper }).map((control) => control.key);
   const all = shown("kodak_portra_400", "kodak_portra_endura");
   const missing = (...choice: Parameters<typeof shown>) =>
     all.filter((key) => !shown(...choice).includes(key));
 
-  expect(all).toHaveLength(PRO.flatMap((group) => group.controls).length);
+  expect(all).toHaveLength(CONTROLS.length);
   expect(missing("kodak_portra_400", LAB_SCAN)).toEqual(["preflash"]);
   expect(missing("fujifilm_velvia_50")).toEqual([
     "shadowContrast",
@@ -76,6 +82,7 @@ it("shows only the sliders that do something for the film", () => {
     "preflash",
   ]);
   expect(missing("kodak_tri_x_400")).toEqual([
+    "saturation",
     "redSpeed",
     "greenSpeed",
     "blueSpeed",

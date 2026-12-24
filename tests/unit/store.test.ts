@@ -1,8 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULTS } from "../../src/engine/settings";
+import { serializePresets } from "../../src/presets";
 import * as store from "../../src/store";
 
-const { photos, active, activeId, shared, settings, change, undo, setOwnLook, canUndo } = store;
+const { photos, active, activeId, shared, settings, change, undo, redo, setOwnLook } = store;
+const { canUndo, canRedo } = store;
 
 beforeEach(() => {
   while (photos.value.length > 0) {
@@ -63,6 +65,55 @@ describe("looks and undo", () => {
   });
 });
 
+describe("redo", () => {
+  it("brings back what was undone, for all photos and for one", () => {
+    change({ contrast: 20 });
+    setOwnLook(true);
+    change({ warmth: 5 });
+    undo();
+    undo();
+    undo();
+    expect(shared.contrast).toBe(0);
+    expect(canRedo.value).toBe(true);
+    redo();
+    expect(shared.contrast).toBe(20);
+    expect(active.value!.own).toBeUndefined();
+    redo();
+    redo();
+    expect(active.value!.own).toMatchObject({ contrast: 20, warmth: 5 });
+    expect(shared.warmth).toBe(0);
+    expect(canRedo.value).toBe(false);
+    undo();
+    expect(active.value!.own!.warmth).toBe(0);
+  });
+
+  it("ends with a new change, but not with one that changes nothing", () => {
+    change({ contrast: 20 });
+    undo();
+    change({ contrast: 0 });
+    expect(canRedo.value).toBe(true);
+    expect(canUndo.value).toBe(false);
+    change({ grain: 50 });
+    expect(canRedo.value).toBe(false);
+  });
+
+  it("forgets the steps of a removed photo", () => {
+    setOwnLook(true);
+    undo();
+    store.removePhoto(active.value!.id);
+    expect(canRedo.value).toBe(false);
+  });
+});
+
+it("goes to the photo before and after, and stops at the ends", () => {
+  const [first, second] = photos.value;
+  store.showNext(-1);
+  expect(activeId.value).toBe(first!.id);
+  store.showNext(1);
+  store.showNext(1);
+  expect(activeId.value).toBe(second!.id);
+});
+
 describe("the look from last time", () => {
   const start = async (saved: Record<string, object>) => {
     vi.resetModules();
@@ -104,6 +155,81 @@ describe("storing presets", () => {
     vi.stubGlobal("localStorage", { setItem() {} });
     store.savePreset("Summer");
     expect(store.message.value).toBe("Updated “Summer”.");
+    vi.unstubAllGlobals();
+  });
+
+  it("says so when a deletion or its undo is not stored", () => {
+    let full = false;
+    const saved = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => saved.get(key) ?? null,
+      setItem(key: string, value: string) {
+        if (full) {
+          throw new Error("full");
+        }
+
+        saved.set(key, value);
+      },
+    });
+    store.setPresets([]);
+    store.savePreset("Summer");
+    full = true;
+    store.deletePreset(store.presets.value[0]!);
+    expect(store.message.value).toContain("did not store");
+    expect(saved.get("filmlab.presets")).toContain("Summer");
+    full = false;
+    store.setPresets([{ name: "Summer", settings: { ...DEFAULTS } }]);
+    store.deletePreset(store.presets.value[0]!);
+    const bringBack = store.messageAction.value!.run;
+    full = true;
+    bringBack();
+    expect(store.message.value).toContain("did not store");
+    full = false;
+    store.setPresets([]);
+    vi.unstubAllGlobals();
+  });
+
+  it("keeps the presets of another tab when a deletion is undone", () => {
+    const saved = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => saved.get(key) ?? null,
+      setItem: (key: string, value: string) => saved.set(key, value),
+    });
+    const preset = (name: string, contrast = 0) => ({ name, settings: { ...DEFAULTS, contrast } });
+    const names = () => store.presets.value.map(({ name }) => name);
+    const [a, b, c] = [preset("A"), preset("B"), preset("C")];
+    store.setPresets([a, b, c]);
+    store.deletePreset(b);
+    saved.set("filmlab.presets", serializePresets([a, c, preset("D")]));
+    store.followStorage({ key: "filmlab.presets" });
+    store.messageAction.value!.run();
+    expect(names()).toEqual(["A", "B", "C", "D"]);
+    // One with the same name that was made since then is the newer one.
+    store.deletePreset(store.presets.value[1]!);
+    saved.set("filmlab.presets", serializePresets([a, preset("B", 50)]));
+    store.followStorage({ key: "filmlab.presets" });
+    store.messageAction.value!.run();
+    expect(names()).toEqual(["A", "B"]);
+    expect(store.presets.value[1]!.settings.contrast).toBe(50);
+    store.setPresets([]);
+    vi.unstubAllGlobals();
+  });
+
+  it("brings a deleted preset back, next to those that were added since", () => {
+    vi.stubGlobal("localStorage", { setItem() {} });
+    store.setPresets([]);
+    store.savePreset("Summer");
+    store.deletePreset(store.presets.value[0]!);
+    expect(store.presets.value).toEqual([]);
+    store.savePreset("Winter");
+    // The message about the new preset has nothing to undo any more.
+    expect(store.messageAction.value).toBeUndefined();
+    store.deletePreset(store.presets.value[0]!);
+    const bringBack = store.messageAction.value!.run;
+    store.savePreset("Autumn");
+    bringBack();
+    expect(store.presets.value.map((preset) => preset.name)).toEqual(["Winter", "Autumn"]);
+    store.setPresets([]);
     vi.unstubAllGlobals();
   });
 

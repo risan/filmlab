@@ -1,42 +1,102 @@
+/*
+ * The design system. Components take every size, colour and text style from here; tests/unit/design.test.ts checks
+ * that, and that all text can be read.
+ */
 :root {
   color-scheme: light dark;
-  --table: #d6d6d6;
-  --panel: #f4f4f4;
+
+  /* Space, in steps of 4. The half step only separates parts of one control. */
+  --space-half: 2px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+
+  /* Text: weight, size and line height. Every line height is a multiple of 4 as well. */
+  --font: "Archivo Variable", system-ui, sans-serif;
+  --type-micro: 600 0.6875rem/1rem var(--font);
+  --type-caption: 400 0.75rem/1rem var(--font);
+  --type-body: 400 0.875rem/1.25rem var(--font);
+  --type-label: 550 0.875rem/1.25rem var(--font);
+  --type-title: 650 1rem/1.5rem var(--font);
+  --type-heading: 700 1.25rem/1.75rem var(--font);
+  --type-field: var(--type-body);
+
+  /* Heights of things to press. */
+  --control-small: 32px;
+  --control: 40px;
+  --slider: 20px;
+  --icon: 20px;
+  --radius-small: 4px;
+  --radius: 8px;
+  --radius-large: 12px;
+  --radius-round: 999px;
+
+  /* Colours. Everything around a photo is a pure gray, because a tint there changes how the photo looks. */
+  --canvas: #d9d9d9;
+  --panel: #f6f6f6;
   --raised: #ffffff;
-  --line: #d0d0d0;
-  --track: #bdbdbd;
-  --ink: #161616;
+  --hover: #e8e8e8;
+  --line: #d2d2d2;
+  --track: #8c8c8c;
+  --ink: #1a1a1a;
   --muted: #5c5c5c;
-  --button: #161616;
-  --button-ink: #ffffff;
-  --strip: #121212;
-  --edge-print: #eba23a;
+  --accent: #bd4208;
+  --accent-ink: #ffffff;
+  --danger: #b3261e;
+
+  /* The same in both themes. */
+  --brand: #ff6b2c;
+  --brand-light: #ffb35c;
+  --strip: #111111;
+  --strip-hole: #3d3d3d;
+  --on-photo: #ffffff;
+  --photo-shade: rgb(0 0 0 / 0.65);
+  --photo-shadow: 0 0 4px rgb(0 0 0 / 0.5);
+  --backdrop: rgb(0 0 0 / 0.55);
+
+  /* Behind sliders that change a colour, from left to right. */
+  --track-warmth: #4a7fd6, #8f8f8f, #e8962e;
+  --track-tint: #3f9e5a, #8f8f8f, #c8559f;
+  --track-saturation: #8f8f8f, #a0826e, #e0522a;
+
   --layer-red: #c8372d;
   --layer-green: #1a8754;
   --layer-blue: #2f62c9;
-  --radius: 8px;
-  font-family: "Archivo Variable", system-ui, sans-serif;
-  font-size: 15px;
-  line-height: 1.4;
+
   color: var(--ink);
-  background: var(--table);
+  background: var(--canvas);
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --table: #2b2b2b;
-    --panel: #1d1d1d;
-    --raised: #2a2a2a;
+    --canvas: #161616;
+    --panel: #1f1f1f;
+    --raised: #2b2b2b;
+    --hover: #383838;
     --line: #3a3a3a;
-    --track: #555555;
-    --ink: #ececec;
-    --muted: #a3a3a3;
-    --button: #ececec;
-    --button-ink: #161616;
-    --strip: #0c0c0c;
-    --layer-red: #d9483d;
+    --track: #6e6e6e;
+    --ink: #f0f0f0;
+    --muted: #a8a8a8;
+    --accent: #ff7d45;
+    --accent-ink: #1a1a1a;
+    --danger: #ff8a80;
+    --layer-red: #e5574c;
     --layer-green: #35b27c;
     --layer-blue: #5b8def;
+  }
+}
+
+/* Fingers need more room. Below 16 pixels, an iPhone zooms the page into a field that is tapped. */
+@media (pointer: coarse) {
+  :root {
+    --control-small: 40px;
+    --control: 44px;
+    --slider: 32px;
+    --type-field: 400 1rem/1.25rem var(--font);
   }
 }
 
@@ -54,11 +114,24 @@ body,
   overscroll-behavior: none;
 }
 
+/* Not on the root, because the text sizes are relative to the size there. */
+body {
+  font: var(--type-body);
+}
+
 h1,
 h2,
 h3,
 p {
   margin: 0;
+}
+
+h2 {
+  font: var(--type-heading);
+}
+
+h3 {
+  font: var(--type-title);
 }
 
 button,
@@ -80,8 +153,12 @@ button:disabled {
   opacity: 0.45;
 }
 
+a {
+  color: var(--accent);
+}
+
 :focus-visible {
-  outline: 2px solid var(--ink);
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 
@@ -89,51 +166,105 @@ button:disabled {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  min-height: 38px;
-  padding: 0 14px;
-  border: 1px solid var(--line);
+  gap: var(--space-2);
+  min-height: var(--control);
+  padding: 0 var(--space-4) 0 var(--space-3);
   border-radius: var(--radius);
   background: var(--raised);
-  font-weight: 550;
+  box-shadow: inset 0 0 0 1px var(--line);
+  font: var(--type-label);
   white-space: nowrap;
 }
 
+.button:not(:has(.icon)) {
+  padding: 0 var(--space-4);
+}
+
 .button.primary {
-  border-color: var(--button);
-  background: var(--button);
-  color: var(--button-ink);
+  background: var(--accent);
+  box-shadow: none;
+  color: var(--accent-ink);
+}
+
+/* Only an icon. Its name is in aria-label, and `data-tip` shows it to people who point at it. */
+.icon-button {
+  position: relative;
+  display: inline-grid;
+  flex: none;
+  width: var(--control);
+  height: var(--control);
+  place-items: center;
+  border-radius: var(--radius);
+}
+
+.icon-button.small {
+  width: var(--control-small);
+  height: var(--control-small);
+}
+
+.icon-button[aria-pressed="true"] {
+  background: var(--raised);
+}
+
+/* A quiet action that belongs to the text next to it. */
+.link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: var(--control-small);
+  border-radius: var(--radius-small);
+  color: var(--muted);
 }
 
 .segments {
-  display: inline-flex;
-  border: 1px solid var(--line);
+  display: flex;
+  gap: var(--space-half);
+  padding: var(--space-half);
   border-radius: var(--radius);
   background: var(--raised);
-  padding: 2px;
+  box-shadow: inset 0 0 0 1px var(--line);
 }
 
 .segments button {
-  min-height: 32px;
-  padding: 0 12px;
-  border-radius: 6px;
+  display: inline-flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: calc(var(--control) - 2 * var(--space-half));
+  padding: 0 var(--space-3);
+  border-radius: calc(var(--radius) - var(--space-half));
   color: var(--muted);
   white-space: nowrap;
 }
 
-.segments button[aria-pressed="true"],
-.segments button[aria-selected="true"] {
+.segments button[aria-pressed="true"] {
   background: var(--ink);
   color: var(--panel);
 }
 
 .field {
   width: 100%;
-  min-height: 38px;
-  padding: 0 10px;
+  min-height: var(--control);
+  padding: 0 var(--space-3);
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--raised);
+  font: var(--type-field);
+}
+
+select.field {
+  padding-right: var(--space-8);
+  background:
+    linear-gradient(45deg, #0000 50%, var(--muted) 0) right 17px center / 5px 5px no-repeat,
+    linear-gradient(-45deg, #0000 50%, var(--muted) 0) right 12px center / 5px 5px no-repeat,
+    var(--raised);
+  appearance: none;
+}
+
+.hint {
+  color: var(--muted);
+  font: var(--type-caption);
 }
 
 .visually-hidden {
@@ -146,22 +277,70 @@ button:disabled {
 }
 
 dialog {
-  width: min(460px, calc(100vw - 32px));
-  max-height: calc(100dvh - 32px);
+  width: min(480px, calc(100vw - 2 * var(--space-4)));
+  max-height: calc(100dvh - 2 * var(--space-4));
   overflow: auto;
-  padding: 24px;
+  padding: var(--space-6);
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--radius-large);
   background: var(--panel);
   color: var(--ink);
 }
 
 dialog::backdrop {
-  background: rgb(0 0 0 / 0.45);
+  background: var(--backdrop);
+}
+
+@media (hover: hover) {
+  .button:not(.primary, :disabled):hover,
+  .icon-button:not(:disabled):hover {
+    background: var(--hover);
+  }
+
+  .button.primary:not(:disabled):hover {
+    background: color-mix(in srgb, var(--accent) 88%, var(--ink));
+  }
+
+  .link:not(:disabled):hover,
+  .segments button:not(:disabled, [aria-pressed="true"]):hover {
+    color: var(--ink);
+  }
+
+  [data-tip]::after {
+    position: absolute;
+    z-index: 5;
+    top: calc(100% + var(--space-1));
+    left: 50%;
+    padding: var(--space-1) var(--space-2);
+    border-radius: var(--radius-small);
+    background: var(--ink);
+    color: var(--panel);
+    content: attr(data-tip) / "";
+    font: var(--type-caption);
+    opacity: 0;
+    pointer-events: none;
+    transform: translateX(-50%);
+    white-space: nowrap;
+  }
+
+  /* At the edge of the window a centred label would be cut off. */
+  [data-tip].tip-left::after {
+    right: 0;
+    left: auto;
+    transform: none;
+  }
+
+  [data-tip]:hover::after,
+  [data-tip]:focus-visible::after {
+    opacity: 1;
+    transition: opacity 0.1s 0.4s;
+  }
 }
 
 @media (prefers-reduced-motion: no-preference) {
   .button,
+  .icon-button,
+  .link,
   .segments button {
     transition:
       background-color 0.12s,
