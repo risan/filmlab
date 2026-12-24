@@ -448,3 +448,23 @@ test("a look is shared through the list of apps", async ({ page }) => {
   await expect(page).toHaveTitle(/#look=3&name=Neon\+night&film=cinestill_800t/);
   await expect(page.getByLabel("could not copy the link")).toBeHidden();
 });
+
+test("the window to copy a look fits, and its button stays in sight", async ({ page }) => {
+  await openApp(page);
+  const files = Array.from({ length: 12 }, () => fixture("rotated.jpg"));
+  await page.getByTestId("photo-files").setInputFiles(files);
+  await page.getByRole("button", { name: "This photo only" }).tap();
+
+  for (const size of [
+    { width: 412, height: 839 },
+    { width: 320, height: 568 },
+  ]) {
+    await page.setViewportSize(size);
+    await page.getByRole("button", { name: "Copy this look to other photos" }).tap();
+    const dialog = page.getByRole("dialog", { name: "Copy this look" });
+    await expect(dialog.getByRole("checkbox")).toHaveCount(11);
+    await expect(dialog.getByRole("button", { name: /^Copy to/ })).toBeInViewport({ ratio: 1 });
+    expect(await dialog.evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0);
+    await dialog.getByRole("button", { name: "Cancel" }).tap();
+  }
+});

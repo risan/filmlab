@@ -170,7 +170,11 @@ interface Step {
   crop?: ShapedCrop;
   /** Missing when the photo had no look of its own. */
   settings?: Settings;
+  /** Only in steps that changed the looks of several photos at once, and nothing else. */
+  looks?: { photoId: string; settings?: Settings }[];
 }
+
+const ownLook = (photo: PhotoItem): Settings | undefined => photo.own && { ...toRaw(photo.own) };
 
 const past = ref<Step[]>([]);
 /** What was undone, for redo. Any new change makes it meaningless. */
@@ -259,6 +263,27 @@ function travel(from: Step[], to: Step[]): void {
     return;
   }
 
+  if (step.looks) {
+    const changed = step.looks.flatMap(({ photoId, settings: own }) => {
+      const photo = photos.value.find((item) => item.id === photoId);
+
+      return photo ? [{ photo, own }] : [];
+    });
+    to.push({
+      looks: changed.map(({ photo }) => ({ photoId: photo.id, settings: ownLook(photo) })),
+    });
+
+    for (const { photo, own } of changed) {
+      photo.own = own;
+    }
+
+    if (!changed.some(({ photo }) => photo.id === activeId.value)) {
+      activeId.value = changed[0]!.photo.id;
+    }
+
+    return;
+  }
+
   if (!step.photoId) {
     to.push({ settings: { ...toRaw(shared) } });
     Object.assign(shared, step.settings);
@@ -273,7 +298,7 @@ function travel(from: Step[], to: Step[]): void {
       to.push({ photoId: photo.id, crop: { ...toRaw(photo.crop ?? WHOLE) } });
       photo.crop = step.crop;
     } else {
-      to.push({ photoId: photo.id, settings: photo.own && { ...toRaw(photo.own) } });
+      to.push({ photoId: photo.id, settings: ownLook(photo) });
       photo.own = step.settings;
     }
 
@@ -298,8 +323,40 @@ export function setOwnLook(own: boolean): void {
   }
 
   endGesture();
-  remember({ photoId: photo.id, settings: photo.own && { ...toRaw(photo.own) } });
+  remember({ photoId: photo.id, settings: ownLook(photo) });
   photo.own = own ? { ...toRaw(shared) } : undefined;
+}
+
+/**
+ * Gives other photos the look of the open one, as one step for undo. When that photo follows the shared look, they
+ * follow it too.
+ */
+export function copyLook(ids: ReadonlySet<string>): void {
+  const source = active.value;
+
+  if (!source) {
+    return;
+  }
+
+  const look = JSON.stringify(source.own);
+  const targets = photos.value.filter(
+    (photo) => ids.has(photo.id) && JSON.stringify(photo.own) !== look,
+  );
+
+  if (targets.length > 0) {
+    endGesture();
+    remember({
+      looks: targets.map((photo) => ({ photoId: photo.id, settings: ownLook(photo) })),
+    });
+
+    for (const photo of targets) {
+      photo.own = ownLook(source);
+    }
+  }
+
+  notify(
+    ids.size === 1 ? "Copied this look to 1 photo." : `Copied this look to ${ids.size} photos.`,
+  );
 }
 
 watch(panelOpen, (open) => writeStorage(PANEL_KEY, open ? "open" : "closed"));
@@ -599,6 +656,17 @@ export function discard(items: PhotoItem[]): void {
 
 export const removeAllPhotos = (): void => discard(photos.value.filter((photo) => !photo.sample));
 
+/** The steps that are left when a photo is gone. */
+function withoutPhoto(steps: Step[], id: string): Step[] {
+  return steps
+    .map((step) =>
+      step.looks?.some(({ photoId }) => photoId === id)
+        ? { looks: step.looks.filter(({ photoId }) => photoId !== id) }
+        : step,
+    )
+    .filter((step) => step.photoId !== id && step.looks?.length !== 0);
+}
+
 export function removePhoto(id: string): void {
   const index = photos.value.findIndex((photo) => photo.id === id);
 
@@ -607,8 +675,8 @@ export function removePhoto(id: string): void {
   }
 
   photos.value.splice(index, 1);
-  past.value = past.value.filter((step) => step.photoId !== id);
-  future.value = future.value.filter((step) => step.photoId !== id);
+  past.value = withoutPhoto(past.value, id);
+  future.value = withoutPhoto(future.value, id);
 
   if (activeId.value === id) {
     activeId.value = (photos.value[index] ?? photos.value[index - 1])?.id;
