@@ -513,7 +513,7 @@ function buildRelease(env = process.env) {
   return env.WORKERS_CI_COMMIT_SHA?.slice(0, 7);
 }
 async function uploadFromMain(directory, prefix, env, request) {
-  if (env.WORKERS_CI_BRANCH !== "main") {
+  if (env.WORKERS_CI !== "1" || env.WORKERS_CI_BRANCH !== "main") {
     return;
   }
   if (!env.OOOPS_UPLOAD_TOKEN) {
@@ -528,11 +528,22 @@ async function uploadFromMain(directory, prefix, env, request) {
     console.warn(`Warning: source maps are missing for this release. ${error.message}`);
   }
 }
+async function findMaps(directory) {
+  const maps = [];
+  for (const entry of await readdir2(directory, { withFileTypes: true })) {
+    const path = join(directory, entry.name);
+    if (entry.name.endsWith(".map")) {
+      maps.push(path);
+    } else if (entry.isDirectory()) {
+      maps.push(...await findMaps(path));
+    }
+  }
+  return maps;
+}
 async function publishMaps(directory, { prefix = "/", env = process.env, request = fetch } = {}) {
   await uploadFromMain(directory, prefix, env, request);
-  const names = (await readdir2(directory, { recursive: true })).filter((name) => name.endsWith(".map"));
-  for (const name of names) {
-    await rm(join(directory, name));
+  for (const path of await findMaps(directory)) {
+    await rm(path);
   }
 }
 export {

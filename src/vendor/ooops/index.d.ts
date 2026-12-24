@@ -1,4 +1,4 @@
-export declare const SDK_NAME = "ooops-js/0.3.0";
+export declare const SDK_NAME = "ooops-js/0.4.0";
 export type Level = "error" | "warning" | "info";
 export type Options = {
     endpoint: string;
@@ -17,6 +17,8 @@ export type Options = {
     breadcrumbs?: boolean;
     /** Include screen and viewport dimensions. Default true. */
     captureDisplay?: boolean;
+    /** Remove quoted text, links, email addresses, numbers and object fields from what is sent. Default false. */
+    redact?: boolean;
 };
 export type CaptureOptions = {
     level?: Level;
@@ -32,6 +34,7 @@ export declare class Client {
     private readonly startedAt;
     private readonly display;
     private readonly collect;
+    private readonly redact;
     private readonly buffer;
     private readonly session;
     private readonly cleanups;

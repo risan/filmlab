@@ -1,23 +1,30 @@
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { afterEach, expect, it, vi } from "vitest";
-import { HOST, startErrorReports } from "../../src/errors";
+import { ORIGIN, startErrorReports } from "../../src/errors";
 
 const VENDOR = "src/vendor/ooops";
 
 afterEach(() => vi.unstubAllGlobals());
 
 it("sends nothing outside the live site", () => {
-  for (const hostname of [undefined, "localhost", `preview.${HOST}`, "filmlab.example.com"]) {
-    expect(startErrorReports(hostname)).toBeNull();
+  for (const origin of [
+    undefined,
+    "http://localhost:5173",
+    "https://preview.filmlab.risanb.com",
+    "https://filmlab.example.com",
+    `${ORIGIN}:8443`,
+  ]) {
+    expect(startErrorReports(origin)).toBeNull();
   }
 });
 
 it("sends an error of the live site to the one address that the page allows", async () => {
   const send = vi.fn(async (_url: string, _init: { body: string }) => new Response("{}"));
   vi.stubGlobal("fetch", send);
-  const client = startErrorReports(HOST, "0123456")!;
-  client.captureException(new Error("boom"));
+  const client = startErrorReports(ORIGIN, "0123456")!;
+  client.captureException(new Error('Cannot read "Budi.jpg"', { cause: { file: "Budi.jpg" } }));
+  client.captureException({ name: "Budi.jpg" });
   await client.flush();
   client.close();
 
@@ -26,6 +33,8 @@ it("sends an error of the live site to the one address that the page allows", as
   const [endpoint, key] = url.split("?key=");
   expect(key).toBe("6086d6e6be08b47e9a6c9b5951043113");
   expect(JSON.parse(body)).toMatchObject({ release: "0123456", environment: "production" });
+  expect(body).toContain("Cannot read <text>");
+  expect(body).not.toContain("Budi");
   const policy = /^ {2}Content-Security-Policy: (.*)$/m.exec(
     readFileSync("public/_headers", "utf8"),
   );

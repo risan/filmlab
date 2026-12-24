@@ -64,7 +64,7 @@ export default defineConfig({
     bundledStocks(),
     plainWorkers(),
     onlyListedPackages(),
-    licenses("https://github.com/risan/filmlab", ["Vue", "Archivo font"]),
+    licenses("https://github.com/risan/filmlab", ["Vue", "Ooops! error reports", "Archivo font"]),
   ],
   worker: { format: "es", plugins: () => [bundledStocks(), onlyListedPackages()] },
   build: {

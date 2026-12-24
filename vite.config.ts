@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import vue from "@vitejs/plugin-vue";
 import { loadEnv, type Plugin } from "vite";
 import { defineConfig } from "vitest/config";
@@ -13,6 +13,7 @@ type Part = [name: string, folder: string, files: string[], inside?: string[]];
 const PARTS: Part[] = [
   ["Film Lab", ".", ["LICENSE", "public/film-data-license.txt"]],
   ["Vue", "node_modules/vue", ["LICENSE"]],
+  ["Ooops! error reports", "src/vendor/ooops", ["LICENSE"]],
   ["Archivo font", "node_modules/@fontsource-variable/archivo", ["LICENSE"]],
   [
     "LibRaw and its WebAssembly bindings",
@@ -61,7 +62,10 @@ export function licenses(sourceUrl: string | undefined, without: string[] = []):
       const parts = PARTS.filter(([name]) => !without.includes(name));
       const source = parts
         .map(([name, folder, files, inside = []]) => {
-          const { version, homepage } = JSON.parse(readFileSync(`${folder}/package.json`, "utf8"));
+          const about = `${folder}/package.json`;
+          const { version = "", homepage } = existsSync(about)
+            ? JSON.parse(readFileSync(about, "utf8"))
+            : {};
           const heading = `${name} ${version}\n${folder === "." ? (sourceUrl ?? "") : (homepage ?? "")}`;
 
           const paths = [

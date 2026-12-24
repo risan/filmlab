@@ -1280,6 +1280,7 @@ test("the licences of all parts come with the site", async ({ request }) => {
     "CC BY-SA 4.0",
     "SIL OPEN FONT LICENSE",
     "Yuxi (Evan) You",
+    "Ooops!",
     // LibRaw and what it contains.
     "LibRaw LLC",
     "This code is licensed under a (3-clause) BSD license as follows",

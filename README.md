@@ -53,7 +53,8 @@ Errors on `filmlab.risanb.com` go to [Ooops!](https://github.com/risan/ooops), t
 `errors.risanb.com`. A copy of the site on another address sends nothing. `src/errors.ts` starts it.
 
 A report holds the error and its stack, the browser, the screen and window size, and up to 15 recent steps: the kind of
-control clicked, and failed requests. It never holds a photo, the name of a file or typed text.
+control clicked, and failed requests. It never holds a photo. Quoted text, links, email addresses and numbers are
+removed from error messages, because they can hold the name of a file or typed text.
 
 The build makes source maps, so that a report shows the original file and line. A build of `main` in Workers Builds
 uploads them with the build secret `OOOPS_UPLOAD_TOKEN`, which only production builds may have. Every build then deletes
