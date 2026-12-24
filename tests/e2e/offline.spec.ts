@@ -492,11 +492,29 @@ test("without internet, the version opens that has the decoder of a kept photo",
   await settle(page);
   site.version = "b";
   site.stuck = /assets\/(raw|libraw)/;
+  // Reading the kept photos takes a while on a slow computer. Until then, nobody knows what they need.
+  await page.evaluate(() => sessionStorage.setItem("slow", "yes"));
+  await page.addInitScript(() => {
+    if (sessionStorage.getItem("slow")) {
+      const listen = IDBOpenDBRequest.prototype.addEventListener;
+      IDBOpenDBRequest.prototype.addEventListener = function late(
+        this: IDBOpenDBRequest,
+        name: string,
+        listener: EventListener,
+      ) {
+        const wait = name === "success" ? 3000 : 0;
+        listen.call(this, name, (event) =>
+          wait ? setTimeout(() => listener(event), wait) : listener(event),
+        );
+      } as typeof listen;
+    }
+  });
   await page.reload();
   await expect.poll(() => versionOf(page)).toBe("b");
   await expect.poll(() => storedLike(page, /stored-page/)).toBe(2);
   await settle(page);
 
+  await page.evaluate(() => sessionStorage.removeItem("slow"));
   site.goDown();
   await page.reload();
   await waitForPhoto(page);

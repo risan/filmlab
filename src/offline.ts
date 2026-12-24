@@ -48,7 +48,20 @@ function* neededFiles({ rest }: Version): Generator<string> {
   }
 }
 
-/** Lets the app open without internet. See public/sw.js. */
+/** After everything that the first picture needs. Something else in the page can take forever to load. */
+async function pageLoaded(): Promise<void> {
+  if (document.readyState !== "complete") {
+    await new Promise((resolve) => {
+      window.addEventListener("load", resolve);
+      setTimeout(resolve, 5000);
+    });
+  }
+}
+
+/**
+ * Lets the app open without internet. See public/sw.js. Call it when the photos of the last visit are back: the worker
+ * trusts that it hears about everything that is needed.
+ */
 export async function workOffline(): Promise<void> {
   const list = document.getElementById("files")?.textContent;
 
@@ -56,6 +69,8 @@ export async function workOffline(): Promise<void> {
   if (!list) {
     return;
   }
+
+  await pageLoaded();
 
   // Some private windows refuse all of this. The app works without it.
   try {

@@ -14,6 +14,7 @@ import { isChanged } from "../controls";
 import { ACCEPT } from "../io/decode";
 import { keepPhotos } from "../kept-photos";
 import { readLook } from "../look-link";
+import { workOffline } from "../offline";
 import {
   active,
   addFiles,
@@ -229,6 +230,7 @@ onMounted(async () => {
   const hasPhotos = await keepPhotos();
   hasStarted = true;
   followLink();
+  void workOffline();
 
   if (!hasPhotos) {
     await addSamples();
