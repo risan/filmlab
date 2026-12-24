@@ -104,6 +104,8 @@ const MAX_CANVAS_PIXELS = 4_000_000;
 /** Largest part of a photo that is put on the graphics card for looking at details. */
 const MAX_DETAIL_PIXELS = 16_000_000;
 const THUMBNAIL_CACHE = 64;
+/** As many films as can be compared at once. */
+const LARGE_CACHE = 4;
 
 const nextTick = () => new Promise<void>((resolve) => setTimeout(resolve, 4));
 
@@ -132,6 +134,7 @@ export class Engine {
     () => new Worker(new URL("./tables.worker.ts", import.meta.url), { type: "module" }),
   );
   private readonly smallTables = new Map<string, Promise<Tables>>();
+  private readonly largeTables = new Map<string, Promise<Tables>>();
   /** The last picture that was used for a thumbnail. The film list draws the same one on every film. */
   private smallPhoto?: { source: Thumbnail; photo: PhotoTexture; id: string };
   private nextSmallId = 0;
@@ -399,6 +402,29 @@ export class Engine {
     }
 
     return this.tableWorker.request<Tables>({ settings, size });
+  }
+
+  /** Keeps the newest tables, up to `limit`. */
+  private cachedTables(
+    cache: Map<string, Promise<Tables>>,
+    limit: number,
+    settings: Settings,
+    size: number,
+  ): Promise<Tables> {
+    const key = tablesKey(settings, size);
+    let promise = cache.get(key);
+
+    if (!promise) {
+      promise = this.buildTables(settings, size);
+      promise.catch(() => cache.delete(key));
+      cache.set(key, promise);
+
+      if (cache.size > limit) {
+        cache.delete(cache.keys().next().value!);
+      }
+    }
+
+    return promise;
   }
 
   invalidate(): void {
@@ -726,20 +752,7 @@ export class Engine {
     crop: Crop = WHOLE,
   ): Promise<boolean> {
     const settings = usedSettings(look);
-    const key = tablesKey(settings, DRAFT_SIZE);
-    let promise = this.smallTables.get(key);
-
-    if (!promise) {
-      promise = this.buildTables(settings, DRAFT_SIZE);
-      promise.catch(() => this.smallTables.delete(key));
-      this.smallTables.set(key, promise);
-
-      if (this.smallTables.size > THUMBNAIL_CACHE) {
-        this.smallTables.delete(this.smallTables.keys().next().value!);
-      }
-    }
-
-    const tables = await promise;
+    const tables = await this.cachedTables(this.smallTables, THUMBNAIL_CACHE, settings, DRAFT_SIZE);
 
     if (!wanted()) {
       return false;
@@ -801,6 +814,61 @@ export class Engine {
       throw error;
     } finally {
       renderer.release(textures);
+    }
+
+    target.width = width;
+    target.height = height;
+    target.getContext("2d")!.putImageData(image, 0, 0);
+
+    return true;
+  }
+
+  /**
+   * Draws the open photo with other settings on another canvas, to compare films. `size` is the one on
+   * screen, in the shape of the picture.
+   * Returns false when it was not drawn, because it was no longer wanted or no photo is open.
+   */
+  async drawOpen(
+    target: HTMLCanvasElement,
+    look: Settings,
+    size: { width: number; height: number },
+    wanted: () => boolean,
+  ): Promise<boolean> {
+    const settings = usedSettings(look);
+    const tables = await this.cachedTables(this.largeTables, LARGE_CACHE, settings, FINAL_SIZE);
+    const { open, renderer } = this;
+
+    if (!open || !wanted() || renderer.context.gl.isContextLost()) {
+      return false;
+    }
+
+    const frame = this.framing(open);
+    const { width, height } = Engine.canvasSize(size.width, size.height, window.devicePixelRatio);
+    const view = { frameWidth: width, frameHeight: height, x: 0, y: 0, width, height };
+    // A small crop is sharper in the part that the viewer has loaded for it.
+    const detail =
+      open.detail && covers(open.detail.part, photoArea(frame, shareOf(view)))
+        ? open.detail
+        : undefined;
+    const shot = this.shot(open, detail?.part ?? open.overview, frame, detail?.key ?? "overview");
+    const image = new ImageData(width, height);
+    // Its memory is needed for a moment only, and several films would need it at the same time.
+    const pipeline = new Pipeline(renderer);
+    const textures = renderer.upload(tables);
+    let reading: Promise<void>;
+
+    try {
+      pipeline.render(shot, textures, settings, view);
+      reading = this.readBack({ x: 0, y: 0, width, height }, image.data);
+    } finally {
+      pipeline.dispose();
+      renderer.release(textures);
+    }
+
+    await reading;
+
+    if (!wanted() || this.open !== open) {
+      return false;
     }
 
     target.width = width;

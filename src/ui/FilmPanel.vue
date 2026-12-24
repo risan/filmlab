@@ -4,7 +4,8 @@ import { FILM, shownControls } from "../controls";
 import { DEFAULTS } from "../engine/settings";
 import { FILM_GROUPS, filmCard, filmPath, filmsByMaker, type FilmGroup } from "../films";
 import { active, change, dragging, favourites, settings, toggleFavourite } from "../store";
-import { clearSmall, drawSmall, restored } from "./engine-host";
+import CompareDialog from "./CompareDialog.vue";
+import { clearSmall, drawSmall, photoSize, restored } from "./engine-host";
 import AppIcon from "./kit/AppIcon.vue";
 import GroupIcon from "./kit/GroupIcon.vue";
 import MakerBadge from "./kit/MakerBadge.vue";
@@ -18,6 +19,7 @@ const kept = ref<string[]>([]);
 const sections = computed(() => filmsByMaker(group.value, kept.value));
 const cards = computed(() => sections.value.flatMap((section) => section.films));
 const chosen = computed(() => filmCard(settings.value.film));
+const compareDialog = useTemplateRef("compareDialog");
 const canvases = useTemplateRef<HTMLCanvasElement[]>("canvases");
 /** On a small picture, a finger would press the heart by accident. There it is only a mark. */
 const canHover = matchMedia("(hover: hover)").matches;
@@ -117,6 +119,16 @@ watch(
     >
       <AppIcon name="heart" />
     </button>
+    <button
+      type="button"
+      class="link compare"
+      aria-label="Compare films"
+      :disabled="!photoSize"
+      @click="compareDialog!.open()"
+    >
+      <AppIcon name="films" /><span class="word">Compare<span class="more"> films</span></span>
+    </button>
+    <CompareDialog ref="compareDialog" />
   </section>
   <div class="groups" role="group" aria-label="Kind of film">
     <button
@@ -190,7 +202,18 @@ watch(
 <style scoped>
 .chosen {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--space-3);
+}
+
+.chosen > div {
+  flex: 1;
+  min-width: 0;
+}
+
+/* On a line of its own. */
+.compare {
+  margin-right: 50%;
 }
 
 .large {
@@ -325,8 +348,23 @@ watch(
   }
 
   .about,
-  .maker {
+  .maker,
+  .more {
     display: none;
+  }
+
+  .chosen {
+    flex-wrap: nowrap;
+  }
+
+  .compare {
+    flex: none;
+    order: 1;
+    margin-right: 0;
+  }
+
+  .chosen .favourite {
+    order: 2;
   }
 
   .large {
@@ -362,6 +400,12 @@ watch(
 
   .sliders {
     margin-top: var(--space-3);
+  }
+}
+
+@media (max-width: 379px) {
+  .compare .word {
+    display: none;
   }
 }
 </style>

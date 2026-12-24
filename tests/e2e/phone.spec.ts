@@ -506,3 +506,36 @@ test("the window to copy a look fits, and its button stays in sight", async ({ p
     await dialog.getByRole("button", { name: "Cancel" }).tap();
   }
 });
+
+test("two films can be compared on every phone without scrolling", async ({ page }) => {
+  await openApp(page);
+  const dialog = page.getByRole("dialog", { name: "Compare films" });
+
+  for (const photo of [/^Photo 1/, /^Photo 2/]) {
+    await page.getByRole("button", { name: photo }).tap();
+    await expect(page.getByText("Opening photo…")).toBeHidden();
+
+    for (const [width, height] of [
+      [412, 839],
+      [320, 568],
+      [844, 390],
+    ] as const) {
+      await page.setViewportSize({ width, height });
+      await page.getByRole("button", { name: "Compare films" }).tap();
+      await expect(dialog.getByRole("img", { name: /^Your photo on/ })).toHaveCount(2);
+      await expect(dialog.locator("canvas[aria-busy=true]")).toHaveCount(0);
+      await expect(dialog.getByRole("button", { name: "Add a film" })).toBeHidden();
+      const sizes = await dialog.evaluate((element) => [
+        element.scrollWidth - element.clientWidth,
+        element.scrollHeight - element.clientHeight,
+      ]);
+      expect(sizes, `${width} by ${height}`).toEqual([0, 0]);
+
+      for (const button of await dialog.getByRole("button", { name: /^Use/ }).all()) {
+        await expect(button).toBeInViewport({ ratio: 1 });
+      }
+
+      await dialog.getByRole("button", { name: "Close" }).tap();
+    }
+  }
+});

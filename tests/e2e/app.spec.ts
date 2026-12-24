@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { addExif, readExif } from "../../src/io/exif";
 import {
   addPhotos,
@@ -2057,4 +2057,113 @@ test("a look can be sent as a link, and opened without losing the own one", asyn
   await openTab(page, "Film");
   await expect(page.getByRole("heading", { name: "CineStill 800T" })).toBeVisible();
   expect(watch.problems).toEqual([]);
+});
+
+/** Average colour of the same part of a 4:3 photo, however large it is on screen and whatever is around it. */
+async function skyOf(page: Page, picture: Locator): Promise<number[]> {
+  const box = (await picture.boundingBox())!;
+  const width = Math.min(box.width, (box.height * 4) / 3);
+  const height = (width * 3) / 4;
+  const shot = await page.screenshot({
+    clip: {
+      x: box.x + (box.width - width) / 2 + width * 0.7,
+      y: box.y + (box.height - height) / 2 + height * 0.05,
+      width: width * 0.2,
+      height: height * 0.2,
+    },
+  });
+
+  return page.evaluate(async (base64) => {
+    const bytes = Uint8Array.from(atob(base64), (character) => character.charCodeAt(0));
+    const bitmap = await createImageBitmap(new Blob([bytes]));
+    const context = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d")!;
+    context.drawImage(bitmap, 0, 0);
+    const { data } = context.getImageData(0, 0, bitmap.width, bitmap.height);
+    const sums = [0, 0, 0];
+
+    for (let i = 0; i < data.length; i += 4) {
+      for (let k = 0; k < 3; k++) {
+        sums[k]! += data[i + k]!;
+      }
+    }
+
+    return sums.map((sum) => sum / (data.length / 4));
+  }, shot.toString("base64"));
+}
+
+test("compares films on large pictures, and uses the one that is chosen", async ({ page }) => {
+  const watch = await openApp(page);
+  // The comparison shows what the photo will look like, so it needs the sliders too.
+  await openTab(page, "Edit");
+  await setSlider(page, "Brightness", "-1");
+  await openTab(page, "Film");
+  const viewer = page.locator(".area canvas");
+  const portra = await skyOf(page, viewer);
+  await page.getByRole("button", { name: "Compare films" }).click();
+  const dialog = page.getByRole("dialog", { name: "Compare films" });
+  const pictures = dialog.getByRole("img", { name: /^Your photo on/ });
+  const waiting = dialog.locator("canvas[aria-busy=true]");
+  await expect(pictures).toHaveCount(2);
+  await expect(waiting).toHaveCount(0);
+  const box = (await pictures.first().boundingBox())!;
+  expect(box.width).toBeGreaterThan(500);
+  expect(await pictures.first().evaluate((canvas) => (canvas as HTMLCanvasElement).width)).toBe(
+    Math.round(box.width),
+  );
+  expect(difference(await skyOf(page, pictures.first()), portra)).toBeLessThan(2);
+
+  await choose(page, "Film 2", "Velvia 50");
+  await dialog.getByRole("button", { name: "Add a film" }).click();
+  await dialog.getByRole("button", { name: "Add a film" }).click();
+  await expect(pictures).toHaveCount(4);
+  await expect(waiting).toHaveCount(0);
+  await expect(dialog.getByRole("button", { name: "Add a film" })).toBeHidden();
+  // Every film is there only once.
+  const names = await pictures.evaluateAll((list) => list.map((canvas) => canvas.ariaLabel));
+  expect(new Set(names).size).toBe(4);
+  await dialog.getByRole("combobox", { name: "Film 1" }).click();
+  await expect(dialog.getByRole("option", { name: "Velvia 50" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "Remove Kodak Gold 200" }).click();
+  await expect(pictures).toHaveCount(3);
+  await expect(waiting).toHaveCount(0);
+
+  const velvia = await skyOf(page, pictures.nth(1));
+  await expect(pictures.nth(1)).toHaveAccessibleName("Your photo on Fujifilm Velvia 50");
+  expect(difference(velvia, portra)).toBeGreaterThan(20);
+  await dialog.getByRole("button", { name: "Use Fujifilm Velvia 50" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole("heading", { name: "Fujifilm Velvia 50" })).toBeVisible();
+  await expect.poll(async () => difference(await skyOf(page, viewer), velvia)).toBeLessThan(2);
+  await openTab(page, "Edit");
+  await expect(slider(page, "Brightness")).toHaveValue("-1");
+
+  // One step back brings the film before. A press on a picture chooses it as well.
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await openTab(page, "Film");
+  await expect(page.getByRole("heading", { name: "Kodak Portra 400" })).toBeVisible();
+  await page.getByRole("button", { name: "Compare films" }).click();
+  await pictures.nth(1).click();
+  await expect(page.getByRole("heading", { name: "Fujifilm Velvia 50" })).toBeVisible();
+  expect(watch.problems).toEqual([]);
+});
+
+test("comparing films shows the crop, and says when a film cannot be loaded", async ({ page }) => {
+  await page.route("**/kodak_gold_200.bin", (route) => route.abort());
+  await openApp(page);
+  await openTab(page, "Crop");
+  await page.getByRole("button", { name: "Turn left" }).click();
+  await openTab(page, "Film");
+  await page.getByRole("button", { name: "Compare films" }).click();
+  const dialog = page.getByRole("dialog", { name: "Compare films" });
+  await expect(dialog.getByRole("alert")).toContainText("This film could not be loaded");
+  const picture = dialog.getByRole("img", { name: "Your photo on Kodak Portra 400" });
+  await expect(picture).toHaveAttribute("aria-busy", "false");
+  const { width, height } = (await picture.boundingBox())!;
+  expect(height / width).toBeCloseTo(4 / 3, 1);
+  // Another film takes its place, and the message goes away.
+  await choose(page, "Film 2", "Velvia 50");
+  await expect(dialog.getByRole("alert")).toBeHidden();
+  await expect(dialog.locator("canvas[aria-busy=true]")).toHaveCount(0);
 });

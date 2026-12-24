@@ -1,0 +1,45 @@
+export interface Size {
+  width: number;
+  height: number;
+}
+
+export interface PictureGrid extends Size {
+  columns: number;
+}
+
+/**
+ * Places pictures of one shape so that they get as large as possible in an area. `below` says how much height the
+ * controls below a picture need, when it has that width for itself.
+ */
+export function pictureGrid(
+  count: number,
+  area: Size,
+  shape: Size,
+  gap: number,
+  below: (width: number) => number,
+): PictureGrid {
+  let best: PictureGrid = { columns: 1, width: 0, height: 0 };
+
+  for (let columns = 1; columns <= count; columns++) {
+    const rows = Math.ceil(count / columns);
+
+    // One picture alone in the last row, next to two empty places, looks like a mistake.
+    if (rows * columns - count > 1) {
+      continue;
+    }
+
+    const roomX = (area.width - gap * (columns - 1)) / columns;
+    const roomY = (area.height - gap * (rows - 1)) / rows - below(roomX);
+    const scale = Math.max(0, Math.min(roomX / shape.width, roomY / shape.height));
+
+    if (columns === 1 || shape.width * scale > best.width) {
+      best = {
+        columns,
+        width: Math.floor(shape.width * scale),
+        height: Math.floor(shape.height * scale),
+      };
+    }
+  }
+
+  return best;
+}
