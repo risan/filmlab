@@ -101,6 +101,7 @@ function page(
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="stylesheet" href="${styles}" />
+    <script type="module" src="/visits.js"></script>
   </head>
   <body>
     <header>

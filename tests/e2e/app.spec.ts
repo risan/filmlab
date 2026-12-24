@@ -151,12 +151,17 @@ test("counts visits and broken links on the live address, and sends nothing else
     missing: "",
   });
 
+  const film = page.waitForRequest(`${stats}/api/v1/views`);
+  await page.goto(`${live}/films/kodak-gold-200/`);
+  expect((await film).postDataJSON()).toEqual({ site: "filmlab.risanb.com" });
+
   // The browser names a request before the list has it.
-  const all = ["/script.js", "/api/v1/views", "/script.js", "/api/v1/views"];
+  const all = Array.from({ length: 3 }, () => ["/script.js", "/api/v1/views"]).flat();
   await expect.poll(() => sent).toEqual(all);
 
   // A copy on another address sends nothing, also from its 404 page.
   await page.goto("/404.html", { waitUntil: "networkidle" });
+  await page.goto("/films/kodak-gold-200/", { waitUntil: "networkidle" });
   expect(sent).toEqual(all);
 });
 
