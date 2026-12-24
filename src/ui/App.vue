@@ -356,7 +356,7 @@ onBeforeUnmount(() => {
           aria-controls="panel"
           @click="openTab(item)"
         >
-          <AppIcon :name="item.icon" />{{ item.label }}
+          <AppIcon :name="item.icon" /><span class="label">{{ item.label }}</span>
         </button>
       </div>
       <button
@@ -504,7 +504,9 @@ aside {
 
 .tabs {
   display: flex;
+  container: tabs / inline-size;
   flex: none;
+  gap: var(--space-1);
   padding: 0 var(--space-2);
   border-bottom: 1px solid var(--line);
 }
@@ -512,12 +514,31 @@ aside {
 .tabs button {
   position: relative;
   display: grid;
-  flex: 1;
+  /* Long names get more room than short ones. */
+  flex: 1 1 auto;
+  min-width: 0;
   gap: var(--space-1);
   padding: var(--space-2) 0;
   justify-items: center;
   color: var(--muted);
   font: var(--type-micro);
+}
+
+.label {
+  overflow: hidden;
+  max-width: 100%;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* With larger text, there is only room for the name of the open one. A screen reader still reads them all. */
+@container tabs (width < calc(24px + 9.9rem)) {
+  [aria-selected="false"] .label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+  }
 }
 
 .tabs button:hover {

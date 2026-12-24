@@ -829,6 +829,8 @@ canvas {
 
 .bar {
   display: flex;
+  /* The last resort: two rows, and never a button outside. */
+  flex-wrap: wrap;
   align-items: center;
   justify-content: center;
   gap: var(--space-3);
@@ -841,8 +843,8 @@ canvas {
   -webkit-touch-callout: none;
 }
 
-/* Too narrow for words next to the icons. */
-@container viewer (max-width: 719px) {
+/* Too narrow for words next to the icons. Larger text needs more room, and icons and gaps do not grow with it. */
+@container viewer (width < calc(384px + 21rem)) {
   .bar {
     justify-content: space-between;
     gap: var(--space-2);
@@ -862,7 +864,7 @@ canvas {
 }
 
 /* The smallest phones, and small ones held sideways. */
-@container viewer (max-width: 399px) {
+@container viewer (width < calc(342px + 3.6rem)) {
   .bar {
     gap: var(--space-1);
   }
@@ -870,6 +872,19 @@ canvas {
   .segments button,
   .hold {
     padding: 0 var(--space-2);
+  }
+}
+
+/* The same with larger text. */
+@container viewer (width < calc(248px + 3.6rem)) {
+  .segments button,
+  .hold {
+    padding: 0 var(--space-1);
+  }
+
+  /* So the tile stays wider than its text. */
+  .zoom button::before {
+    inset: var(--space-1) 0;
   }
 }
 

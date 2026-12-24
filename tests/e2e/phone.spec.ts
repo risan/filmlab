@@ -3,29 +3,51 @@ import { choose, comparison, fixture, openApp, openTab } from "./app-page";
 
 const FINGERS = "Only in Chromium, a test can move fingers over the screen";
 
-test("the top bar fits every screen with every size of text", async ({ page }) => {
+test("all three bars fit every screen with every size of text", async ({ page }) => {
   await openApp(page);
 
-  /** What the top bar shows. People can ask their browser for larger text. */
+  /** What the bars show. People can ask their browser for larger text. */
   const measure = () =>
     page.evaluate(() => {
       const header = document.querySelector("header")!;
       const title = header.querySelector("h1")!;
-      const isShown = (part: string) =>
-        header.querySelector<HTMLElement>(part)!.getClientRects().length > 0;
+      const viewer = document.querySelector(".viewer")!;
+      const bar = viewer.querySelector(".bar")!;
+      const tabs = document.querySelector(".tabs")!;
+      const isShown = (parent: Element, part: string) =>
+        parent.querySelector<HTMLElement>(part)!.getClientRects().length > 0;
+      const boxes = (parts: Iterable<Element>) =>
+        [...parts].map((part) => part.getBoundingClientRect());
+      const end = (parts: Iterable<Element>) => Math.max(...boxes(parts).map(({ right }) => right));
 
       return [16, 20, 24, 32].map((text) => {
         document.documentElement.style.fontSize = `${text}px`;
+        // Names that are only there for screen readers are one pixel wide.
+        const names = [...tabs.querySelectorAll<HTMLElement>(".label")].filter(
+          ({ offsetWidth }) => offsetWidth > 1,
+        );
+        const places = boxes(names);
 
         return {
           text,
-          right: Math.max(
-            ...[...header.children].map((part) => part.getBoundingClientRect().right),
-          ),
-          words: isShown(".word"),
-          photos: isShown(".wide-only"),
+          right: end(header.children),
+          words: isShown(header, ".word"),
+          photos: isShown(header, ".wide-only"),
           name: getComputedStyle(title).fontSize !== "0px",
           isCut: title.scrollWidth > title.clientWidth,
+          tools: {
+            room: viewer.getBoundingClientRect().width,
+            past: end(bar.querySelectorAll("button")) - viewer.getBoundingClientRect().right,
+            rows: new Set(boxes(bar.children).map(({ top }) => Math.round(top))).size,
+            words: isShown(bar, ".wide-only"),
+          },
+          tabs: {
+            past: end(tabs.children) - tabs.getBoundingClientRect().right,
+            names: names.length,
+            open: tabs.querySelector<HTMLElement>("[aria-selected=true] .label")!.offsetWidth,
+            gap: Math.min(...places.slice(1).map(({ left }, i) => left - places[i]!.right)),
+            isCut: names.some(({ scrollWidth, clientWidth }) => scrollWidth > clientWidth),
+          },
         };
       });
     });
@@ -38,18 +60,29 @@ test("the top bar fits every screen with every size of text", async ({ page }) =
       await expect(page.getByRole("button", { name: "Save", exact: true })).toBeVisible();
     }
 
+    // The longest name.
+    await openTab(page, "Darkroom");
+
     for (const width of [
       320, 360, 390, 412, 430, 440, 480, 490, 559, 560, 600, 640, 667, 728, 844, 900, 1280,
     ]) {
       for (const height of [390, 800]) {
         await page.setViewportSize({ width, height });
 
-        for (const { text, right, words, photos, name, isCut } of await measure()) {
+        for (const seen of await measure()) {
+          const { text, right, words, photos, name, isCut, tools, tabs } = seen;
           const where = `${width} x ${height}, text ${text}, ${hasFont ? "own" : "other"} font`;
           expect(right, where).toBeLessThanOrEqual(width);
+          expect(tools.past, where).toBeLessThanOrEqual(0);
+          expect(tabs.past, where).toBeLessThanOrEqual(0);
+          expect(tabs.gap, where).toBeGreaterThan(3);
+          expect(tabs.open, where).toBeGreaterThan(1);
 
           if (hasFont) {
             expect(isCut, where).toBe(false);
+            expect(tabs.isCut, where).toBe(false);
+            // Two rows take the room of the photo, so only the largest text on the smallest phones gets them.
+            expect(tools.rows, where).toBe(text === 32 && tools.room < 305 ? 2 : 1);
           }
 
           // Nothing goes away before it has to.
@@ -57,11 +90,18 @@ test("the top bar fits every screen with every size of text", async ({ page }) =
             expect(words, where).toBe(width >= 360);
             expect(name, where).toBe(width >= 440);
             expect(photos, where).toBe(width >= 490);
+            expect(tools.words, where).toBe(tools.room >= 720);
+            expect(tabs.names, where).toBe(5);
           }
         }
       }
     }
   }
+
+  // A name that is not shown can still be read out.
+  await page.setViewportSize({ width: 568, height: 320 });
+  await expect(page.getByRole("tab")).toHaveText(["Film", "Edit", "Crop", "Darkroom", "Presets"]);
+  await expect(page.getByRole("tab", { name: "Presets", exact: true })).toBeVisible();
 });
 
 test("fits every phone screen, and every control can be reached", async ({ page }) => {
