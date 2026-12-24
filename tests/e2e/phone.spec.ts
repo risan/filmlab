@@ -722,7 +722,9 @@ test("two fingers zoom into both compared pictures, and one finger moves them", 
 
   await fingers("touchEnd");
   await expect(dialog.getByRole("button", { name: "Show the whole photo" })).toBeVisible();
-  await expect.poll(async () => Math.min(...(await linesOf(page, 2)))).toBeGreaterThan(30);
+  await expect
+    .poll(async () => Math.min(...(await linesOf(page, 2))), { timeout: 20_000 })
+    .toBeGreaterThan(30);
 
   for (const start of [-100, -100]) {
     await fingers("touchStart", start);
@@ -731,7 +733,9 @@ test("two fingers zoom into both compared pictures, and one finger moves them", 
     await fingers("touchEnd");
   }
 
-  await expect.poll(async () => Math.max(...(await linesOf(page, 2)))).toBeLessThan(20);
+  await expect
+    .poll(async () => Math.max(...(await linesOf(page, 2))), { timeout: 20_000 })
+    .toBeLessThan(20);
   await dialog.getByRole("button", { name: "Show the whole photo" }).tap();
   await comparison(page, 2);
 });

@@ -1,5 +1,14 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, toRaw, useTemplateRef } from "vue";
+import {
+  computed,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  toRaw,
+  useTemplateRef,
+  watch,
+} from "vue";
 import { framing, WHOLE } from "../engine/crop";
 import { Engine } from "../engine/engine";
 import { FILM_CARDS, filmCard, filmsIn, MAKERS } from "../films";
@@ -75,6 +84,15 @@ const fullSize = computed(() => {
   return shape.value.width / Engine.canvasSize(width, height, window.devicePixelRatio).width;
 });
 
+const mostZoom = computed(() => Math.max(2, fullSize.value * 4));
+
+// Larger pictures reach it earlier.
+watch(mostZoom, (limit) => {
+  if (place.value.zoom > limit) {
+    place.value = zoomedAt(place.value, limit);
+  }
+});
+
 /** Shows the photo in full size, or a small one twice as large as the window can. */
 function toggleZoom(): void {
   place.value =
@@ -91,9 +109,9 @@ const KEYS: Record<string, () => void> = {
 
 function shortcut(event: KeyboardEvent): void {
   const action = KEYS[event.key.toLowerCase()];
-  const isInList = (event.target as Element).closest(".select");
 
-  if (action && !isInList && !event.ctrlKey && !event.metaKey && !event.altKey) {
+  // A list that is open keeps its keys for itself.
+  if (action && !event.defaultPrevented && !event.ctrlKey && !event.metaKey && !event.altKey) {
     event.preventDefault();
     action();
   }
@@ -205,7 +223,7 @@ defineExpose({ open });
           :film="item.film"
           :width="layout.width"
           :height="layout.height"
-          :most="Math.max(2, fullSize * 4)"
+          :most="mostZoom"
           @choose="use(item.film)"
         />
         <div class="bar" :class="{ stacked: isStacked(cellWidth) }">

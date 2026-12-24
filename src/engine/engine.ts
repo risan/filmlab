@@ -80,6 +80,8 @@ interface OpenPhoto {
   photo: Photo;
   decoded: Omit<DecodedPhoto, "overview">;
   overview: PhotoTexture;
+  /** Long side of the overview, in pixels. */
+  overviewSize: number;
   /**
    * `scale` is the size of the texture compared with the same part of the photo. Only with `smaller` can it be drawn
    * much smaller than that.
@@ -251,6 +253,7 @@ export class Engine {
         photo: this.lastPhoto,
         decoded,
         overview: this.renderer.uploadPhoto((context) => wholePhoto(context, overview)),
+        overviewSize: Math.max(overview.width, overview.height),
       };
     } finally {
       closePixels(overview);
@@ -497,7 +500,14 @@ export class Engine {
 
     if (needsDetail) {
       this.loadDetail(open, view, frame);
-    } else if (!this.comparing) {
+    }
+
+    // The full size of a RAW photo can be here for a comparison, while the viewer has no use for it.
+    const isUseful =
+      needsDetail &&
+      ((open.detail && covers(open.detail.part, visible)) || this.detailArea(open, view, frame));
+
+    if (!isUseful && !this.comparing) {
       this.renderer.releasePhoto(open.detail?.part);
       open.detail = undefined;
       this.dropFull();
@@ -647,10 +657,16 @@ export class Engine {
     return mean as Vec3;
   }
 
-  private needsDetail({ decoded }: OpenPhoto, view: View, frame: Framing): boolean {
+  /** Whether the overview has fewer pixels than the picture. `limit` is its long side. */
+  private needsDetail(
+    { decoded }: OpenPhoto,
+    view: View,
+    frame: Framing,
+    limit = PREVIEW_SIZE * 1.1,
+  ): boolean {
     return (
-      Math.max(view.frameWidth, view.frameHeight) / frame.reach > PREVIEW_SIZE * 1.1 &&
-      Math.max(decoded.fullWidth, decoded.fullHeight) > PREVIEW_SIZE
+      Math.max(view.frameWidth, view.frameHeight) / frame.reach > limit &&
+      Math.max(decoded.fullWidth, decoded.fullHeight) > Math.min(limit, PREVIEW_SIZE)
     );
   }
 
@@ -665,20 +681,13 @@ export class Engine {
     };
   }
 
-  /** Gets the visible part of the photo in full size. The picture stays soft until it is there. */
-  private loadDetail(open: OpenPhoto, view: View, frame: Framing): void {
-    const { fullWidth, fullHeight, look } = open.decoded;
-    const ratio = frame.width / view.frameWidth;
-
-    if (
-      open.detail &&
-      covers(open.detail.part, photoArea(frame, shareOf(view))) &&
-      open.detail.scale > Math.min(1, 1 / ratio) * 0.99 &&
-      (open.detail.smaller || !isMuchSmaller(ratio * open.detail.scale))
-    ) {
-      return;
-    }
-
+  /** The part of the photo to put on the graphics card for a view, or nothing when that is not possible. */
+  private detailArea(
+    { decoded }: OpenPhoto,
+    view: View,
+    frame: Framing,
+  ): { area: Rect; scale: number } | undefined {
+    const { fullWidth, fullHeight, look } = decoded;
     // Some extra on every side, so not every small move needs a new part.
     const padX = view.width * 0.25;
     const padY = view.height * 0.25;
@@ -707,13 +716,33 @@ export class Engine {
 
     // RAW pixels cannot be made smaller here, so the overview stays until a smaller part is visible.
     // Until then, developing the whole photo would only take time and memory.
-    if (scale < 1 && look.linear) {
+    return scale < 1 && look.linear ? undefined : { area, scale };
+  }
+
+  /** Gets the visible part of the photo in full size. The picture stays soft until it is there. */
+  private loadDetail(open: OpenPhoto, view: View, frame: Framing): void {
+    const ratio = frame.width / view.frameWidth;
+
+    if (
+      open.detail &&
+      covers(open.detail.part, photoArea(frame, shareOf(view))) &&
+      open.detail.scale > Math.min(1, 1 / ratio) * 0.99 &&
+      (open.detail.smaller || !isMuchSmaller(ratio * open.detail.scale))
+    ) {
       return;
     }
 
+    const wanted = this.detailArea(open, view, frame);
+
+    if (!wanted) {
+      return;
+    }
+
+    const { area, scale } = wanted;
+
     if (this.full?.id !== open.photo.id) {
       this.dropFull();
-      void this.loadFull(open.photo, look);
+      void this.loadFull(open.photo, open.decoded.look);
 
       return;
     }
@@ -901,7 +930,7 @@ export class Engine {
       height,
     };
 
-    if (place.zoom > 1 && this.needsDetail(open, view, frame)) {
+    if (place.zoom > 1 && this.needsDetail(open, view, frame, open.overviewSize)) {
       this.loadDetail(open, view, frame);
     }
 

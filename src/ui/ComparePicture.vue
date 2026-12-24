@@ -5,7 +5,7 @@ import { filmCard } from "../films";
 import { settings } from "../store";
 import { clearSmall, drawLarge, photoSize, restored, sharper } from "./engine-host";
 import { advice } from "./problems";
-import { FIT, moved, transformTo, zoomedAt } from "./zoom-place";
+import { FIT, transformTo, zoomedAt } from "./zoom-place";
 
 const { film, width, height, most } = defineProps<{
   film: string;
@@ -27,9 +27,13 @@ const isEnlarging = ref(false);
 let wish = 0;
 /** A finger or mouse that moves further than this, in pixels, does not choose the film. */
 const STILL = 6;
-const pointers = new Map<number, { x: number; y: number }>();
-let pressed = { x: 0, y: 0 };
-let isGesture = false;
+type Point = { x: number; y: number };
+const pointers = new Map<number, Point>();
+let pressed: Point = { x: 0, y: 0 };
+/** Somebody who looks at details must not leave the window by accident. */
+let canChoose = false;
+/** Nothing may be drawn any more. A drawing that is on its way ends later than this picture. */
+let isGone = false;
 const state = ref<"waiting" | "drawn" | "failed">("waiting");
 const problem = ref("");
 /** Also while a picture in the old size is still there. */
@@ -88,7 +92,7 @@ async function enlarge(): Promise<void> {
   isEnlarging.value = true;
   let done = 0;
 
-  while (done !== wish && state.value === "drawn" && place.value.zoom > 1) {
+  while (!isGone && done !== wish && state.value === "drawn" && place.value.zoom > 1) {
     done = wish;
     const mine = turn;
     const isWanted = () => mine === turn;
@@ -110,7 +114,7 @@ async function enlarge(): Promise<void> {
 }
 
 function press(event: PointerEvent): void {
-  isGesture = pointers.size > 0;
+  canChoose = pointers.size === 0 && place.value.zoom === 1;
   pressed = { x: event.clientX, y: event.clientY };
   pointers.set(event.pointerId, pressed);
   (event.currentTarget as Element).setPointerCapture(event.pointerId);
@@ -123,32 +127,37 @@ function drag(event: PointerEvent): void {
     return;
   }
 
-  const { clientX: x, clientY: y } = event;
+  const now = { x: event.clientX, y: event.clientY };
   const [other] = [...pointers].filter(([id]) => id !== event.pointerId).map(([, at]) => at);
-  pointers.set(event.pointerId, { x, y });
-  isGesture ||= Math.hypot(x - pressed.x, y - pressed.y) > STILL;
-  const [right, down] = [(x - last.x) / width, (y - last.y) / height];
+  pointers.set(event.pointerId, now);
+
+  if (Math.hypot(now.x - pressed.x, now.y - pressed.y) > STILL) {
+    canChoose = false;
+  }
 
   if (other) {
-    const before = Math.hypot(last.x - other.x, last.y - other.y);
-    const after = Math.hypot(x - other.x, y - other.y);
-    // The middle between two fingers moves half as far as one of them.
-    place.value = moved(place.value, right / 2, down / 2);
-    zoomBy(after / Math.max(1, before), (x + other.x) / 2, (y + other.y) / 2);
+    const gap = (point: Point) => Math.hypot(point.x - other.x, point.y - other.y);
+    const middle = (point: Point) => ({ x: (point.x + other.x) / 2, y: (point.y + other.y) / 2 });
+    zoomBy(gap(now) / Math.max(1, gap(last)), middle(last), middle(now));
   } else {
-    place.value = moved(place.value, right, down);
+    zoomBy(1, last, now);
   }
 }
 
-function zoomBy(factor: number, x: number, y: number): void {
+/** Both points are on the page. */
+function zoomBy(factor: number, from: Point, to = from): void {
   const { left, top } = canvas.value!.parentElement!.getBoundingClientRect();
+  const share = ({ x, y }: Point) => ({ x: (x - left) / width, y: (y - top) / height });
   const zoom = Math.min(most, place.value.zoom * factor);
-  place.value = zoomedAt(place.value, zoom, (x - left) / width, (y - top) / height);
+  place.value = zoomedAt(place.value, zoom, share(from), share(to));
+}
+
+function wheel({ deltaY, clientX, clientY }: WheelEvent): void {
+  zoomBy(Math.exp(-deltaY * 0.002), { x: clientX, y: clientY });
 }
 
 function choose(): void {
-  // Somebody who looks at details must not leave the window by accident.
-  if (!isGesture && place.value.zoom === 1) {
+  if (canChoose) {
     emit("choose");
   }
 }
@@ -162,8 +171,12 @@ watch(
 );
 
 watch([place, sharper], enlarge, { flush: "post" });
+watch(place, () => {
+  canChoose = false;
+});
 
 onBeforeUnmount(() => {
+  isGone = true;
   turn++;
 });
 </script>
@@ -179,7 +192,7 @@ onBeforeUnmount(() => {
       @pointermove="drag"
       @pointerup="pointers.delete($event.pointerId)"
       @pointercancel="pointers.delete($event.pointerId)"
-      @wheel.prevent="zoomBy(Math.exp(-$event.deltaY * 0.002), $event.clientX, $event.clientY)"
+      @wheel.prevent="wheel"
     >
       <canvas
         ref="canvas"

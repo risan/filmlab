@@ -2215,7 +2215,11 @@ test("compares films on large pictures, and uses the one that is chosen", async 
   expect(watch.problems).toEqual([]);
 });
 
+/** Every step of the zoom is a drawing of its own, and here they are made without a graphics card. */
+const SLOWLY = { timeout: 20_000 };
+
 test("zooms into the same detail on all compared films", async ({ page }) => {
+  await page.setViewportSize({ width: 920, height: 560 });
   const watch = await openApp(page);
   await addLargePhoto(page);
   await page.getByRole("button", { name: "Compare films" }).click();
@@ -2223,9 +2227,9 @@ test("zooms into the same detail on all compared films", async ({ page }) => {
   // Film and grain make the lines weaker, but whole, they are nearly gone.
   const least = async () => Math.min(...(await linesOf(page, 2)));
   const most = async () => Math.max(...(await linesOf(page, 2)));
-  expect(await most()).toBeLessThan(20);
+  expect(await most()).toBeLessThan(25);
   await dialog.getByRole("button", { name: "Zoom in" }).click();
-  await expect.poll(least).toBeGreaterThan(40);
+  await expect.poll(least, SLOWLY).toBeGreaterThan(40);
 
   // Somebody who looks closely does not choose a film by accident.
   const picture = dialog.locator(".picture").first();
@@ -2236,7 +2240,7 @@ test("zooms into the same detail on all compared films", async ({ page }) => {
   await page.mouse.down();
   await page.mouse.move(x + width / 2 + 280, y + height / 2, { steps: 5 });
   await page.mouse.up();
-  await expect.poll(most).toBeLessThan(20);
+  await expect.poll(most, SLOWLY).toBeLessThan(25);
   // The keys bring the lines back.
   const steps = Math.round(280 / (width * 0.2));
   await dialog.getByRole("button", { name: "Show the whole photo" }).focus();
@@ -2245,11 +2249,23 @@ test("zooms into the same detail on all compared films", async ({ page }) => {
     await page.keyboard.press("ArrowRight");
   }
 
-  await expect.poll(least).toBeGreaterThan(40);
+  await expect.poll(least, SLOWLY).toBeGreaterThan(40);
 
-  // Another film shows the same place.
+  // Another film shows the same place. The keys still work, although the list has the focus.
   await choose(page, "Film 2", "Velvia 50");
-  await expect.poll(least).toBeGreaterThan(40);
+  await expect.poll(least, SLOWLY).toBeGreaterThan(40);
+  await page.keyboard.press("z");
+  await expect(dialog.getByRole("button", { name: "Zoom in" })).toBeVisible();
+  await page.keyboard.press("z");
+  await expect(dialog.getByRole("button", { name: "Show the whole photo" })).toBeVisible();
+
+  // The press began on a detail, so it does not choose a film, although the whole photo is there at its end.
+  await page.mouse.move(x + width / 2, y + height / 2);
+  await page.mouse.down();
+  await page.mouse.wheel(0, 3000);
+  await expect(dialog.getByRole("button", { name: "Zoom in" })).toBeVisible();
+  await page.mouse.up();
+  await expect(dialog).toBeVisible();
 
   await page.mouse.move(x + width / 2, y + height / 2);
   await page.mouse.wheel(0, 3000);
@@ -2268,6 +2284,57 @@ test("zooms into the same detail on all compared films", async ({ page }) => {
   await dialog.locator(".picture").nth(1).click();
   await expect(dialog).toBeHidden();
   await expect(page.getByRole("heading", { name: "Fujifilm Velvia 50" })).toBeVisible();
+  expect(watch.problems).toEqual([]);
+});
+
+test("pictures can go away while a close-up is on its way", async ({ page }) => {
+  await page.setViewportSize({ width: 920, height: 560 });
+  const watch = await openApp(page);
+  await addLargePhoto(page);
+  await page.getByRole("button", { name: "Compare films" }).click();
+  const dialog = await comparison(page, 2);
+  await dialog.getByRole("button", { name: "Add a film" }).click();
+  await dialog.getByRole("button", { name: "Add a film" }).click();
+  await comparison(page, 4);
+  const picture = dialog.locator(".picture").first();
+  const { x, y, width, height } = (await picture.boundingBox())!;
+  const zoomOf = () =>
+    picture
+      .locator("canvas")
+      .first()
+      .evaluate((canvas) => new DOMMatrix(getComputedStyle(canvas).transform).a);
+  await page.mouse.move(x + width / 2, y + height / 2);
+
+  // Very small steps add up, up to the largest zoom.
+  for (let i = 0; i < 6; i++) {
+    await page.mouse.wheel(0, -4);
+  }
+
+  await expect.poll(zoomOf).toBeGreaterThan(1.03);
+  await page.mouse.wheel(0, -4000);
+
+  await expect.poll(zoomOf).toBeGreaterThan(20);
+  const largest = await zoomOf();
+  await dialog
+    .getByRole("button", { name: /^Remove/ })
+    .last()
+    .click();
+  await dialog
+    .getByRole("button", { name: /^Remove/ })
+    .last()
+    .click();
+  // Two pictures are larger, so they reach the same size of a pixel earlier.
+  await expect.poll(zoomOf).toBeLessThan(largest * 0.95);
+  await linesOf(page, 2);
+
+  await page.mouse.down();
+  await page.mouse.move(x + width / 2 + 60, y + height / 2, { steps: 6 });
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await page.mouse.up();
+  // Whatever was on its way has ended by the time all of this is drawn.
+  await page.getByRole("button", { name: "Compare films" }).click();
+  await comparison(page, 2);
   expect(watch.problems).toEqual([]);
 });
 

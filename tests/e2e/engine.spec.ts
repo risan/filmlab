@@ -1489,6 +1489,61 @@ test("a close-up in the comparison is the same picture as in the viewer, and sta
   result.mean.forEach((value, k) => expect(Math.abs(value - result.seen[k]!)).toBeLessThan(1));
 });
 
+test("a close-up gets the full size whenever it has more pixels, and gives it back when the viewer cannot use it", async ({
+  page,
+}) => {
+  const result = await page.evaluate(async () => {
+    const { harness } = window;
+    const { engine, canvas } = harness;
+    const { DEFAULTS } = await import("/src/engine/settings.ts" as string);
+    const viewer = engine as unknown as {
+      full?: { id: string; pixels?: object };
+      open: { detail?: { part: object }; decoded: { look: { linear: boolean } } };
+    };
+    const target = document.createElement("canvas");
+    const size = { width: 300, height: 200 };
+    const show = async (id: string, width: number, height: number) => {
+      const area = { x: 0, y: 0, width, height, color: "rgb(90 120 60)" };
+      const file = await harness.paint(width, height, [area]);
+      await engine.show({ id, file, seed: 1 });
+      await harness.lookAtScreen();
+
+      return file;
+    };
+    engine.update(DEFAULTS, false);
+    [canvas.width, canvas.height] = [300, 200];
+    engine.stage = { ...engine.stage, compare: "off", zoom: 0 };
+    engine.setComparing(true);
+
+    // Only a little larger than the picture that is always there.
+    await show("little", 2700, 1800);
+    const isThere = new Promise<void>((resolve) => {
+      engine.onFullSize = resolve;
+    });
+    const place = { zoom: 9, x: 0.5, y: 0.5 };
+    await engine.drawOpen(target, DEFAULTS, size, () => true, place);
+    await isThere;
+    await engine.drawOpen(target, DEFAULTS, size, () => true, place);
+    const little = viewer.open.detail !== undefined;
+
+    // As after a RAW photo was decoded for the comparison, of which the viewer would need too much at once.
+    const file = await show("raw", 6000, 4000);
+    [canvas.width, canvas.height] = [1800, 1200];
+    engine.stage = { ...engine.stage, zoom: 0.48 };
+    const bitmap = await createImageBitmap(file);
+    viewer.open.decoded.look = { ...viewer.open.decoded.look, linear: true };
+    viewer.full = { id: "raw", pixels: { kind: "bitmap", bitmap, width: 6000, height: 4000 } };
+    await engine.drawOpen(target, DEFAULTS, size, () => true, { ...place, zoom: 20 });
+    await harness.lookAtScreen();
+    const during = viewer.full !== undefined && viewer.open.detail !== undefined;
+    engine.setComparing(false);
+    await harness.lookAtScreen();
+
+    return { little, during, after: [viewer.full, viewer.open.detail].filter(Boolean).length };
+  });
+  expect(result).toEqual({ little: true, during: true, after: 0 });
+});
+
 test("a comparison never shows another photo or crop than the one it was asked for", async ({
   page,
 }) => {

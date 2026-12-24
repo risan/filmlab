@@ -3,9 +3,17 @@ import type { Place } from "../engine/engine";
 /** The whole picture. */
 export const FIT: Place = { zoom: 1, x: 0.5, y: 0.5 };
 
+/** A point on screen, from 0 to 1 across the picture. */
+interface Point {
+  x: number;
+  y: number;
+}
+
+const MIDDLE: Point = { x: 0.5, y: 0.5 };
+
 /** Never past the edge of the picture. */
 function inside({ zoom, x, y }: Place): Place {
-  if (zoom <= 1.02) {
+  if (zoom <= 1) {
     return FIT;
   }
 
@@ -15,17 +23,23 @@ function inside({ zoom, x, y }: Place): Place {
   return { zoom, x: clamp(x), y: clamp(y) };
 }
 
-/** Moves the picture along with a finger. The way is a share of the size on screen. */
-export const moved = ({ zoom, x, y }: Place, right: number, down: number): Place =>
-  inside({ zoom, x: x - right / zoom, y: y - down / zoom });
+/** Changes the zoom. What was at one point on screen is at the other one afterwards, as under two fingers that move. */
+export function zoomedAt(place: Place, zoom: number, from = MIDDLE, to = from): Place {
+  // Nobody can end at exactly the whole picture by hand.
+  if (zoom < place.zoom && zoom < 1.02) {
+    return FIT;
+  }
 
-/** Changes the zoom around a point on screen, from 0 to 1, which stays where it is. */
-export const zoomedAt = (place: Place, zoom: number, px = 0.5, py = 0.5): Place =>
-  inside({
+  return inside({
     zoom,
-    x: place.x + (px - 0.5) * (1 / place.zoom - 1 / zoom),
-    y: place.y + (py - 0.5) * (1 / place.zoom - 1 / zoom),
+    x: place.x + (from.x - 0.5) / place.zoom - (to.x - 0.5) / zoom,
+    y: place.y + (from.y - 0.5) / place.zoom - (to.y - 0.5) / zoom,
   });
+}
+
+/** Moves the picture along with a finger. The way is a share of the size on screen. */
+export const moved = (place: Place, right: number, down: number): Place =>
+  zoomedAt(place, place.zoom, MIDDLE, { x: 0.5 + right, y: 0.5 + down });
 
 /** Puts a drawing of one place where it belongs while another one is wanted. */
 export function transformTo(drawn: Place, wanted: Place): string {
