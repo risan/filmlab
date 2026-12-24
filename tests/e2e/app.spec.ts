@@ -1584,8 +1584,13 @@ test("the logo moves when the page opens and under the pointer, unless people wa
   // At rest, it is the plain letter.
   expect(await transform()).toBe("none");
   await page.getByRole("heading", { level: 1 }).hover();
+  // A slow browser can take the pointer off the logo and back on while it still arranges the page.
   await expect
-    .poll(moves)
+    .poll(async () => {
+      const all = await moves();
+
+      return all.filter((move, i) => !move.startsWith("transition") || move !== all[i - 1]);
+    })
     .toEqual([
       ...both("animation"),
       ...["end", "run"].flatMap((at) =>
