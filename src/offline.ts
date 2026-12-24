@@ -1,7 +1,7 @@
 import { watch } from "vue";
 import { stockUrl } from "./engine/stock-url";
-import { decodersInUse, isRaw } from "./io/decode";
-import { photos, settings } from "./store";
+import { isRaw, looksLikeHeic, needsHeicDecoder } from "./io/decode";
+import { isKeeper, photos, settings } from "./store";
 
 /** What build/offline.ts writes into the page. */
 interface Version {
@@ -20,33 +20,22 @@ watch(
 );
 
 /** What it takes to show and save the photos here with their looks. */
-function* neededFiles({ rest }: Version): Generator<string> {
-  yield* [...films].map(stockUrl);
-  const decoders = new Set(decodersInUse);
+function neededFiles({ rest }: Version): string[] {
+  const files = photos.value.map(({ file }) => file);
+  const own = photos.value.flatMap((photo) => photo.own?.film ?? []);
+  const decoders = [
+    ...(files.some(isRaw) ? [/^\/assets\/(raw|libraw|__vite)/] : []),
+    ...(files.some(looksLikeHeic) && needsHeicDecoder() ? [/^\/assets\/heic/] : []),
+  ];
 
-  for (const { own, file, sample } of photos.value) {
-    if (own) {
-      yield stockUrl(own.film);
-    }
-
-    // A photo from the last visit may not have been opened in this one.
-    if (isRaw(file)) {
-      decoders.add("raw");
-    }
-
-    if (sample) {
-      yield `/samples/${file.name}`;
-    }
-  }
-
-  if (decoders.has("raw")) {
-    yield* rest.filter((path) => /^\/assets\/(raw|libraw|__vite)/.test(path));
-  }
-
-  if (decoders.has("heic")) {
-    yield* rest.filter((path) => path.startsWith("/assets/heic"));
-  }
+  return [
+    ...[settings.value.film, ...own].map(stockUrl),
+    ...rest.filter((path) => decoders.some((decoder) => decoder.test(path))),
+  ];
 }
+
+const sampleFiles = () =>
+  photos.value.filter(({ sample }) => sample).map(({ file }) => `/samples/${file.name}`);
 
 /** After everything that the first picture needs. Something else in the page can take forever to load. */
 async function pageLoaded(): Promise<void> {
@@ -59,10 +48,10 @@ async function pageLoaded(): Promise<void> {
 }
 
 /**
- * Lets the app open without internet. See public/sw.js. Call it when the photos of the last visit are back: the worker
- * trusts that it hears about everything that is needed.
+ * Lets the app open without internet. See public/sw.js. The worker trusts that it hears about everything that the kept
+ * photos need, so it only hears about them when the photos of the last visit are back.
  */
-export async function workOffline(): Promise<void> {
+export async function workOffline(restored: Promise<unknown>): Promise<void> {
   const list = document.getElementById("files")?.textContent;
 
   // There is no list in the development server.
@@ -83,21 +72,28 @@ export async function workOffline(): Promise<void> {
     serviceWorker.register("/sw.js").catch(() => {});
     const { active } = await serviceWorker.ready;
     const version: Version = JSON.parse(list);
-    const used = new Set<string>();
-    // The worker sees most of it by itself, but not what is already in the memory of this page.
-    const { version: id, looks } = version;
-    watch(
-      [() => settings.value.film, photos],
-      () => {
-        const before = used.size;
-        [...neededFiles(version)].forEach((path) => used.add(path));
 
-        if (used.size > before) {
-          active!.postMessage({ used: { version: id, files: [...used], looks } });
-        }
-      },
-      { deep: true, immediate: true },
-    );
+    // The worker sees most files by itself, but not what is already in the memory of this page.
+    const used = new Set<string>();
+    let told = "";
+    const tell = () => {
+      const needs = neededFiles(version);
+      const before = used.size;
+      [...[...films].map(stockUrl), ...needs, ...sampleFiles()].forEach((path) => used.add(path));
+      const now = JSON.stringify(needs);
+
+      if (now !== told || used.size > before) {
+        told = now;
+        // Otherwise, the photos of another tab are the ones that are here at the next visit.
+        active!.postMessage({
+          used: [...used, ...version.looks],
+          needs: isKeeper() ? needs : undefined,
+        });
+      }
+    };
+    void restored.then(() => {
+      watch([() => settings.value.film, photos], tell, { deep: true, immediate: true });
+    });
 
     // Whoever comes back gets everything, about 6 MB. A first visit only stores what it uses.
     if ((isInstalled || !isFirstVisit) && !connection?.saveData) {

@@ -24,19 +24,29 @@ export interface FullPhoto extends DecodedPhoto {
 /** Colour space of pictures after upload to the GPU, see Context.pictureSpace. */
 type PictureSpace = "srgb" | "p3";
 
-/** Those that this page needed so far. Many browsers open HEIC by themselves. */
-export const decodersInUse = new Set<"heic" | "raw">();
+const HEIC_KEY = "filmlab.heic";
+/** Some browsers open HEIC by themselves. This one does not, as an earlier photo has shown. */
+export function needsHeicDecoder(): boolean {
+  try {
+    return localStorage.getItem(HEIC_KEY) !== null;
+  } catch {
+    return false;
+  }
+}
 
 const heic = new WorkerClient(() => {
-  decodersInUse.add("heic");
+  try {
+    localStorage.setItem(HEIC_KEY, "yes");
+  } catch {
+    // Only matters without internet, and then nothing is stored anyway.
+  }
 
   return new Worker(new URL("./heic.worker.ts", import.meta.url), { type: "module" });
 }, DECODER_LIMITS);
-const raw = new WorkerClient(() => {
-  decodersInUse.add("raw");
-
-  return new Worker(new URL("./raw.worker.ts", import.meta.url), { type: "module" });
-}, DECODER_LIMITS);
+const raw = new WorkerClient(
+  () => new Worker(new URL("./raw.worker.ts", import.meta.url), { type: "module" }),
+  DECODER_LIMITS,
+);
 
 interface Turn {
   /** Goes before photos that wait for a thumbnail or to be saved. */
@@ -130,6 +140,11 @@ export function isPhoto(file: File): boolean {
   return (
     isRaw(file) || file.type.startsWith("image/") || PHOTO_EXTENSIONS.includes(extension(file.name))
   );
+}
+
+/** Only by its name, for a guess that must not wait. */
+export function looksLikeHeic(file: File): boolean {
+  return /^image\/hei[cf]/.test(file.type) || ["heic", "heif"].includes(extension(file.name));
 }
 
 async function isHeic(file: Blob): Promise<boolean> {

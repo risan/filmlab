@@ -12,12 +12,12 @@
  */
 const CACHE = "filmlab";
 /**
- * No real addresses, so they can never be taken for one. The others say that a version has what this person used of it,
- * or all of its files.
+ * No real addresses, so they can never be taken for one. The second kind says that all files of a version are here. The
+ * last one lists what the kept photos need, in the version that said so.
  */
 const PAGE = "/stored-page/";
-const USED = "/stored-used/";
 const COMPLETE = "/stored-files/";
+const NEEDS = "/stored-needs";
 const TIME = "x-stored-at";
 /** A connection that hardly works must not keep people from what is already here. In milliseconds. */
 const PATIENCE = 5000;
@@ -26,16 +26,16 @@ const FILE_PATIENCE = 60_000;
 /** After a page took too long, its files do not make people wait again. */
 const SLOW_FOR = 30_000;
 let slowSince = -SLOW_FOR;
-/** New pages whose files are on their way. */
+/** New pages whose files are on their way, and how many there ever were. */
 let preparing = 0;
-/** The newest list of used files. */
-let lastUsed = 0;
+let begun = 0;
 
 const neverChanges = (path) => /^\/(assets|stocks)\//.test(path);
 /** They can be different ones in the next version, under the same name. */
 const canChange = (path) => /^\/(samples\/|icon[-.]|manifest\.)/.test(path);
 const isFilm = (path) => path.startsWith("/stocks/");
-const nameOf = (path) => path.slice(path.lastIndexOf("/") + 1);
+/** The same for a file in all versions: /assets/raw.worker-DamJTrwA.js is raw.worker.js. */
+const nameOf = (path) => path.slice(path.lastIndexOf("/") + 1).replace(/-[\w-]{8}(?=\.\w+$)/, "");
 const pathOf = (request) => new URL(request.url).pathname;
 
 async function stored(path) {
@@ -55,13 +55,13 @@ async function put(path, response) {
  * changes, it would stay here forever.
  */
 function isRight(path, { ok, headers }) {
-  const type = headers.get("content-type")?.toLowerCase() ?? "";
+  const type = (headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
 
   if (path.endsWith(".js")) {
-    return ok && type.includes("javascript");
+    return ok && /^(text|application)\/javascript$/.test(type);
   }
 
-  return ok && (path.endsWith(".css") ? type.includes("text/css") : !type.includes("text/html"));
+  return ok && (path.endsWith(".css") ? type === "text/css" : !/^text\/|\/json$/.test(type));
 }
 
 /** The whole file or an error, never the start of one. */
@@ -72,7 +72,7 @@ async function load(path, patience) {
   });
 
   if (!isRight(path, response)) {
-    throw new Error(`${path} is missing`);
+    throw Object.assign(new Error(`${path} is missing`), { isGone: response.status === 404 });
   }
 
   const { status, headers } = response;
@@ -96,20 +96,19 @@ function readList(html) {
   }
 }
 
-/** The films that were used with any version, by the names of their files. */
-async function usedFilms() {
+/** The names of the files that the kept photos need. */
+async function neededNames() {
   try {
-    const cache = await caches.open(CACHE);
-    const marks = (await cache.keys()).map(pathOf).filter((path) => path.startsWith(USED));
-    const lists = await Promise.all(marks.map(async (path) => (await cache.match(path)).json()));
-
-    return new Set(lists.flat().filter(isFilm).map(nameOf));
+    return new Set((await (await stored(NEEDS)).json()).map(nameOf));
   } catch {
     return new Set();
   }
 }
 
-/** Waits until everything is here that the page needs to develop a photo, also with the films of this person. */
+/**
+ * Waits until everything is here that the page needs to develop a photo, also with the films of the kept photos. Their
+ * decoders are larger, and only needed to open some of them, so with internet they can come later.
+ */
 async function prepare({ start, rest }) {
   const get = async (path) => {
     if (!(await stored(path))) {
@@ -118,12 +117,20 @@ async function prepare({ start, rest }) {
       await put(path, file).catch(() => {});
     }
   };
-  const used = await usedFilms();
-  const films = rest.filter((path) => isFilm(path) && used.has(nameOf(path)));
+  const needed = await neededNames();
+  const films = rest.filter((path) => isFilm(path) && needed.has(nameOf(path)));
   await Promise.all([
     ...start.map(get),
-    // One that is gone from the server must not keep people from the new version.
-    ...films.map((path) => get(path).catch(() => {})),
+    ...films.map(async (path) => {
+      try {
+        await get(path);
+      } catch (error) {
+        // A film that the server does not have must not keep people from the new version for good.
+        if (!error.isGone) {
+          throw error;
+        }
+      }
+    }),
   ]);
 }
 
@@ -136,6 +143,7 @@ async function storePage({ version }, html, response) {
 /** All stored pages with their lists. */
 async function storedPages(cache) {
   const paths = new Set((await cache.keys()).map(pathOf));
+  const needed = await neededNames();
 
   const pages = await Promise.all(
     [...paths]
@@ -149,14 +157,16 @@ async function storedPages(cache) {
         }
 
         const { version, start, looks, rest } = readList(await page.clone().text());
+        const files = [...start, ...looks, ...rest];
         const isStored = (file) => paths.has(file);
 
         return {
           page,
           version,
-          files: [...start, ...looks, ...rest],
+          files,
           canStart: start.every(isStored),
-          value: isStored(COMPLETE + version) ? 2 : Number(isStored(USED + version)),
+          canOpenPhotos: files.filter((path) => needed.has(nameOf(path))).every(isStored),
+          isComplete: isStored(COMPLETE + version),
           time: Number(page.headers.get(TIME)),
         };
       }),
@@ -165,18 +175,24 @@ async function storedPages(cache) {
   return pages.flat();
 }
 
-/** The one that has the most of what this person needs. Of equal ones, the last that came from the server. */
+/** The best is one that can open the kept photos, then one with everything, then the last one from the server. */
 async function bestPage() {
   try {
     const pages = await storedPages(await caches.open(CACHE));
 
     return pages
       .filter(({ canStart }) => canStart)
-      .toSorted((a, b) => b.value - a.value || b.time - a.time)[0]?.page;
+      .toSorted(
+        (a, b) =>
+          b.canOpenPhotos - a.canOpenPhotos || b.isComplete - a.isComplete || b.time - a.time,
+      )[0]?.page;
   } catch {
     return undefined;
   }
 }
+
+/** Also the versions from before there was a list. */
+const isFilmLab = (html) => /<title>Film Lab\b/.test(html) && html.includes('<div id="app">');
 
 /**
  * The page from the server. An older version of this site has no list, and still has to be shown when it is published
@@ -196,6 +212,7 @@ async function freshPage(request) {
 
   if (list) {
     preparing++;
+    begun++;
 
     try {
       await prepare(list);
@@ -207,7 +224,7 @@ async function freshPage(request) {
 
   return {
     response: new Response(html, { status, headers }),
-    isOurs: ok && (list !== undefined || html.includes('<div id="app">')),
+    isOurs: ok && isFilmLab(html),
   };
 }
 
@@ -274,53 +291,41 @@ async function storeAll(paths) {
   return isComplete;
 }
 
-/** Takes all files that a page has used so far. The mark is only there while all of them are. */
-async function storeUsed({ version, files, looks }) {
-  const turn = ++lastUsed;
-  await (await caches.open(CACHE)).delete(USED + version);
-  const missing = await Promise.all(
-    [...files, ...looks].map(async (path) => ((await stored(path)) ? [] : [path])),
-  );
-  const [needed, extra] = [files, looks].map((list) =>
-    list.filter((path) => missing.flat().includes(path)),
-  );
-
-  if ((await storeAll(needed)) && turn === lastUsed) {
-    await put(USED + version, new Response(JSON.stringify(files)));
-  }
-
-  await storeAll(extra);
-}
-
-/** Deletes versions that nobody needs any more. When somebody still might, the next visit does it. */
-async function cleanUp(version) {
+/**
+ * Deletes versions that nobody needs any more. When somebody still might, a later visit does it: another tab can have an
+ * older version open, also after the tab that asked for this was closed.
+ */
+async function cleanUp(version, asking) {
+  const before = begun;
   const cache = await caches.open(CACHE);
+  const requests = await cache.keys();
   const pages = await storedPages(cache);
   const own = pages.find((page) => page.version === version);
   const open = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
 
-  // Another tab can still have an older version open.
-  if (!own || open.length > 1 || preparing > 0) {
+  if (!own || open.some(({ id }) => id !== asking)) {
     return;
   }
 
-  const needed = new Set(
-    pages
+  const kept = new Set([
+    NEEDS,
+    ...pages
       .filter(({ time }) => time >= own.time)
-      .flatMap((page) => [
-        ...[PAGE, USED, COMPLETE].map((mark) => mark + page.version),
-        ...page.files,
-      ]),
-  );
+      .flatMap((page) => [PAGE + page.version, COMPLETE + page.version, ...page.files]),
+  ]);
 
-  for (const request of await cache.keys()) {
-    if (preparing === 0 && !needed.has(pathOf(request))) {
+  for (const request of requests) {
+    if (preparing > 0 || begun !== before) {
+      return;
+    }
+
+    if (!kept.has(pathOf(request))) {
       await cache.delete(request);
     }
   }
 }
 
-async function storeVersion({ version, start, looks, rest }) {
+async function storeVersion({ version, start, looks, rest }, asking) {
   if (!(await stored(COMPLETE + version))) {
     if (!(await storeAll([...start, ...looks, ...rest]))) {
       return;
@@ -329,7 +334,7 @@ async function storeVersion({ version, start, looks, rest }) {
     await put(COMPLETE + version, new Response(""));
   }
 
-  await cleanUp(version);
+  await cleanUp(version, asking);
 }
 
 async function install() {
@@ -345,19 +350,24 @@ async function install() {
 
 /** One after the other, because they share their files. */
 let versions = Promise.resolve();
+/** Also in order, so the last list stays. */
+let notes = Promise.resolve();
 
 self.addEventListener("install", (event) => event.waitUntil(install()));
 // The first visit already stores what is used from now on.
 self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
 self.addEventListener("message", (event) => {
-  const { used, all } = event.data;
+  const { used = [], needs, all } = event.data;
 
-  if (used) {
-    event.waitUntil(storeUsed(used).catch(() => {}));
+  if (needs) {
+    notes = notes.then(() => put(NEEDS, new Response(JSON.stringify(needs)))).catch(() => {});
+    event.waitUntil(notes);
   }
 
+  event.waitUntil(storeAll(used));
+
   if (all) {
-    versions = versions.then(() => storeVersion(all)).catch(() => {});
+    versions = versions.then(() => storeVersion(all, event.source?.id)).catch(() => {});
     event.waitUntil(versions);
   }
 });
