@@ -10,6 +10,7 @@ import {
   fixture,
   openApp,
   openTab,
+  securityHeaders,
   waitForPhoto,
 } from "./app-page";
 
@@ -96,6 +97,64 @@ test("lets Cloudflare count visits, but sends nothing to other sites", async ({ 
     );
   expect(await page.evaluate(send)).toBe("TypeError");
   expect(sent).toEqual(["visit"]);
+});
+
+test("counts visits and broken links on the live address, and sends nothing else there", async ({
+  page,
+  baseURL,
+}) => {
+  const live = "https://filmlab.risanb.com";
+  const stats = "https://stats.risanb.com";
+  const sent: string[] = [];
+  // The live address, served by this computer. No request may reach the real servers.
+  await page.route("https://*.risanb.com/**", (route) => route.abort());
+  await page.route(`${live}/**`, async (route) => {
+    const path = route.request().url().slice(live.length);
+    // The preview server has no 404 page.
+    const response = await route.fetch({
+      url: baseURL + (path === "/old/link" ? "/404.html" : path),
+      // Firefox passes on the live name, and the preview server refuses that.
+      headers: { ...route.request().headers(), host: new URL(baseURL!).host },
+    });
+    await route.fulfill({ response, headers: { ...response.headers(), ...securityHeaders } });
+  });
+  await page.route(`${stats}/**`, (route) => {
+    const { pathname } = new URL(route.request().url());
+    const isScript = pathname === "/script.js";
+    sent.push(pathname);
+
+    return route.fulfill({
+      contentType: isScript ? "text/javascript" : "application/json",
+      headers: { "access-control-allow-origin": "*" },
+      // Stands in for the script of Pagepulse.
+      body: isScript
+        ? `fetch("${stats}/api/v1/views", { method: "POST", body: JSON.stringify(document.currentScript.dataset) });`
+        : "{}",
+    });
+  });
+  const view = page.waitForRequest(`${stats}/api/v1/views`);
+  await page.goto(live);
+  expect((await view).postDataJSON()).toEqual({ site: "filmlab.risanb.com" });
+  const send = (url: string) =>
+    fetch(url, { method: "POST", body: "photo" }).then(
+      () => "sent",
+      (error: Error) => error.name,
+    );
+  expect(await page.evaluate(send, `${stats}/upload`)).toBe("TypeError");
+  expect(sent).toEqual(["/script.js", "/api/v1/views"]);
+
+  const missing = page.waitForRequest(`${stats}/api/v1/views`);
+  await page.goto(`${live}/old/link`);
+  expect((await missing).postDataJSON()).toEqual({
+    site: "filmlab.risanb.com",
+    auto: "false",
+    missing: "",
+  });
+
+  // A copy on another address sends nothing, also from its 404 page.
+  const before = sent.length;
+  await page.goto("/404.html", { waitUntil: "networkidle" });
+  expect(sent).toHaveLength(before);
 });
 
 test("finds films by kind, and follows the film when it changes", async ({ page }) => {
