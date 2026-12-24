@@ -58,7 +58,7 @@ const stored = (page: Page) =>
               bytes: files.result.reduce((sum: number, file: File) => sum + file.size, 0),
               removed: photos.result.filter((photo) => photo.removed).length,
               thumbnails: photos.result.filter(
-                (photo) => photo.thumbnail?.picture instanceof ArrayBuffer,
+                (photo) => photo.preview?.picture instanceof ArrayBuffer,
               ).length,
               looks: photos.result.map((photo) => [photo.own?.contrast, photo.crop?.turns]),
             });
@@ -112,13 +112,18 @@ test("photos, their own looks and crops are still there after a reload", async (
 test("photos that come and go quickly after a reload are stored", async ({ page }) => {
   await page.addInitScript(() => {
     const { put } = IDBObjectStore.prototype;
+    const fail = (error: unknown) => {
+      document.documentElement.dataset.failed = String(error);
+    };
     IDBObjectStore.prototype.put = function (...values) {
-      const request = put.apply(this, values);
-      request.addEventListener("error", () => {
-        document.documentElement.dataset.failed = String(request.error);
-      });
+      this.transaction.addEventListener("abort", () => fail(this.transaction.error));
 
-      return request;
+      try {
+        return put.apply(this, values);
+      } catch (error) {
+        fail(error);
+        throw error;
+      }
     };
   });
   await openApp(page);
@@ -134,9 +139,9 @@ test("photos that come and go quickly after a reload are stored", async ({ page 
       await button(page, "Remove all").first().click();
       await button(page, "Bring back").click();
       await waitForPhoto(page);
+      await expect.poll(() => stored(page)).toMatchObject({ photos: 3, removed: 0, thumbnails: 3 });
     }
 
-    await expect.poll(() => stored(page)).toMatchObject({ photos: 3, removed: 0, thumbnails: 3 });
     await expect(page.locator("[data-failed]")).toHaveCount(0);
   }
 });
@@ -156,11 +161,13 @@ test("photos come back without a small picture that cannot be read, and get a ne
           const records = transaction.objectStore("photos");
           const all = records.getAll();
           all.addEventListener("success", () => {
-            const [first, second] = all.result;
-            // The way that the first version stored it, and one that makes no sense.
-            const picture = new Blob([first.thumbnail.picture], { type: "image/jpeg" });
-            records.put({ ...first, thumbnail: { ...first.thumbnail, picture } });
-            records.put({ ...second, thumbnail: { picture: null } });
+            const [first, second, third] = all.result;
+            const { picture } = first.preview;
+            // The way that the first version stored it, and two that make no sense.
+            const blob = new Blob([picture], { type: "image/jpeg" });
+            records.put({ ...first, preview: undefined, thumbnail: { width: 9, picture: blob } });
+            records.put({ ...second, preview: { width: 160n, height: 120, picture } });
+            records.put({ ...third, preview: { width: 9, height: 9, picture: null } });
           });
           transaction.addEventListener("complete", () => {
             open.result.close();
@@ -169,11 +176,65 @@ test("photos come back without a small picture that cannot be read, and get a ne
         });
       }),
   );
-  expect((await stored(page)).thumbnails).toBe(1);
   await page.reload();
   await waitForPhoto(page);
   await expect(frames(page)).toHaveCount(3);
   await expect.poll(async () => (await stored(page)).thumbnails).toBe(3);
+});
+
+test("a single edit is stored at once, and a moving slider only now and then", async ({ page }) => {
+  await openApp(page);
+  await addPhotos(page, "rotated.jpg", "photo.webp", "photo.heic");
+  await expect.poll(async () => (await stored(page)).thumbnails).toBe(3);
+  await openTab(page, "Crop");
+  await page.waitForTimeout(500);
+  const count = () => {
+    const { put } = IDBObjectStore.prototype;
+    const counter = { puts: 0 };
+    IDBObjectStore.prototype.put = function (...values) {
+      counter.puts++;
+
+      return put.apply(this, values);
+    };
+    Object.assign(window, { counter });
+  };
+  await page.evaluate(count);
+  // Safari drops what is still waiting when the page ends. Coming back to the page has nothing to store.
+  const atOnce = await button(page, "Turn right").evaluate(async (turn: HTMLElement) => {
+    document.dispatchEvent(new Event("visibilitychange"));
+    turn.click();
+    await new Promise((resolve) => {
+      setTimeout(resolve, 20);
+    });
+
+    return (window as never as { counter: { puts: number } }).counter.puts;
+  });
+  expect(atOnce).toBe(1);
+
+  // Also while a removed photo can still be brought back.
+  await button(page, "Remove photo.heic").click();
+  await expect(button(page, "Bring back")).toBeVisible();
+  await expect.poll(async () => (await stored(page)).removed).toBe(1);
+  await page.waitForTimeout(400);
+  const whileMoving = await page
+    .getByRole("slider", { name: "Straighten" })
+    .evaluate(async (slider: HTMLInputElement) => {
+      const { counter } = window as never as { counter: { puts: number } };
+      counter.puts = 0;
+      const start = performance.now();
+
+      for (let i = 1; performance.now() - start < 800; i++) {
+        slider.value = String((i % 20) / 2 + 1);
+        slider.dispatchEvent(new Event("input", { bubbles: true }));
+        await new Promise((resolve) => {
+          setTimeout(resolve, 20);
+        });
+      }
+
+      return counter.puts;
+    });
+  expect(whileMoving).toBeGreaterThan(1);
+  expect(whileMoving).toBeLessThan(6);
 });
 
 test("removed photos are deleted from the browser, and can be brought back at once", async ({
