@@ -147,6 +147,10 @@ export const FILM_CARDS: FilmCard[] = FILMS.map((film) => {
   };
 });
 
+/** The page about a film, for people who search for it. See src/film-pages. */
+export const filmPath = (film: FilmCard): string =>
+  `/films/${film.fullName.toLowerCase().replaceAll(/[^a-z0-9]+/g, "-")}/`;
+
 const byId = new Map(FILM_CARDS.map((card) => [card.id, card]));
 
 export function filmCard(id: string): FilmCard {
@@ -188,21 +192,30 @@ export const FORMAT_CHOICES = [
   { value: "4x5", name: "4×5", detail: "120 mm wide, the finest detail", group: "Sheet film" },
 ];
 
+const paperName = (name: string) => name.replace("Kodak Professional ", "Kodak ");
+
+/** What labs do with this film when nobody asks for anything else. */
+export function usualOutput(film: FilmInfo): string {
+  const usual = usualPaper(film);
+
+  return usual === LAB_SCAN
+    ? "Lab scan"
+    : paperName(papersFor(film).find(({ id }) => id === usual)!.name);
+}
+
 /** The ways to make a picture from this film: scanned, or printed on a paper that fits it. */
 export function outputChoices(film: FilmInfo) {
-  const usual = usualPaper(film);
   const papers = papersFor(film).map(({ id, name, light }) => ({
     value: id,
-    name: name.replace("Kodak Professional ", "Kodak "),
+    name: paperName(name),
     // Cinema prints are made for the warm light of a projector.
     group: light === "K75P" ? "Cinema print film" : "Photo paper",
     maker: MAKERS.find((maker) => name.startsWith(maker))!,
   }));
   const scan = { value: LAB_SCAN, name: "Lab scan", detail: "As photo labs do it today" };
-  const usualName = [scan, ...papers].find(({ value }) => value === usual)!.name;
 
   return [
-    { value: AUTO_PAPER, name: "Usual for this film", detail: usualName },
+    { value: AUTO_PAPER, name: "Usual for this film", detail: usualOutput(film) },
     { ...scan, group: "Scan" },
     // Neighbours share a heading.
     ...papers.toSorted((a, b) => b.group.localeCompare(a.group)),

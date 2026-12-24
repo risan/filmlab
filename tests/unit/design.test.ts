@@ -91,10 +91,12 @@ it("components and pages take colours, text styles and spaces from the design sy
   const files = readdirSync("src/ui", { recursive: true, encoding: "utf8" }).filter((file) =>
     file.endsWith(".vue"),
   );
+  files.push("../film-pages/film-pages.css");
   expect(files.length).toBeGreaterThan(10);
 
   for (const file of files) {
-    const [, style = ""] = readFileSync(join("src/ui", file), "utf8").split("<style scoped>");
+    const source = readFileSync(join("src/ui", file), "utf8");
+    const style = file.endsWith(".css") ? source : (source.split("<style scoped>")[1] ?? "");
     const loose = [...style.matchAll(/^\s*([\w-]+):\s*([^;]+);/gm)].filter(([, name, value]) => {
       const plain = value!.replaceAll("#0000", "");
 

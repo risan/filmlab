@@ -2,7 +2,7 @@
 import { computed, ref, toRaw, useTemplateRef, watch } from "vue";
 import { FILM, shownControls } from "../controls";
 import { DEFAULTS } from "../engine/settings";
-import { FILM_GROUPS, filmCard, filmsByMaker, type FilmGroup } from "../films";
+import { FILM_GROUPS, filmCard, filmPath, filmsByMaker, type FilmGroup } from "../films";
 import { active, change, dragging, favourites, settings, toggleFavourite } from "../store";
 import { clearSmall, drawSmall, restored } from "./engine-host";
 import AppIcon from "./kit/AppIcon.vue";
@@ -102,7 +102,10 @@ watch(
     <MakerBadge :maker="chosen.maker" class="large" />
     <div>
       <h2 id="film-title">{{ chosen.fullName }}</h2>
-      <p class="about">{{ chosen.about }}</p>
+      <p class="about">
+        {{ chosen.about }}
+        <a :href="filmPath(chosen)" target="_blank" rel="noopener">About this film</a>
+      </p>
     </div>
     <button
       type="button"
