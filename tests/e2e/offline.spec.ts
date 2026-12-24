@@ -205,11 +205,14 @@ test("a new version is there at once, and takes over what is stored", async ({
 
   site.mode = "up";
   await page.close();
-  const next = await context.newPage();
   site.requests = [];
+  let next = await context.newPage();
   await expect
     .poll(
       async () => {
+        // It takes over between two visits, a moment after the last page was closed.
+        await next.close();
+        next = await context.newPage();
         await next.goto(site.url);
         await waitForPhoto(next);
 
