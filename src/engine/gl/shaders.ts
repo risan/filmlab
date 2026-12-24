@@ -82,8 +82,8 @@ uniform float uClip; // value at which the camera lost all detail
 uniform float uLamps; // extra light of lamps, in stops. Above zero, uPhoto has to be the whole photo
 out vec4 color;
 
-// The average of a square, whose sides are twice this share of the long side of the photo. Each sample is limited to
-// what a screen can show, so that a lamp in a RAW file cannot make the darkness around itself look bright.
+// The average of a square, whose sides are twice this share of the long side of the photo. Each sample is small and
+// limited to what a screen can show, so that a lamp in a RAW file cannot make the darkness around itself look bright.
 float lightAround(vec2 place, float reach) {
   vec2 size = vec2(textureSize(uPhoto, 0));
   float stride = max(size.x, size.y) * reach / 3.5;
@@ -91,7 +91,7 @@ float lightAround(vec2 place, float reach) {
 
   for (int y = -3; y <= 3; y++) {
     for (int x = -3; x <= 3; x++) {
-      vec3 value = textureLod(uPhoto, place + vec2(x, y) * stride / size, log2(max(1.0, stride))).rgb;
+      vec3 value = textureLod(uPhoto, place + vec2(x, y) * stride / size, log2(max(1.0, stride / 4.0))).rgb;
       sum += dot(widen(uLinear ? cameraCurve(value) : value), vec3(0.2126, 0.7152, 0.0722));
     }
   }
