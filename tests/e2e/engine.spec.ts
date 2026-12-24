@@ -444,7 +444,7 @@ test("a RAW photo has the same size and brightness at every step", async ({ page
   const result = await page.evaluate(async () => {
     const { harness } = window;
     const io = await import("/src/io/decode.ts" as string);
-    const stripes = await harness.raw(4001, 603, true);
+    const stripes = await harness.raw(4001, 603, "stripes");
     const opened = await io.decodeOverview(stripes, "srgb", {});
     const saved = await io.decodeFull(stripes, "srgb", Infinity);
     const details = await io.decodeDetails(stripes, opened.look, {});
@@ -1442,4 +1442,88 @@ test("a comparison never shows another photo or crop than the one it was asked f
     isRed: true,
     photo: false,
   });
+});
+
+test("colours are the same in browsers without wide colours", async ({ page, browserName }) => {
+  const { looks, wide } = await page.evaluate(async () => {
+    const { harness } = window;
+    const colors = ["red", "lime", "blue", "rgb(255 60 50)", "rgb(255 220 150)", "white"];
+    const gray = { x: 0, y: 0, width: 360, height: 60, color: "rgb(76 76 76)" };
+    const paint = (size: number) =>
+      harness.paint(360, 60, [
+        gray,
+        ...colors.map((color, i) => ({
+          x: i * 60 + 30 - size / 2,
+          y: 30 - size / 2,
+          width: size,
+          height: size,
+          color,
+        })),
+      ]);
+    const large = await paint(40);
+    // Clarity compares a place with what is around it.
+    const small = await paint(12);
+    const develop = async (change: object) => {
+      const file = "clarity" in change ? small : large;
+      await harness.develop(file, { film: "fujifilm_velvia_50", grain: 0, halation: 0, ...change });
+
+      return colors.map(
+        (_, i) => harness.measure({ x: i * 60 + 28, y: 28, width: 4, height: 4 }).mean,
+      );
+    };
+    const changes = { plain: {}, lamps: { lights: 3 }, clarity: { clarity: 100 } };
+    const gl = harness.canvas.getContext("webgl2")!;
+    const wide = "unpackColorSpace" in gl && gl.unpackColorSpace === "display-p3";
+    const looks = [];
+
+    for (const [name, change] of Object.entries(changes)) {
+      const usual = await develop(change);
+
+      if (wide) {
+        gl.unpackColorSpace = "srgb";
+      }
+
+      looks.push({ name, usual, basic: await develop(change) });
+
+      if (wide) {
+        gl.unpackColorSpace = "display-p3";
+      }
+    }
+
+    return { looks, wide };
+  });
+
+  // Otherwise both are the same, and this only checks the colours themselves.
+  expect(wide || browserName === "webkit").toBe(true);
+
+  for (const { name, usual, basic } of looks) {
+    // Firefox reads pure blue as 244 in P3, and the others as 245. Brighter lamps start there, so one step counts a lot.
+    const [strict, loose] = browserName === "firefox" ? [9, 25] : [4, 9];
+    const limit = name === "lamps" ? loose : strict;
+    usual.forEach((color, i) => {
+      expect(distance(color, basic[i]!), `${name}, colour ${i}`).toBeLessThan(limit);
+    });
+  }
+
+  // Each one is still itself, neither pale nor black.
+  const colors = looks[0]!.basic;
+  expect(distance(colors[0]!, [210, 90, 75])).toBeLessThan(8);
+  expect(distance(colors[1]!, [68, 162, 84])).toBeLessThan(8);
+  expect(distance(colors[2]!, [126, 86, 188])).toBeLessThan(8);
+});
+
+test("the colours of RAW photos stay", async ({ page }) => {
+  const color = await page.evaluate(async () => {
+    const { harness } = window;
+    await harness.develop(await harness.raw(320, 240, "color"), {
+      film: "fujifilm_velvia_50",
+      grain: 0,
+      halation: 0,
+      lights: 3,
+      clarity: 50,
+    });
+
+    return harness.measure({ x: 140, y: 100, width: 40, height: 40 }).mean;
+  });
+  expect(distance(color, [189, 60, 35])).toBeLessThan(5);
 });

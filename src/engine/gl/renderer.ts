@@ -1,4 +1,4 @@
-import { XYZ_TO_SRGB, multiply, RGB_TO_XYZ } from "../color";
+import { SRGB_TO_P3, XYZ_TO_SRGB, multiply, RGB_TO_XYZ } from "../color";
 import type { Framing } from "../crop";
 import {
   curvesKey,
@@ -26,6 +26,8 @@ import type { FilmInfo, Mat3, Tables, Vec3 } from "../types";
 import { Context, Program, type Target, type TargetFormat } from "./context";
 import type { PhotoLook, PhotoTexture } from "./photo";
 import { BLUR, BLUR_RADIUS, EXPOSE, FINISH, HALVE, INHIBIT, PRESENT, SPREAD } from "./shaders";
+
+const UNCHANGED: Mat3 = [1, 0, 0, 0, 1, 0, 0, 0, 1];
 
 /** The photo at the size it is drawn, and the part of it that is needed. */
 export interface View {
@@ -160,6 +162,7 @@ export class Renderer {
       .texture("uPhoto", photo.texture)
       .matrix("uPhotoMap", textureMap(photo, framing, frame))
       .int("uLinear", look.linear ? 1 : 0)
+      .matrix("uToWide", look.space === "srgb" ? SRGB_TO_P3 : UNCHANGED)
       .matrix("uToSrgb", multiply(XYZ_TO_SRGB, RGB_TO_XYZ[look.space]));
   }
 
@@ -182,7 +185,7 @@ export class Renderer {
     program
       .texture("uExposure", textures.exposure)
       .float("uOrigin", view.x, view.y)
-      .matrix("uToXyz", sceneMatrix(look.space, settings))
+      .matrix("uToXyz", sceneMatrix(look.space === "srgb" ? "p3" : look.space, settings))
       .float("uGain", ...gain)
       .float("uFlatten", settings.flatten / 100)
       .float("uLights", settings.lights + filmTraits(film).lights)

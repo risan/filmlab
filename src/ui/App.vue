@@ -433,6 +433,7 @@ onBeforeUnmount(() => {
 <style scoped>
 .app {
   display: grid;
+  container: app / inline-size;
   height: 100dvh;
   grid-template: "header header" auto "main aside" minmax(0, 1fr) / minmax(0, 1fr) auto;
 }
@@ -449,6 +450,9 @@ header {
 
 h1 {
   display: flex;
+  /* Another font can be wider. Then the name is cut off, and not the last button. */
+  overflow: hidden;
+  min-width: 0;
   align-items: center;
   gap: var(--space-2);
   font: var(--type-title);
@@ -741,21 +745,27 @@ footer a:hover {
   }
 }
 
-@media (max-width: 479px) {
+/*
+ * What the top bar has room for depends on the size of the text as well: the buttons and gaps have a fixed size, the
+ * words do not. From 560 pixels, there can be one more button.
+ */
+@container app ((width < calc(302px + 11.5rem)) or ((width >= 560px) and (width < calc(350px + 11.5rem)))) {
   .wide-only {
     display: none;
   }
 }
 
-/* The smallest phones have no room for the name next to all buttons. The logo stays. */
-@media (max-width: 449px) {
+/*
+ * The smallest phones have no room for the name next to all buttons. The logo stays.
+ */
+@container app ((width < calc(302px + 8.5rem)) or ((width >= 560px) and (width < calc(350px + 8.5rem)))) {
   h1 {
     gap: 0;
     font-size: 0;
   }
 }
 
-@media (max-width: 359px) {
+@container app (width < calc(296px + 3.9rem)) {
   header .button {
     padding: 0 var(--space-3);
   }

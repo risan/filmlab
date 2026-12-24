@@ -17,6 +17,7 @@ export const RGB_TO_XYZ: Record<SourceSpace, Mat3> = {
 };
 
 export const XYZ_TO_SRGB = invert(RGB_TO_XYZ.srgb);
+export const SRGB_TO_P3 = multiply(invert(RGB_TO_XYZ.p3), RGB_TO_XYZ.srgb);
 
 type Chromaticity = readonly [number, number];
 

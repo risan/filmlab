@@ -163,8 +163,8 @@ const harness = {
     return memory;
   },
 
-  /** A RAW photo of any size, made from the header of the small one. Gray, or with stripes of two pixels. */
-  async raw(width: number, height: number, stripes = false): Promise<File> {
+  /** A RAW photo of any size, made from the header of the small one. Gray, with stripes of two pixels, or in one colour. */
+  async raw(width: number, height: number, pattern?: "stripes" | "color"): Promise<File> {
     const small = await (await load("/tests/fixtures/photo.dng")).arrayBuffer();
     const view = new DataView(small);
     const start = view.getUint32(4, true);
@@ -189,8 +189,12 @@ const harness = {
 
     const sensor = new Uint16Array(width * height).fill(0x4040);
 
-    for (let i = 0; stripes && i < sensor.length; i++) {
-      sensor[i] = (i % width) % 4 < 2 ? 0x0800 : 0x8000;
+    for (let i = 0; pattern && i < sensor.length; i++) {
+      const x = i % width;
+      // One in four pixels of a sensor sees red, and another one sees blue.
+      const isBright =
+        pattern === "stripes" ? x % 4 >= 2 : x % 2 === 0 && (i - x) % (2 * width) === 0;
+      sensor[i] = isBright ? 0x8000 : 0x0800;
     }
 
     return new File([small.slice(0, strip), sensor], "large.dng");
