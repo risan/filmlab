@@ -79,49 +79,19 @@ uniform vec3 uGain;
 uniform float uFlatten;
 uniform float uLights;
 uniform float uClip; // value at which the camera lost all detail
-uniform float uLamps; // extra light of lamps, in stops. Above zero, uPhoto has to be the whole photo
+uniform float uLamps; // how many times brighter than white lamps are. Above zero, uPhoto has to be the whole photo
+uniform sampler2D uLampLight;
 out vec4 color;
-
-// The average of a square, whose sides are twice this share of the long side of the photo. Each sample is small and
-// limited to what a screen can show, so that a lamp in a RAW file cannot make the darkness around itself look bright.
-float lightAround(vec2 place, float reach) {
-  vec2 size = vec2(textureSize(uPhoto, 0));
-  float stride = max(size.x, size.y) * reach / 3.5;
-  float sum = 0.0;
-
-  for (int y = -3; y <= 3; y++) {
-    for (int x = -3; x <= 3; x++) {
-      vec3 value = textureLod(uPhoto, place + vec2(x, y) * stride / size, log2(max(1.0, stride / 4.0))).rgb;
-      sum += dot(widen(uLinear ? cameraCurve(value) : value), vec3(0.2126, 0.7152, 0.0722));
-    }
-  }
-
-  return sum / 49.0;
-}
-
-// A phone writes a lamp and a white flower as the same white, but the lamp can be a hundred times brighter. White
-// without any detail, in a dark place of a dark photo, is a lamp. Everything else is no brighter than a white thing in
-// the sun.
-vec3 withLamps(vec3 light, float brightest) {
-  float lamp = smoothstep(0.94, 1.0, brightest);
-
-  if (lamp > 0.0) {
-    vec2 place = (uPhotoMap * vec3(gl_FragCoord.xy + uOrigin, 1.0)).xy;
-    lamp *= 1.0 - smoothstep(0.3, 0.6, lightAround(place, 0.02));
-    lamp *= 1.0 - smoothstep(0.1, 0.2, lightAround(place, 0.1));
-    lamp *= 1.0 - smoothstep(0.1, 0.16, lightAround(vec2(0.5), 0.5));
-  }
-
-  return light * min(1.0, 1.0 / max(light.r, max(light.g, light.b))) * exp2(uLamps * lamp);
-}
 
 void main() {
   vec3 value = widen(photoAt(gl_FragCoord.xy + uOrigin));
   float brightest = max(value.r, max(value.g, value.b)) / uClip;
   vec3 light = uLinear ? value : mix(value, undoCameraCurve(value), uFlatten);
 
+  // Everything but lamps is no brighter than a white thing in the sun.
   if (uLamps > 0.0) {
-    light = withLamps(light, brightest);
+    light *= min(1.0, 1.0 / max(light.r, max(light.g, light.b)));
+    light += texture(uLampLight, (uPhotoMap * vec3(gl_FragCoord.xy + uOrigin, 1.0)).xy).rgb * uLamps;
   }
 
   vec3 xyz = max(uToXyz * (light * exp2(uLights * smoothstep(0.85, 1.0, brightest))), 0.0);
@@ -130,6 +100,72 @@ void main() {
   vec2 tc = clamp(vec2(xy.y / max(1.0 - xy.x, 1e-10), (1.0 - xy.x) * (1.0 - xy.x)), 0.0, 1.0);
   vec3 layers = texture(uExposure, (tc * ${(TC_SIZE - 1).toFixed(1)} + 0.5) / ${TC_SIZE.toFixed(1)}).rgb;
   color = vec4(min(layers * sum * uGain, 60000.0), 1.0);
+}`;
+
+/**
+ * What the search for lamps needs to know of the whole photo: how bright each place looks, and how much of it is white
+ * without any detail. Each pixel of the photo is limited to what a screen can show before anything is averaged, so a
+ * lamp in a RAW file cannot make the darkness around itself look bright.
+ */
+export const SCENE = `${HEADER}${PHOTO}
+uniform float uClip;
+uniform vec3 uLuminance;
+out vec4 color;
+
+void main() {
+  vec2 seen = vec2(0.0);
+
+  for (int y = -1; y <= 1; y++) {
+    for (int x = -1; x <= 1; x++) {
+      vec2 place = (uPhotoMap * vec3(gl_FragCoord.xy + vec2(x, y) / 3.0, 1.0)).xy;
+      vec3 value = widen(max(textureLod(uPhoto, place, 0.0).rgb, 0.0));
+      float look = dot(min(uLinear ? cameraCurve(value) : value, 1.0), uLuminance);
+      seen += vec2(look, smoothstep(0.94, 1.0, max(value.r, max(value.g, value.b)) / uClip));
+    }
+  }
+
+  color = vec4(seen / 9.0, 0.0, 1.0);
+}`;
+
+/**
+ * The light of lamps. A phone writes a lamp and a white flower as the same white, but the lamp can be a hundred times
+ * brighter. White without any detail, in a dark place of a dark photo, is a lamp.
+ */
+export const LAMPS = `${HEADER}${PHOTO}
+uniform sampler2D uScene;
+out vec4 color;
+
+// The average of a square, whose sides are twice this share of the long side of the photo.
+float lightAround(vec2 place, float reach) {
+  vec2 size = vec2(textureSize(uPhoto, 0));
+  vec2 stride = max(size.x, size.y) / size * reach / 3.5;
+  float level = log2(max(1.0, reach / 3.5 * float(textureSize(uScene, 0).x)));
+  float sum = 0.0;
+
+  for (int y = -3; y <= 3; y++) {
+    for (int x = -3; x <= 3; x++) {
+      sum += textureLod(uScene, place + vec2(x, y) * stride, level).r;
+    }
+  }
+
+  return sum / 49.0;
+}
+
+void main() {
+  vec2 place = (uPhotoMap * vec3(gl_FragCoord.xy, 1.0)).xy;
+  // Single white pixels are wet leaves and other small sparks.
+  float lamp = smoothstep(0.5, 1.0, textureLod(uScene, place, 0.0).g);
+
+  if (lamp > 0.0) {
+    // The light of a large lamp is spread over its glass or paper.
+    lamp *= mix(1.0, 0.02, smoothstep(0.25, 0.5, lightAround(place, 0.02)));
+    lamp *= 1.0 - smoothstep(0.1, 0.2, lightAround(place, 0.1));
+    // The smallest picture of the scene is the average of all of it.
+    lamp *= 1.0 - smoothstep(0.08, 0.13, textureLod(uScene, vec2(0.5), 99.0).r);
+  }
+
+  vec3 light = widen(max(textureLod(uPhoto, place, 0.0).rgb, 0.0));
+  color = vec4(light / max(1e-4, max(light.r, max(light.g, light.b))) * lamp, 1.0);
 }`;
 
 /** One direction of a bell curve, with its own width for each layer. */

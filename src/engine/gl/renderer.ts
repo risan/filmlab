@@ -25,7 +25,18 @@ import { filmInfo, LAB_SCAN, TC_SIZE } from "../stocks";
 import type { FilmInfo, Mat3, Tables, Vec3 } from "../types";
 import { Context, Program, type Target, type TargetFormat } from "./context";
 import type { PhotoLook, PhotoTexture } from "./photo";
-import { BLUR, BLUR_RADIUS, EXPOSE, FINISH, HALVE, INHIBIT, PRESENT, SPREAD } from "./shaders";
+import {
+  BLUR,
+  BLUR_RADIUS,
+  EXPOSE,
+  FINISH,
+  HALVE,
+  INHIBIT,
+  LAMPS,
+  PRESENT,
+  SCENE,
+  SPREAD,
+} from "./shaders";
 
 const UNCHANGED: Mat3 = [1, 0, 0, 0, 1, 0, 0, 0, 1];
 
@@ -61,6 +72,8 @@ export interface TableTextures {
 export type SplitMode = { kind: "single"; split: number } | { kind: "beside" };
 
 const HALATION_MAP_LIMIT = 1024;
+/** Both sides of the picture in which lamps are found, whatever shape the photo has. */
+const LAMP_GRID = { width: 1024, height: 1024 };
 /** A bell curve reaches this many sigmas. The rest is too weak to see. */
 const REACH = 3;
 /** Pictures are made this much smaller at most. */
@@ -105,6 +118,8 @@ export class Renderer {
     const { gl } = this.context;
     this.programs = {
       expose: new Program(gl, EXPOSE),
+      scene: new Program(gl, SCENE),
+      lamps: new Program(gl, LAMPS),
       blur: new Program(gl, BLUR),
       halve: new Program(gl, HALVE),
       spread: new Program(gl, SPREAD),
@@ -174,8 +189,8 @@ export class Renderer {
     photo: PhotoTexture,
     textures: TableTextures,
     settings: Settings,
-    /** Extra light of lamps, in stops. Only works with a `photo` that is all of the shot. */
-    lamps = 0,
+    /** Only works with a `photo` that is all of the shot. */
+    lamps?: { stops: number; light: Target },
   ): void {
     const { look } = shot;
     const gain = layerExposure(settings, textures.tables.grayOffsetEv).map((ev) => 2 ** ev);
@@ -190,7 +205,8 @@ export class Renderer {
       .float("uGain", ...gain)
       .float("uFlatten", settings.flatten / 100)
       .float("uLights", settings.lights)
-      .float("uLamps", lamps)
+      .float("uLamps", lamps ? 2 ** lamps.stops : 0)
+      .texture("uLampLight", (lamps?.light ?? photo).texture)
       .float("uClip", look.clip)
       .draw();
   }
@@ -260,6 +276,8 @@ export class Pipeline {
   private light?: { key: string; target: Target };
   private developed?: { key: string; exposure: Target; inhibition: Picture };
   private halation?: { key: string; map: Target };
+  /** The light of the lamps in a whole photo. */
+  private lamps?: { photo: WebGLTexture; light: Target };
   private editCurves?: { key: string; texture: WebGLTexture };
   /** Everything above and all temporary pictures, so nothing is left behind when a step fails. */
   private readonly owned = new Set<Target>();
@@ -272,13 +290,14 @@ export class Pipeline {
   dispose(): void {
     this.free(...this.owned);
     this.halation = undefined;
+    this.lamps = undefined;
     this.output = undefined;
     this.renderer.context.delete(this.editCurves?.texture);
     this.editCurves = undefined;
   }
 
-  private target({ width, height }: Size, format: TargetFormat = "half"): Target {
-    const target = this.renderer.context.target(width, height, format);
+  private target({ width, height }: Size, format: TargetFormat = "half", mipmaps = false): Target {
+    const target = this.renderer.context.target(width, height, format, mipmaps);
     this.owned.add(target);
 
     return target;
@@ -647,6 +666,42 @@ export class Pipeline {
     };
   }
 
+  /**
+   * Finds lamps on a grid that only depends on the photo. Otherwise some would come and go with the size of the picture,
+   * the size of the glow or the crop.
+   */
+  private lampLight(shot: Shot): Target {
+    const { overview, look, framing } = shot;
+
+    if (this.lamps?.photo === overview.texture) {
+      return this.lamps.light;
+    }
+
+    const { context, programs } = this.renderer;
+    const { width, height } = LAMP_GRID;
+    const frame = { frameWidth: width, frameHeight: height };
+    const whole = { ...shot, framing: { ...framing, toPhoto: UNCHANGED } };
+    const scene = this.target(LAMP_GRID, "half", true);
+    const light = this.target(LAMP_GRID, "half", true);
+    context.gl.viewport(0, 0, width, height);
+    context.attach([scene]);
+    this.renderer.setPhoto(programs.scene.use(), overview, whole, frame);
+    const toXyz = RGB_TO_XYZ[look.space === "srgb" ? "p3" : look.space];
+    programs.scene
+      .float("uClip", look.clip)
+      .float("uLuminance", toXyz[3], toXyz[4], toXyz[5])
+      .draw();
+    context.shrinkable(scene);
+    context.attach([light]);
+    this.renderer.setPhoto(programs.lamps.use(), overview, whole, frame);
+    programs.lamps.texture("uScene", scene.texture).draw();
+    context.shrinkable(light);
+    this.free(scene, ...(this.lamps ? [this.lamps.light] : []));
+    this.lamps = { photo: overview.texture, light };
+
+    return light;
+  }
+
   private halationMap(
     shot: Shot,
     textures: TableTextures,
@@ -663,8 +718,7 @@ export class Pipeline {
     const long = Math.round(
       Math.min(
         HALATION_MAP_LIMIT,
-        // A small lamp must not get lost in a small picture.
-        lamps > 0 ? Infinity : frame,
+        frame,
         Math.max(64, HALATION_DETAIL / (halation.narrow * scale)),
       ),
     );
@@ -680,6 +734,7 @@ export class Pipeline {
       height: Math.max(1, Math.round((frameHeight * long) / frame)),
     };
     const double = { width: size.width * 2, height: size.height * 2 };
+    const light = lamps > 0 ? { stops: lamps, light: this.lampLight(shot) } : undefined;
     const large = this.target(double);
     const [small, ...free] = Array.from({ length: 4 }, () => this.target(size)) as [
       Target,
@@ -688,7 +743,7 @@ export class Pipeline {
       Target,
     ];
     const whole = { x: 0, y: 0, frameWidth: double.width, frameHeight: double.height, ...double };
-    this.renderer.expose(large, whole, shot, shot.overview, textures, settings, lamps);
+    this.renderer.expose(large, whole, shot, shot.overview, textures, settings, light);
     context.attach([small]);
     context.gl.viewport(0, 0, size.width, size.height);
     const start = { x: 0, y: 0 };
