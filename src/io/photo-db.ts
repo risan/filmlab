@@ -120,8 +120,9 @@ export const storePhoto = (record: PhotoRecord, file: File): Promise<unknown> =>
 export const isStuck = (error: unknown): boolean =>
   error instanceof DOMException && error.name === "UnknownError";
 
-export const updateRecord = (record: PhotoRecord): Promise<unknown> =>
-  run("readwrite", (records) => answer(records.put(record)));
+/** Stores all of them or none. */
+export const updateRecords = (changed: PhotoRecord[]): Promise<unknown> =>
+  run("readwrite", (records) => Promise.all(changed.map((record) => answer(records.put(record)))));
 
 export const removePhotos = (ids: string[]): Promise<unknown> =>
   run("readwrite", (records, files) =>

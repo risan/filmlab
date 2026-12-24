@@ -32,7 +32,10 @@ defineExpose({ open: () => dialog.value!.showModal() });
     <h2 id="help-title">Help</h2>
     <ol>
       <li>Add your photos. You can also drop them anywhere, or paste them.</li>
-      <li>Choose a film. Every photo gets the same look, unless you choose “This photo only”.</li>
+      <li>
+        Choose a film. Every photo gets the same look, unless you choose “This photo only”. You can
+        copy the look of one photo to others.
+      </li>
       <li>
         Change what you like under Edit, then save. There you can also add a border or a date. The
         original file stays as it is.

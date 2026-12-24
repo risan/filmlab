@@ -38,6 +38,7 @@ import {
   showNext,
   undo,
 } from "../store";
+import CopyLookDialog from "./CopyLookDialog.vue";
 import CropPanel from "./CropPanel.vue";
 import DarkroomPanel from "./DarkroomPanel.vue";
 import EditPanel from "./EditPanel.vue";
@@ -66,6 +67,7 @@ const picker = useTemplateRef<HTMLInputElement>("picker");
 const viewer = useTemplateRef("viewer");
 const saveDialog = useTemplateRef("saveDialog");
 const helpDialog = useTemplateRef("helpDialog");
+const copyLookDialog = useTemplateRef("copyLookDialog");
 const dropping = ref(false);
 const onlySamples = computed(
   () => photos.value.length > 0 && photos.value.every((photo) => photo.sample),
@@ -387,6 +389,15 @@ onBeforeUnmount(() => {
             This photo only
           </button>
         </div>
+        <!-- Without looks of their own, all photos look the same anyway. -->
+        <button
+          v-if="tab.id !== 'crop' && photos.length > 1 && photos.some((photo) => photo.own)"
+          type="button"
+          class="link copy-look"
+          @click="copyLookDialog!.open()"
+        >
+          <AppIcon name="copy" />Copy this look to other photos
+        </button>
         <KeepAlive><component :is="tab.panel" /></KeepAlive>
         <button
           v-if="tab.id !== 'presets' && tab.id !== 'crop'"
@@ -415,6 +426,7 @@ onBeforeUnmount(() => {
     <div v-if="dropping" class="drop">Drop to add photos</div>
     <SaveDialog ref="saveDialog" />
     <HelpDialog ref="helpDialog" />
+    <CopyLookDialog ref="copyLookDialog" />
   </div>
 </template>
 
@@ -570,6 +582,16 @@ footer a:hover {
 
 .scope {
   margin-bottom: var(--space-4);
+}
+
+/* Belongs to the choice above it. */
+.scope:has(+ .copy-look) {
+  margin-bottom: var(--space-1);
+}
+
+.copy-look {
+  --icon: 16px;
+  margin-bottom: var(--space-2);
 }
 
 .reset {

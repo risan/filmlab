@@ -898,6 +898,31 @@ test("a crop belongs to one photo, on screen, in the roll and in the file", asyn
   expect(watch.problems).toEqual([]);
 });
 
+test("the look of one photo is copied to chosen ones", async ({ page }) => {
+  const watch = await openApp(page);
+  await addPhotos(page, "rotated.jpg", "photo.webp", "photo.heic");
+  const button = page.getByRole("button", { name: "Copy this look to other photos" });
+  // All photos have the same look now.
+  await expect(button).toBeHidden();
+  await page.getByRole("button", { name: "This photo only" }).click();
+  await page.locator(".film", { hasText: "CineStill 800T" }).click();
+  await button.click();
+  const dialog = page.getByRole("dialog", { name: "Copy this look" });
+  await expect(dialog.getByRole("checkbox")).toHaveCount(2);
+  await expect(dialog.getByRole("button", { name: "Copy to 0 photos" })).toBeDisabled();
+  await dialog.getByRole("button", { name: "Choose all" }).click();
+  await dialog.getByRole("checkbox", { name: "Photo 2, photo.webp" }).uncheck();
+  await dialog.getByRole("button", { name: "Copy to 1 photo" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByText("Copied this look to 1 photo.")).toBeVisible();
+  const names = page.locator(".roll .print > span");
+  await expect(names).toHaveText(["CineStill 800T", "Portra 400", "CineStill 800T"]);
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(names).toHaveText(["CineStill 800T", "Portra 400", "Portra 400"]);
+  await expect(page.locator(".roll [aria-current]")).toHaveAccessibleName(/^Photo 3/);
+  expect(watch.problems).toEqual([]);
+});
+
 test("lists work with keys and search, and close before the window around them", async ({
   page,
 }) => {
