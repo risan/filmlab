@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { expect, type Page } from "@playwright/test";
 
 /** The headers that Cloudflare will send, because the preview server ignores public/_headers. */
-const securityHeaders = Object.fromEntries(
+export const securityHeaders = Object.fromEntries(
   readFileSync("public/_headers", "utf8")
     .split(/^\/\*$/m)[1]!
     .split(/^\/|^#/m)[0]!

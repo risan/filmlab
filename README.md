@@ -47,6 +47,13 @@ Build of the Worker:
 `npm run deploy` stops when `VITE_SOURCE_URL` is not set. The GPL requires a public link to the source code, and
 the page shows that link. The build also writes `licenses.txt` with the licences of all parts.
 
+## Visits
+
+[Pagepulse](https://github.com/risan/pagepulse), the site owner's own analytics at `stats.risanb.com`, counts the
+visits of `filmlab.risanb.com` without cookies. It gets the page address without the part after `?`, where the visitor
+came from, the time on the page, how far they scrolled, and clicks on links to other sites. It never gets a photo. A
+copy of the site on another address sends nothing. `src/visits.ts` starts it.
+
 ## Error reports
 
 Errors on `filmlab.risanb.com` go to [Ooops!](https://github.com/risan/ooops), the site owner's own error tracker at
