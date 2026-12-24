@@ -254,52 +254,66 @@ test("the names on the two halves never cover each other, however narrow the pho
   page,
 }) => {
   await openApp(page);
-  // The film with the longest name on screen.
+  const [original, film] = [0, 1].map((i) => page.locator(".names .tag").nth(i));
   await page.getByRole("button", { name: "Colour negative", exact: true }).tap();
-  const names = await page
-    .locator(".film .name")
-    .evaluateAll((all) => all.map((name) => name.textContent!.trim()));
-  const longest = names.toSorted((a, b) => b.length - a.length)[0]!;
-  await page.locator(".film", { hasText: longest }).first().tap();
-  const [original, film] = [page.locator(".area .tag.left"), page.locator(".area .tag.right")];
-  await expect(film).toHaveText(longest);
-  const photo = page.locator(".area .frame");
-  const area = page.locator(".area");
+  const widest = await page.locator(".film .name").evaluateAll((all) => {
+    const context = document.createElement("canvas").getContext("2d")!;
+    context.font = getComputedStyle(document.querySelector(".names .tag")!).font;
+    const width = (name: string) => context.measureText(name).width;
+
+    return all.map((name) => name.textContent!.trim()).toSorted((a, b) => width(b) - width(a))[0]!;
+  });
+  await page.locator(".film", { hasText: widest }).first().tap();
+  await expect(film!).toHaveText(widest);
   const widths: number[] = [];
 
-  for (const shape of [
-    "Original",
-    "1:1",
-    "Instagram post 4:5",
-    "Instagram and TikTok story 9:16",
-  ]) {
+  for (const [shape, ratio] of [
+    ["Original", 4 / 3],
+    ["Instagram post 4:5", 4 / 5],
+    ["Instagram and TikTok story 9:16", 9 / 16],
+  ] as const) {
     await page.setViewportSize({ width: 412, height: 839 });
     await page.getByRole("tab", { name: "Crop" }).tap();
     await page.getByRole("button", { name: shape, exact: true }).tap();
     await page.getByRole("tab", { name: "Film" }).tap();
 
-    for (const [width, height] of [
-      [412, 839],
-      [360, 640],
-      [320, 568],
-      [568, 320],
-      [1280, 800],
+    for (const [width, height, text] of [
+      [412, 839, 16],
+      [412, 839, 24],
+      [360, 640, 16],
+      [320, 568, 16],
+      [320, 568, 24],
+      [568, 320, 16],
+      [1280, 800, 16],
     ] as const) {
       await page.setViewportSize({ width, height });
-      const where = `${shape} at ${width}`;
+      // People can ask their browser for larger text.
+      await page.evaluate((size) => {
+        document.documentElement.style.fontSize = `${size}px`;
+      }, text);
       await expect(async () => {
-        const [a, b, box, room] = (await Promise.all(
-          [original, film, photo, area].map((part) => part.boundingBox()),
-        )) as { x: number; y: number; width: number; height: number }[];
-        expect(a!.x + a!.width, where).toBeLessThan(b!.x);
+        const [a, b, box, room] = await page.evaluate(() =>
+          [
+            ...document.querySelectorAll(".names .tag"),
+            document.querySelector(".area .frame")!,
+            document.querySelector(".area")!,
+          ].map((part) => part.getBoundingClientRect().toJSON() as DOMRect),
+        );
+        const where = `${shape} at ${width}, text ${text}`;
+        // The photo has its new size, and is not still the one from before.
+        const fitted = Math.min(room!.width, room!.height * ratio);
+        expect(Math.abs(box!.width - fitted), where).toBeLessThan(2);
+        expect(a!.right, where).toBeLessThan(b!.left);
+        expect(a!.height, where).toBeLessThan(2 * text);
+        expect(b!.height, where).toBe(a!.height);
+        expect(a!.left, where).toBeGreaterThanOrEqual(room!.left);
+        expect(b!.right, where).toBeLessThanOrEqual(room!.right);
+        expect(a!.top, where).toBeGreaterThanOrEqual(room!.top);
 
-        for (const tag of [a!, b!]) {
-          expect(tag.x, where).toBeGreaterThanOrEqual(room!.x);
-          expect(tag.x + tag.width, where).toBeLessThanOrEqual(room!.x + room!.width);
-          expect(tag.y, where).toBeGreaterThanOrEqual(box!.y);
-          expect(tag.y + tag.height, where).toBeLessThanOrEqual(box!.y + box!.height);
-          // On one line.
-          expect(tag.height, where).toBeLessThan(30);
+        // With enough room, each one stays in its corner.
+        if (box!.width > 24 + 8 + a!.width + b!.width) {
+          expect(a!.left - box!.left, where).toBeCloseTo(12, 0);
+          expect(box!.right - b!.right, where).toBeCloseTo(12, 0);
         }
 
         widths.push(box!.width);
@@ -310,4 +324,59 @@ test("the names on the two halves never cover each other, however narrow the pho
   // From smaller than one name to wider than both.
   expect(Math.min(...widths)).toBeLessThan(60);
   expect(Math.max(...widths)).toBeGreaterThan(300);
+
+  // The line between the halves passes behind the names, and a finger on a name still moves it.
+  await page.setViewportSize({ width: 412, height: 839 });
+  await page.evaluate(() => {
+    document.documentElement.style.fontSize = "";
+  });
+  const divider = page.getByRole("slider", { name: "Compare original and film" });
+  const onLine = await page.evaluate(() => {
+    const names = document.querySelector<HTMLElement>(".names")!;
+    const line = document.querySelector(".handle")!.getBoundingClientRect();
+    const { top, height } = names.getBoundingClientRect();
+    const at = [line.left + line.width / 2 + 10, top + height / 2] as const;
+    const pressed = document.elementFromPoint(...at)!.className;
+    names.querySelectorAll<HTMLElement>(".tag").forEach((tag) => {
+      tag.style.pointerEvents = "auto";
+    });
+    const seen = document.elementFromPoint(...at)!.className;
+    names.querySelectorAll<HTMLElement>(".tag").forEach((tag) => {
+      tag.style.pointerEvents = "";
+    });
+
+    return { pressed, seen };
+  });
+  expect(onLine.pressed).toBe("handle");
+  expect(onLine.seen).toContain("tag");
+  await divider.focus();
+
+  // A half that is almost closed loses its name, and the other one stays where it is.
+  const before = await film!.boundingBox();
+
+  for (let i = 0; i < 7; i++) {
+    await page.keyboard.press("ArrowLeft");
+  }
+
+  await expect(original!).toBeHidden();
+  expect(await film!.boundingBox()).toEqual(before);
+});
+
+test("looking at the original keeps its label in the corner of a narrow photo", async ({
+  page,
+}) => {
+  await openApp(page);
+  await page.getByRole("tab", { name: "Crop" }).tap();
+  await page.getByRole("button", { name: "Instagram and TikTok story 9:16", exact: true }).tap();
+  await page.getByRole("tab", { name: "Film" }).tap();
+  await page.keyboard.down("o");
+  const label = page.locator(".area .tag.left");
+  await expect(label).toHaveText("Original");
+  const [box, photo] = [
+    await label.boundingBox(),
+    await page.locator(".area .frame").boundingBox(),
+  ];
+  expect(box!.x - photo!.x).toBeCloseTo(12, 0);
+  await page.keyboard.up("o");
+  await expect(label).toBeHidden();
 });
