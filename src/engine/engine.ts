@@ -852,6 +852,7 @@ export class Engine {
     // Every change of the crop makes a new one.
     const { photo } = open;
     const isCurrent = () => wanted() && this.open === open && open.photo === photo;
+    const frame = this.framing(open);
     const settings = usedSettings(look);
     const tables = await this.cachedTables(this.largeTables, LARGE_CACHE, settings, FINAL_SIZE);
     const { renderer } = this;
@@ -860,7 +861,6 @@ export class Engine {
       return false;
     }
 
-    const frame = this.framing(open);
     const { width, height } = Engine.canvasSize(size.width, size.height, window.devicePixelRatio);
     const view = { frameWidth: width, frameHeight: height, x: 0, y: 0, width, height };
     const { detail } = open;

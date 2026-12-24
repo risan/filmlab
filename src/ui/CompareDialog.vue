@@ -52,6 +52,8 @@ const layout = computed(() =>
       : { width: 3, height: 2 },
     GAP,
     (width) => (8 + control.value) * (isStacked(width) ? 2 : 1),
+    // Enough to tell Portra 160 from Portra 800.
+    80 + 80 * textScale.value,
   ),
 );
 
@@ -243,5 +245,12 @@ section {
 
 .stacked .select {
   flex-basis: 100%;
+}
+
+/* More room for the pictures, also with large text. */
+@media (max-width: 899px) {
+  h2 {
+    font: var(--type-title);
+  }
 }
 </style>

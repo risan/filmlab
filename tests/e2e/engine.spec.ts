@@ -1405,9 +1405,15 @@ test("a comparison never shows another photo or crop than the one it was asked f
     const { engine } = harness;
     const { DEFAULTS } = await import("/src/engine/settings.ts" as string);
     const { WHOLE } = await import("/src/engine/crop.ts" as string);
-    const paint = (color: string) =>
-      harness.paint(400, 300, [{ x: 0, y: 0, width: 400, height: 300, color }]);
-    const [red, blue] = [await paint("red"), await paint("blue")];
+    const paint = (left: string, right: string) =>
+      harness.paint(400, 300, [
+        { x: 0, y: 0, width: 200, height: 300, color: left },
+        { x: 200, y: 0, width: 200, height: 300, color: right },
+      ]);
+    const [red, blue] = [
+      await paint("rgb(200 60 50)", "rgb(60 140 60)"),
+      await paint("rgb(50 60 200)", "rgb(50 60 200)"),
+    ];
     const target = document.createElement("canvas");
     const draw = (film: string) =>
       engine.drawOpen(target, { ...DEFAULTS, film }, { width: 200, height: 150 }, () => true);
@@ -1417,10 +1423,23 @@ test("a comparison never shows another photo or crop than the one it was asked f
     const beforeCrop = draw("kodak_portra_160");
     engine.setCrop("red", { ...WHOLE, width: 0.5 });
     const crop = await beforeCrop;
+    // The viewer can show the whole photo, to choose another crop, before the picture is there.
+    const beforeWhole = draw("fujifilm_velvia_50");
+    engine.stage = { ...engine.stage, whole: true };
+    const isDrawn = await beforeWhole;
+    const [r, g] = target.getContext("2d")!.getImageData(180, 75, 1, 1).data;
+    engine.stage = { ...engine.stage, whole: false };
     const beforePhoto = draw("kodak_ektar_100");
     await engine.show({ id: "blue", file: blue, seed: 1 });
 
-    return { nothing, asked, crop, photo: await beforePhoto };
+    return { nothing, asked, crop, isDrawn, isRed: r! > g! + 50, photo: await beforePhoto };
   });
-  expect(result).toEqual({ nothing: false, asked: true, crop: false, photo: false });
+  expect(result).toEqual({
+    nothing: false,
+    asked: true,
+    crop: false,
+    isDrawn: true,
+    isRed: true,
+    photo: false,
+  });
 });

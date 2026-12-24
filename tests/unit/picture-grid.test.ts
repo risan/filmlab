@@ -38,6 +38,17 @@ describe("pictures to compare", () => {
     }
   });
 
+  it("get columns wide enough for the names of the films, if there is another way", () => {
+    const find = (height: number, narrowest: number) =>
+      pictureGrid(2, { width: 240, height }, STANDING, 16, () => 104, narrowest);
+    expect(find(440, 0).columns).toBe(2);
+    expect(find(440, 160).columns).toBe(1);
+    expect(find(440, 160).width).toBeGreaterThanOrEqual(80);
+    // Here, pictures below each other would be too small.
+    expect(find(300, 160)).toEqual(find(300, 0));
+    expect(find(300, 160).columns).toBe(2);
+  });
+
   it("are never smaller than nothing", () => {
     expect(grid(2, 0, 0)).toMatchObject({ width: 0, height: 0 });
   });

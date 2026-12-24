@@ -2143,8 +2143,8 @@ test("compares films on large pictures, and uses the one that is chosen", async 
   await expect.poll(async () => difference(await skyOf(page, viewer), portra)).toBeLessThan(2);
   await compare.click();
   await comparison(page, 3);
-  await pictures.nth(1).click();
-  await expect(page.getByRole("heading", { name: "Kodak Portra 400" })).toBeHidden();
+  await dialog.getByRole("img", { name: "Your photo on Fujifilm Velvia 50" }).click();
+  await expect(page.getByRole("heading", { name: "Fujifilm Velvia 50" })).toBeVisible();
   // The browser reports the closing a moment later, when the window is open again.
   await compare.click();
   await page.evaluate(() => {
@@ -2160,10 +2160,24 @@ test("comparing films shows the crop, and says when a film cannot be loaded", as
   await openApp(page);
   const viewer = page.locator(".area canvas");
   const upright = await skyOf(page, viewer);
+  await page.getByRole("button", { name: "Result only" }).click();
   await openTab(page, "Crop");
   await page.getByRole("button", { name: "Turn left" }).click();
   await openTab(page, "Film");
-  await page.getByRole("button", { name: "Result only" }).click();
+  await expect
+    .poll(async () => difference(await skyOf(page, viewer, 3 / 4), upright))
+    .toBeGreaterThan(20);
+  const uncropped = await skyOf(page, viewer, 3 / 4);
+  // Only the lower half stays, which is another part of the photo.
+  await openTab(page, "Crop");
+  const edge = (await page.getByRole("button", { name: "Top edge", exact: true }).boundingBox())!;
+  const all = (await page.getByTestId("crop").boundingBox())!;
+  const [x, y] = [edge.x + edge.width / 2, edge.y + edge.height / 2];
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x, y + all.height / 2, { steps: 4 });
+  await page.mouse.up();
+  await openTab(page, "Film");
   await page.getByRole("button", { name: "Compare films" }).click();
   const dialog = page.getByRole("dialog", { name: "Compare films" });
   await expect(dialog.getByRole("alert")).toContainText("This film could not be loaded");
@@ -2172,12 +2186,12 @@ test("comparing films shows the crop, and says when a film cannot be loaded", as
   await comparison(page, 2);
   const picture = dialog.getByRole("img", { name: "Your photo on Kodak Portra 400" });
   const { width, height } = (await picture.boundingBox())!;
-  expect(height / width).toBeCloseTo(4 / 3, 1);
-  const turned = await skyOf(page, picture, 3 / 4);
-  expect(difference(turned, upright)).toBeGreaterThan(20);
+  expect(width / height).toBeCloseTo(3 / 2, 1);
+  const cropped = await skyOf(page, picture, width / height);
+  expect(difference(cropped, uncropped)).toBeGreaterThan(20);
   await dialog.getByRole("button", { name: "Close" }).click();
   await expect
-    .poll(async () => difference(await skyOf(page, viewer, 3 / 4), turned))
+    .poll(async () => difference(await skyOf(page, viewer, width / height), cropped))
     .toBeLessThan(2);
 });
 

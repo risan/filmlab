@@ -510,31 +510,43 @@ test("the window to copy a look fits, and its button stays in sight", async ({ p
 test("two films can be compared on every phone without scrolling", async ({ page }) => {
   await openApp(page);
 
-  for (const photo of [/^Photo 1/, /^Photo 2/]) {
-    await page.getByRole("button", { name: photo }).tap();
-    await expect(page.getByText("Opening photo…")).toBeHidden();
+  // The last one is wider than its screen with such large text, and the browser stays zoomed out after it.
+  for (const [width, height, text] of [
+    [412, 839, 16],
+    [320, 568, 16],
+    [320, 568, 24],
+    [568, 320, 16],
+    [568, 320, 24],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await page.evaluate((size) => {
+      document.documentElement.style.fontSize = `${size}px`;
+    }, text);
 
-    for (const [width, height, text] of [
-      [412, 839, 16],
-      [320, 568, 16],
-      [320, 568, 24],
-      [568, 320, 16],
-      [568, 320, 24],
-    ] as const) {
-      await page.setViewportSize({ width, height });
-      await page.evaluate((size) => {
-        document.documentElement.style.fontSize = `${size}px`;
-      }, text);
-      const compare = page.getByRole("button", { name: "Compare films" });
-      await compare.tap();
+    for (const photo of [/^Photo 1/, /^Photo 2/]) {
+      const screen = `${width} by ${height}, text ${text}, ${photo}`;
+      await page.getByRole("button", { name: photo }).tap();
+      await expect(page.getByText("Opening photo…")).toBeHidden();
+      await page.getByRole("button", { name: "Compare films" }).tap();
       const dialog = await comparison(page, 2);
       await expect(dialog.getByRole("button", { name: "Add a film" })).toBeHidden();
+      const film = dialog.getByRole("combobox", { name: "Film 2" });
+
+      // It stays for the next time. Its name begins like the one of the first film.
+      if (!(await film.textContent())!.includes("Portra 800")) {
+        await choose(page, "Film 2", "Portra 800");
+        await comparison(page, 2);
+      }
+
       const sizes = await dialog.evaluate((element) => [
         element.scrollWidth - element.clientWidth,
         element.scrollHeight - element.clientHeight,
       ]);
-      const screen = `${width} by ${height}, text ${text}`;
       expect(sizes, screen).toEqual([0, 0]);
+      const cut = await dialog
+        .locator(".field .name")
+        .evaluateAll((names) => names.map((name) => name.scrollWidth - name.clientWidth));
+      expect(cut, screen).toEqual([0, 0]);
 
       for (const name of [/^Keep/, /^Use/]) {
         await expect(dialog.getByRole("button", { name })).toBeInViewport({ ratio: 1 });
