@@ -14,6 +14,7 @@ import { isChanged } from "../controls";
 import { ACCEPT } from "../io/decode";
 import { keepPhotos } from "../kept-photos";
 import { readLook } from "../look-link";
+import { workOffline } from "../offline";
 import {
   active,
   addFiles,
@@ -226,7 +227,9 @@ onMounted(async () => {
   // A look that came while a window like Save was open. This event only goes down to the window, not up again.
   window.addEventListener("close", followLink, true);
 
-  const hasPhotos = await keepPhotos();
+  const restored = keepPhotos();
+  void workOffline(restored);
+  const hasPhotos = await restored;
   hasStarted = true;
   followLink();
 
