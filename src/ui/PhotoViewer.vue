@@ -501,8 +501,6 @@ defineExpose({ hold, toggleZoom });
           @click="pickSample"
         ></button>
         <template v-if="compare === 'slider' && !holding && !cropping">
-          <span v-if="split > 0.2" class="tag left">Original</span>
-          <span v-if="split < 0.8" class="tag right">{{ shownFilm }}</span>
           <div
             class="handle"
             role="slider"
@@ -517,6 +515,10 @@ defineExpose({ hold, toggleZoom });
             @keydown.right.prevent="nudge(0.05)"
           >
             <span class="grip"><AppIcon name="handle" /></span>
+          </div>
+          <div class="names">
+            <span class="tag" :class="{ gone: split <= 0.2 }">Original</span>
+            <span class="tag" :class="{ gone: split >= 0.8 }">{{ shownFilm }}</span>
           </div>
         </template>
         <span v-if="holding" class="tag left">Original</span>
@@ -683,8 +685,25 @@ canvas {
   left: var(--space-3);
 }
 
-.tag.right {
-  right: var(--space-3);
+/* From edge to edge of the photo. When that is too narrow for both names, the row is wider than the photo. */
+.names {
+  position: absolute;
+  bottom: var(--space-3);
+  left: 50%;
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-2);
+  width: max-content;
+  min-width: calc(100% - 2 * var(--space-3));
+  transform: translateX(-50%);
+}
+
+.names .tag {
+  position: static;
+}
+
+.gone {
+  visibility: hidden;
 }
 
 /* Explains itself, then gets out of the way. */
