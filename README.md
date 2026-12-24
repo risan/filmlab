@@ -13,7 +13,7 @@ numbers that the film makers publish. No photo ever leaves the device.
 - Tone curves, a colour mixer with a picker, colour grading, clarity, vignette and a histogram
 - Crop, straighten, turn and mirror, for each photo
 - Keeps your photos and edits in the browser, so a reload loses nothing, until you remove them
-- Simple sliders, a darkroom with every step of the process, and presets that can be shared as files
+- Simple sliders, a darkroom with every step of the process, and presets that can be shared as files or as a link
 - Saves JPEG (keeps date and camera, and the GPS location only if you want), PNG and 16-bit TIFF
 
 ## Run it

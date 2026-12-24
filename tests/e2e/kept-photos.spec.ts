@@ -513,3 +513,38 @@ test("says what the browser cannot store, delete or read, and goes on", async ({
   // Nothing of this is an error of the site, so nothing is reported.
   expect(watch.problems).toEqual([]);
 });
+
+test("a link that comes while the kept photos are read is for the photo that was open", async ({
+  page,
+}) => {
+  await openApp(page);
+  await addPhotos(page, "rotated.jpg", "photo.webp");
+  await page.getByRole("button", { name: "Photo 2, photo.webp" }).click();
+  await page.getByRole("button", { name: "This photo only" }).click();
+  await expect.poll(async () => (await stored(page)).looks).toContainEqual([0, undefined]);
+  // Reads the files slowly.
+  await page.addInitScript(() => {
+    const { get } = IDBObjectStore.prototype;
+    const read = IDBObjectStore.prototype.getAll;
+    let wait = 0;
+    IDBObjectStore.prototype.getAll = function (...values) {
+      wait = 1;
+
+      return read.apply(this, values);
+    };
+    IDBObjectStore.prototype.get = function (key) {
+      if (wait > 0) {
+        wait = 0;
+        location.hash = "#look=3&film=kodak_gold_200";
+        dispatchEvent(new HashChangeEvent("hashchange"));
+      }
+
+      return get.call(this, key);
+    };
+  });
+  await page.reload();
+  await expect(page.getByText("This is a look on Kodak Gold 200.")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Kodak Gold 200" })).toBeVisible();
+  await page.getByRole("button", { name: "Photo 1, rotated.jpg" }).click();
+  await expect(page.getByRole("heading", { name: "Kodak Portra 400" })).toBeVisible();
+});

@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { fixture, openApp } from "./app-page";
+import { fixture, openApp, openTab } from "./app-page";
 
 const FINGERS = "Only in Chromium, a test can move fingers over the screen";
 
@@ -431,4 +431,20 @@ test("looking at the original keeps its label in the corner of a narrow photo", 
   expect(box!.x - photo!.x).toBeCloseTo(12, 0);
   await page.keyboard.up("o");
   await expect(label).toBeHidden();
+});
+
+test("a look is shared through the list of apps", async ({ page }) => {
+  await page.addInitScript(() => {
+    navigator.share = async (data) => {
+      document.title = data!.url!;
+      // Closing the list is no error.
+      throw new DOMException("Closed", "AbortError");
+    };
+  });
+  await openApp(page);
+  await openTab(page, "Presets");
+  await page.getByRole("button", { name: /^Neon night/ }).click();
+  await page.getByRole("button", { name: "Share a link to this look" }).click();
+  await expect(page).toHaveTitle(/#look=3&name=Neon\+night&film=cinestill_800t/);
+  await expect(page.getByLabel("could not copy the link")).toBeHidden();
 });

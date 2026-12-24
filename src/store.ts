@@ -2,6 +2,8 @@ import { computed, reactive, ref, shallowRef, toRaw, watch } from "vue";
 import { WHOLE, type Crop } from "./engine/crop";
 import { DEFAULTS, fromFirstVersion, sanitizeSettings, type Settings } from "./engine/settings";
 import { FILM_IDS, PAPER_IDS } from "./engine/stocks";
+import { filmCard } from "./films";
+import type { LinkedLook } from "./look-link";
 import { decodeThumbnail, isPhoto, type Thumbnail } from "./io/decode";
 import {
   MAX_PRESETS,
@@ -196,12 +198,12 @@ function remember(step: Step): void {
   }
 }
 
-/** Changes the look. Changes with the same `gesture` count as one step for undo. */
-export function change(values: Partial<Settings>, gesture?: string): void {
+/** Changes the look. Changes with the same `gesture` count as one step for undo. Returns false when nothing changes. */
+export function change(values: Partial<Settings>, gesture?: string): boolean {
   const current = settings.value;
 
   if ((Object.keys(values) as (keyof Settings)[]).every((key) => values[key] === current[key])) {
-    return;
+    return false;
   }
 
   const photoId = active.value?.own ? active.value.id : undefined;
@@ -211,6 +213,8 @@ export function change(values: Partial<Settings>, gesture?: string): void {
   }
 
   Object.assign(current, values);
+
+  return true;
 }
 
 /** The same crop, calculated in another way, can differ by far less than a pixel. */
@@ -405,6 +409,34 @@ export function savePreset(name: string): void {
   );
 }
 
+/** Takes over the look of a link, for everything that the controls change right now. */
+export function openLook(look: LinkedLook | "unreadable"): void {
+  if (look === "unreadable") {
+    notify("Film Lab cannot read the look in this link. It may be damaged, or not complete.");
+
+    return;
+  }
+
+  const isNew = change({ ...look.settings });
+  const step = past.value.at(-1)!;
+  notify(
+    look.name
+      ? `This is the look “${look.name}”.`
+      : `This is a look on ${filmCard(look.settings.film).fullName}.`,
+    isNew
+      ? {
+          label: "Back to mine",
+          run() {
+            // Together with what was changed since then. Redo brings all of it back.
+            while (past.value.includes(step)) {
+              undo();
+            }
+          },
+        }
+      : undefined,
+  );
+}
+
 export async function importPresets(file: File): Promise<void> {
   if (file.size > PRESET_FILE_LIMIT) {
     notify("This file is too large to be a preset file.");
@@ -441,7 +473,7 @@ let nextSeed = 1;
 let lastOrder = 0;
 
 function createItem(file: File, sample: boolean): PhotoItem {
-  // The time, so photos of two tabs mix well. Those that are added together still differ.
+  // The time, so new photos come after those of an earlier visit. Those that are added together still differ.
   lastOrder = Math.max(lastOrder + 1, Date.now());
 
   return {

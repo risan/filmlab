@@ -1,15 +1,30 @@
 <script setup lang="ts">
-import { ref, useTemplateRef } from "vue";
+import { nextTick, ref, toRaw, useTemplateRef, watch } from "vue";
 import { DEFAULTS, type Settings } from "../engine/settings";
 import { filmCard } from "../films";
 import { download } from "../io/export";
+import { lookHash } from "../look-link";
 import { BUILT_IN, serializePresets, type Preset } from "../presets";
-import { change, deletePreset, importPresets, presets, savePreset, settings } from "../store";
+import {
+  change,
+  deletePreset,
+  importPresets,
+  notify,
+  presets,
+  savePreset,
+  settings,
+} from "../store";
 import AppIcon from "./kit/AppIcon.vue";
 import MakerBadge from "./kit/MakerBadge.vue";
 
 const name = ref("");
 const picker = useTemplateRef<HTMLInputElement>("picker");
+/** Shown when the browser can neither copy nor share it. */
+const link = ref("");
+const linkField = useTemplateRef<HTMLInputElement>("linkField");
+
+const sharesByTouch =
+  window.matchMedia("(pointer: coarse)").matches && typeof navigator.share === "function";
 
 const isActive = (preset: Preset) =>
   (Object.keys(DEFAULTS) as (keyof Settings)[]).every(
@@ -22,6 +37,35 @@ function save(): void {
   if (text) {
     savePreset(text);
     name.value = "";
+  }
+}
+
+watch(
+  [settings, name],
+  () => {
+    link.value = "";
+  },
+  { deep: true },
+);
+
+/** Phones have a list of apps and people to send a link to. Everybody else pastes it somewhere. */
+async function shareLook(): Promise<void> {
+  const title = name.value.trim() || [...presets.value, ...BUILT_IN].find(isActive)?.name;
+  const url = `${location.origin}/${lookHash(toRaw(settings.value), title)}`;
+
+  try {
+    if (sharesByTouch) {
+      await navigator.share({ title: title ? `${title}: Film Lab` : "Film Lab", url });
+    } else {
+      await navigator.clipboard.writeText(url);
+      notify("Copied a link to this look. Your photos are not in it.");
+    }
+  } catch (error) {
+    if (!(error instanceof DOMException && error.name === "AbortError")) {
+      link.value = url;
+      await nextTick();
+      linkField.value!.select();
+    }
   }
 }
 
@@ -59,6 +103,16 @@ async function pick(event: Event): Promise<void> {
     />
     <button type="submit" class="button" :disabled="!name.trim()">Save preset</button>
   </form>
+
+  <button type="button" class="button share" @click="shareLook">
+    <AppIcon name="link" />{{
+      sharesByTouch ? "Share a link to this look" : "Copy a link to this look"
+    }}
+  </button>
+  <label v-if="link" class="link">
+    This browser could not copy the link. Copy it from here:
+    <input ref="linkField" class="field" readonly :value="link" @focus="linkField!.select()" />
+  </label>
 
   <section>
     <h3>Your presets</h3>
@@ -134,6 +188,18 @@ async function pick(event: Event): Promise<void> {
 
 .save {
   margin-top: var(--space-4);
+}
+
+.link {
+  display: grid;
+  gap: var(--space-1);
+  margin-top: var(--space-2);
+  color: var(--muted);
+}
+
+.share {
+  width: 100%;
+  margin-top: var(--space-2);
 }
 
 section {
