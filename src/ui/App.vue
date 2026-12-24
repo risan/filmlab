@@ -227,10 +227,11 @@ onMounted(async () => {
   // A look that came while a window like Save was open. This event only goes down to the window, not up again.
   window.addEventListener("close", followLink, true);
 
-  const hasPhotos = await keepPhotos();
+  const restored = keepPhotos();
+  void workOffline(restored);
+  const hasPhotos = await restored;
   hasStarted = true;
   followLink();
-  void workOffline();
 
   if (!hasPhotos) {
     await addSamples();
