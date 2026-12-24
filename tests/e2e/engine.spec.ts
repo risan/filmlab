@@ -1273,3 +1273,46 @@ test("counts tones and reads colours without changing the picture", async ({ pag
   expect(new Set(sums).size).toBe(1);
   expect(result.histogram.slice(49, 52).reduce((a, b) => a + b, 0) / sums[0]!).toBeCloseTo(0.5, 1);
 });
+
+test("an engine that is destroyed leaves no worker behind", async ({ page }) => {
+  const tables = () => page.workers().filter((worker) => worker.url().includes("tables")).length;
+  const before = tables();
+
+  for (let i = 0; i < 3; i++) {
+    const { film, error } = await page.evaluate(async () => {
+      const path = "/src/engine/engine.ts";
+      const { Engine } = (await import(path)) as typeof import("../../src/engine/engine");
+      const { DEFAULTS } = (await import(
+        path.replace("engine.ts", "settings.ts")
+      )) as typeof import("../../src/engine/settings");
+      const engine = new Engine(document.createElement("canvas"));
+      Object.assign(window, { engine });
+      const drawn = new Promise<string>((resolve) => {
+        engine.onLook = (look) => look.film && resolve(look.film);
+      });
+      engine.update({ ...DEFAULTS }, true);
+      const name = await drawn;
+      const file = await window.harness.load("/tests/fixtures/rotated.jpg");
+      const waiting = engine
+        .renderFull(
+          { id: "a", file, seed: 1 },
+          { ...DEFAULTS },
+          64,
+          8,
+          () => {},
+          () => {},
+        )
+        .then(
+          () => "finished",
+          (problem: Error) => problem.message,
+        );
+      engine.destroy();
+
+      return { film: name, error: await waiting };
+    });
+    expect(film).toBe("kodak_portra_400");
+    expect(error).toBe("The engine was destroyed");
+  }
+
+  await expect.poll(tables).toBe(before);
+});

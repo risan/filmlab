@@ -1,12 +1,30 @@
+import { existsSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { defineConfig, type Plugin } from "vite";
+import manifest from "../../src/engine/data/manifest.json" with { type: "json" };
 import { licenses, onlyListedPackages } from "../../vite.config";
+
+/** The package takes every file in the folder, so nothing may be missing, or left over from another version. */
+export function checkStocks(folder: string): void {
+  const versions = readdirSync(folder);
+
+  if (versions.join() !== manifest.version) {
+    throw new Error(`Expected only ${manifest.version} in ${folder}, found ${versions.join(", ")}`);
+  }
+
+  for (const name of ["core", ...manifest.films.map(({ id }) => id)]) {
+    if (!existsSync(`${folder}/${manifest.version}/${name}.bin`)) {
+      throw new Error(`The data of ${name} is missing in ${folder}`);
+    }
+  }
+}
 
 /** The site keeps film data at a fixed address. In a package, bundlers have to find it. */
 function bundledStocks(): Plugin {
   return {
     name: "bundled-stocks",
     enforce: "pre",
+    buildStart: () => checkStocks("public/stocks"),
     resolveId: (source) =>
       source === "./stock-url" ? resolve("packages/engine/stock-url.ts") : undefined,
   };

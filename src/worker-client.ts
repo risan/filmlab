@@ -75,7 +75,8 @@ export class WorkerClient {
     this.worker = undefined;
   }
 
-  private fail(error: Error): void {
+  /** Stops the worker. Everybody who still waits for an answer gets the error. */
+  fail(error: Error): void {
     this.stop();
     const jobs = [...this.pending.values()];
     this.pending.clear();

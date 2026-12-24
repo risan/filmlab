@@ -15,7 +15,7 @@
     "format:check": "oxfmt --check .",
     "test": "vitest run",
     "test:e2e": "playwright test",
-    "build:engine": "vite build --config packages/engine/vite.config.ts && tsc -p packages/engine",
+    "build:engine": "vite build --config packages/engine/vite.config.ts && tsc -p packages/engine && node packages/engine/finish-types.ts",
     "build:publish": "vue-tsc --noEmit && vite build --mode publish",
     "deploy": "npm run build:publish && cf deploy ./dist"
   },

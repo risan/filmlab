@@ -18,16 +18,22 @@ image.src = URL.createObjectURL(picture);
 - `file` is a `File` or `Blob`: JPEG, HEIC, WebP, PNG, AVIF or RAW. RAW files need their name, so pass a `File`.
 - The second value is the look. `FILMS` lists the films, `DEFAULTS` holds all settings and `RANGES` their limits.
 - The third value is how to save it, all optional: `format` (`"jpeg"`, `"png"` or `"tiff"`), `quality` (1 to 100),
-  `longSide` in pixels, `removePlace` (`false` keeps the GPS location of a JPEG), `crop` and `seed` for the grain.
+  `longSide` in pixels, `removePlace` (`false` keeps the GPS location of a JPEG), `crop` and `seed`.
+- `seed` is a number that decides the pattern of the grain. It is 1 when left out, so the same call always gives the
+  same picture. Film Lab itself gives every photo another seed.
+- Wrong values reject the promise with a `RangeError`. Settings outside of their limits move to the nearest limit.
 
 For a live preview on a canvas, use the `Engine` class. The
-[viewer of Film Lab](https://github.com/risan/filmlab/blob/main/src/ui/PhotoViewer.vue) shows how. That part can still
-change between versions.
+[viewer of Film Lab](https://github.com/risan/filmlab/blob/main/src/ui/PhotoViewer.vue) shows how. Call `destroy()`
+when the canvas leaves the page. That part can still change between versions.
 
 ## What it needs
 
-- A browser with WebGL2 and module workers. It does not run in Node.js.
-- A bundler that understands `new URL("file", import.meta.url)`. It is tested with Vite 8, which needs this setting:
+- A browser with WebGL2 that can draw into float textures (`EXT_color_buffer_float` or
+  `EXT_color_buffer_half_float`), module workers and `OffscreenCanvas`. Current Chrome, Edge, Firefox and Safari have
+  them. It is tested in Chromium, and does not run in Node.js.
+- A bundler that follows `new Worker(new URL("file", import.meta.url))`, and also the files that such a worker loads
+  itself. Only Vite 8 is tested. It needs this setting:
 
   ```js
   export default { worker: { format: "es" } };
