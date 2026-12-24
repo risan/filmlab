@@ -3,11 +3,14 @@ import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { runnerImport, type Plugin } from "vite";
 
-/** What the app needs to open and to develop a photo, next to the page itself. The rest is stored later. */
+/** What the app cannot open or develop a photo without, next to the page itself. */
 const startWith = (film: string) => [
   /^\/assets\/(index|tables\.worker)-/,
-  /^\/assets\/archivo-latin-wdth-/,
   new RegExp(`^/stocks/\\w+/(core|${film})\\.bin$`),
+];
+/** How it looks, also on the home screen. */
+const LOOKS = [
+  /^\/assets\/archivo-latin-wdth-/,
   /^\/(manifest\.webmanifest|icon\.svg|icon-192\.png)$/,
 ];
 const REST = [/^\/(assets|stocks|samples)\//];
@@ -35,20 +38,23 @@ export function offline(): Plugin {
         .map((path) => `/${path.replaceAll("\\", "/")}`)
         .toSorted();
       const start = files.filter(isIn(startWith(module.DEFAULTS.film)));
-      const rest = files.filter((path) => isIn(REST)(path) && !start.includes(path));
+      const looks = files.filter(isIn(LOOKS));
+      const rest = files.filter(
+        (path) => isIn(REST)(path) && !start.includes(path) && !looks.includes(path),
+      );
 
-      if (start.length < 9) {
-        this.error(`The app cannot open offline with only ${start.join(", ")}`);
+      if (start.length < 5 || looks.length < 4) {
+        this.error(`The app cannot open offline with only ${[...start, ...looks].join(", ")}`);
       }
 
       const page = join(directory, "index.html");
       const hash = createHash("sha256");
 
-      for (const path of ["/index.html", ...start, ...rest]) {
+      for (const path of ["/index.html", ...start, ...looks, ...rest]) {
         hash.update(path).update(readFileSync(join(directory, path)));
       }
 
-      const list = { version: hash.digest("hex").slice(0, 12), start, rest };
+      const list = { version: hash.digest("hex").slice(0, 12), start, looks, rest };
       const html = readFileSync(page, "utf8");
 
       if (!html.includes("</body>")) {

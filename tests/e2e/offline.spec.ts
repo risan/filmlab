@@ -19,10 +19,13 @@ const TYPES: Record<string, string> = {
 
 const readVersion = () => /"version":"(\w+)"/.exec(readFileSync("dist/index.html", "utf8"))![1]!;
 
+/** A file has its hash at the end of the name, and the folder of the films is one. */
+const HASH = /(?:(?<=-)[\w-]{8}\.\w+|^\w+)$/;
+
 /** The built site on a server that can go away, slow down and publish a new version. */
 class Site {
   private readonly waiting: (() => void)[] = [];
-  /** A letter in front of all names that have a hash. The names of the version before are gone then. */
+  /** A letter in front of all hashes. The names of the version before are gone then. */
   version = "";
   private isDown = false;
   /** Requests that get no answer until goOn(), and those that only get the start of one. */
@@ -70,6 +73,10 @@ class Site {
     this.waiting.splice(0).forEach((answer) => answer());
   }
 
+  private rename(name: string): string {
+    return name.replace(HASH, (hash) => this.version + hash);
+  }
+
   private answer(path: string, response: ServerResponse): void {
     if (path === "/" && this.page) {
       response.writeHead(this.page.status, { "Content-Type": "text/html" }).end(this.page.html);
@@ -85,12 +92,12 @@ class Site {
 
     const [folder, name = ""] = path.slice(1).split("/");
     const isHashed = folder === "assets" || folder === "stocks";
-    const original =
-      isHashed && name.startsWith(this.version)
-        ? path.replace(`/${this.version}`, "/").replace(/^\/(assets|stocks)(?!\/)/, "/$1/")
-        : path;
-    const isGone = isHashed && !name.startsWith(this.version);
-    const file = join("dist", normalize(path === "/" ? "index.html" : original));
+    const original = this.hashed.find((known) => this.rename(known) === name);
+    const isGone = isHashed && !original;
+    const file = join(
+      "dist",
+      normalize(path === "/" ? "index.html" : path.replace(name, original ?? name)),
+    );
 
     if (isGone || !existsSync(file) || this.missing.test(path)) {
       response.writeHead(404).end();
@@ -104,7 +111,7 @@ class Site {
       let text = body.toString().replace("<body>", `<body data-version="${this.version}">`);
 
       for (const hashed of [...this.hashed, this.id]) {
-        text = text.replaceAll(hashed, this.version + hashed);
+        text = text.replaceAll(hashed, this.rename(hashed));
       }
 
       body = Buffer.from(text);
@@ -185,7 +192,7 @@ async function visit(page: Page, site: Site): Promise<void> {
 }
 
 /** An error takes the place of the photo, so it is not enough that nothing is loading any more. */
-async function isDrawn(page: Page, photo: string): Promise<void> {
+async function isDrawn(page: Page, photo: string | RegExp): Promise<void> {
   await page.getByRole("button", { name: photo }).click();
   await expect(page.getByText("Opening photo…")).toBeHidden();
   await expect(page.getByText("Loading film…")).toBeHidden();
@@ -212,6 +219,9 @@ async function canBeSaved(page: Page): Promise<void> {
 /** Photos and looks are stored a moment after a change. */
 const settle = (page: Page) => page.waitForTimeout(1000);
 const versionOf = (page: Page) => page.locator("body").getAttribute("data-version");
+/** The files of the first version, and those of version b. */
+const OLD = /^\/(stocks\/(?!b)|assets\/.*-(?=[\w-]{8}\.\w+$))/;
+const NEW = /^\/(stocks\/b|assets\/.*-b[\w-]{8}\.\w+$)/;
 const SAMPLE = "Photo 1, desert.jpg";
 
 test("opens without internet after one visit, with the films that were looked at", async ({
@@ -338,7 +348,7 @@ test("a new version is there at once, and takes the place of the old one when it
   await visit(page, site);
   await page.reload();
   await everything(page);
-  // Another tab stays open with the old version.
+  // Another tab stays open with the old version, and has never opened a raw photo.
   const old = await context.newPage();
   await old.goto(site.url);
   await waitForPhoto(old);
@@ -362,21 +372,34 @@ test("a new version is there at once, and takes the place of the old one when it
   site.missing = /^$/;
   await page.reload();
   await everything(page, "b");
-  await expect.poll(() => storedLike(page, /\/(assets|stocks)\/(?!b)/)).toBe(0);
+  await settle(page);
+  site.goDown();
+  await addPhotos(old, "photo.dng");
+  await isDrawn(old, "Photo 1, photo.dng");
+  await old.close();
+
+  // Nobody needs the old one any more.
+  site.goUp();
+  await page.reload();
+  await expect.poll(() => storedLike(page, OLD)).toBe(0);
   site.goDown();
   await page.reload();
   await waitForPhoto(page);
   expect(await versionOf(page)).toBe("b");
-  await isDrawn(page, SAMPLE);
+  await isDrawn(page, /^Photo 1, /);
   await canBeSaved(page);
 });
 
 for (const [name, change] of [
   ["never answers", { stuck: /./ }],
   ["stops in the middle of the page", { half: /^\/$/ }],
-  ["stops before the scripts of a new version", { version: "b", stuck: /assets\/bindex/ }],
+  ["stops before the scripts of a new version", { version: "b", stuck: /assets\/index-b/ }],
   ["stops before the films of a new version", { version: "b", half: /stocks\/b/ }],
   ["ends in a message of the server", { page: { status: 429, html: "Too many requests" } }],
+  [
+    "ends in the page of a hotel",
+    { page: { status: 200, html: "Please sign in" }, isWebPage: /samples/ },
+  ],
 ] as const) {
   test(`a connection that ${name} does not keep anybody from the app`, async ({ page, site }) => {
     await visit(page, site);
@@ -394,19 +417,36 @@ for (const [name, change] of [
 
 test("an older version without a list can be published again", async ({ page, site }) => {
   await visit(page, site);
-  site.page = { status: 200, html: "The version from before" };
+  site.page = { status: 200, html: '<div id="app">The version from before</div>' };
   await page.reload();
   await expect(page.getByText("The version from before")).toBeVisible();
 });
 
-test("a web page in the place of a script is not stored, and a missing icon does not matter", async ({
-  page,
-  site,
-}) => {
-  site.missing = /icon/;
+test("only what develops a photo has to arrive at the first visit", async ({ page, site }) => {
+  // Like a visit counter that never answers, so the page never finishes to load.
+  await page.addInitScript(() => {
+    document.addEventListener("DOMContentLoaded", () => {
+      const script = document.createElement("script");
+      script.src = "/never.js";
+      document.head.append(script);
+    });
+  });
+  site.stuck = /never|icon-192/;
+  site.missing = /archivo|manifest/;
+  await page.goto(site.url, { waitUntil: "commit" });
+  await waitForPhoto(page);
+  await expect.poll(() => storedLike(page, /stored-used/), { timeout: 15_000 }).toBe(1);
+
+  site.goDown();
+  await page.goto(site.url, { waitUntil: "commit" });
+  await waitForPhoto(page);
+  await isDrawn(page, SAMPLE);
+});
+
+test("a web page in the place of a script is not stored", async ({ page, site }) => {
   await visit(page, site);
   site.version = "b";
-  site.isWebPage = /assets\/bindex.*js/;
+  site.isWebPage = /assets\/index-b.*js/;
   await page.reload();
   await waitForPhoto(page);
   expect(await versionOf(page)).toBe("");
@@ -417,7 +457,10 @@ test("a web page in the place of a script is not stored, and a missing icon does
   await isDrawn(page, SAMPLE);
 });
 
-test("without everything, the version opens whose films were used", async ({ page, site }) => {
+test("a new version waits for the films that were used, but not for one that is gone", async ({
+  page,
+  site,
+}) => {
   await visit(page, site);
   await page.getByRole("button", { name: "Black and white" }).click();
   await page.locator(".film", { hasText: "Fomapan 100" }).click();
@@ -425,24 +468,43 @@ test("without everything, the version opens whose films were used", async ({ pag
   await expect.poll(() => storedLike(page, /stored-used/)).toBe(1);
   await settle(page);
   site.version = "b";
-  // It can start, but its films do not arrive.
-  site.stuck = /stocks\/b\w+\/(?!core|kodak_portra_400\.)/;
+  site.stuck = /stocks\/b.*fomapan_100/;
+  await page.reload();
+  await waitForPhoto(page);
+  expect(await versionOf(page)).toBe("");
+  await isDrawn(page, SAMPLE);
+
+  site.goOn();
+  site.missing = /fomapan_100/;
   await page.reload();
   await expect.poll(() => versionOf(page)).toBe("b");
-  await expect(page.getByRole("heading", { name: "Fomapan 100" })).toBeVisible();
+});
+
+test("without internet, the version opens that has the decoder of a kept photo", async ({
+  page,
+  site,
+}) => {
+  await visit(page, site);
+  await addPhotos(page, "photo.dng");
+  await isDrawn(page, "Photo 1, photo.dng");
+  await expect.poll(() => storedLike(page, /libraw/)).toBe(1);
+  await expect.poll(() => storedLike(page, /stored-used/)).toBe(1);
+  await settle(page);
+  site.version = "b";
+  site.stuck = /assets\/(raw|libraw)/;
+  await page.reload();
+  await expect.poll(() => versionOf(page)).toBe("b");
+  await expect.poll(() => storedLike(page, /stored-page/)).toBe(2);
+  await settle(page);
 
   site.goDown();
   await page.reload();
   await waitForPhoto(page);
   expect(await versionOf(page)).toBe("");
-  await isDrawn(page, SAMPLE);
+  await isDrawn(page, "Photo 1, photo.dng");
 });
 
-test("two versions that are stored at the same time leave the newer one whole", async ({
-  page,
-  context,
-  site,
-}) => {
+test("a version that is complete too late leaves the newer one whole", async ({ page, site }) => {
   await visit(page, site);
   // The second visit stores everything of the first version, and gets stuck with one file.
   site.stuck = /velvia_50/;
@@ -450,27 +512,26 @@ test("two versions that are stored at the same time leave the newer one whole", 
   await waitForPhoto(page);
   await settle(page);
   site.version = "b";
-  const next = await context.newPage();
-  await next.goto(site.url);
-  await waitForPhoto(next);
-  expect(await versionOf(next)).toBe("b");
-  const startOfNext = await storedLike(next, /\/b/);
-  expect(startOfNext).toBeGreaterThan(5);
+  await page.reload();
+  await waitForPhoto(page);
+  expect(await versionOf(page)).toBe("b");
+  const newer = await storedLike(page, NEW);
+  expect(newer).toBeGreaterThan(5);
   site.version = "";
   site.goOn();
-  await everything(next);
-  await settle(next);
-  expect(await storedLike(next, /\/b/)).toBeGreaterThanOrEqual(startOfNext);
+  await everything(page);
+  await settle(page);
+  expect(await storedLike(page, NEW)).toBeGreaterThanOrEqual(newer);
 
   site.version = "b";
-  await next.reload();
-  await everything(next, "b");
+  await page.reload();
+  await everything(page, "b");
   site.goDown();
-  await next.reload();
-  await waitForPhoto(next);
-  expect(await versionOf(next)).toBe("b");
-  await isDrawn(next, SAMPLE);
-  await canBeSaved(next);
+  await page.reload();
+  await waitForPhoto(page);
+  expect(await versionOf(page)).toBe("b");
+  await isDrawn(page, SAMPLE);
+  await canBeSaved(page);
 });
 
 test("a message of the server is shown to those who have nothing stored", async ({

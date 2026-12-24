@@ -26,10 +26,16 @@ const FILE_PATIENCE = 60_000;
 /** After a page took too long, its files do not make people wait again. */
 const SLOW_FOR = 30_000;
 let slowSince = -SLOW_FOR;
+/** New pages whose files are on their way. */
+let preparing = 0;
+/** The newest list of used files. */
+let lastUsed = 0;
 
 const neverChanges = (path) => /^\/(assets|stocks)\//.test(path);
 /** They can be different ones in the next version, under the same name. */
 const canChange = (path) => /^\/(samples\/|icon[-.]|manifest\.)/.test(path);
+const isFilm = (path) => path.startsWith("/stocks/");
+const nameOf = (path) => path.slice(path.lastIndexOf("/") + 1);
 const pathOf = (request) => new URL(request.url).pathname;
 
 async function stored(path) {
@@ -44,9 +50,19 @@ async function put(path, response) {
   await (await caches.open(CACHE)).put(path, response);
 }
 
-/** No script or film is a web page. That is a message of some server in between, and would stay here forever. */
-const isRight = (path, { ok, headers }) =>
-  ok && !(neverChanges(path) && headers.get("content-type")?.startsWith("text/html"));
+/**
+ * A server in between can answer with a message of its own, as if all was well. In the place of a file whose name never
+ * changes, it would stay here forever.
+ */
+function isRight(path, { ok, headers }) {
+  const type = headers.get("content-type")?.toLowerCase() ?? "";
+
+  if (path.endsWith(".js")) {
+    return ok && type.includes("javascript");
+  }
+
+  return ok && (path.endsWith(".css") ? type.includes("text/css") : !type.includes("text/html"));
+}
 
 /** The whole file or an error, never the start of one. */
 async function load(path, patience) {
@@ -80,17 +96,35 @@ function readList(html) {
   }
 }
 
-/** Waits until everything is here that the page needs to develop a photo. */
-async function prepare({ start }) {
-  await Promise.all(
-    start.filter(neverChanges).map(async (path) => {
-      if (!(await stored(path))) {
-        const file = await load(path, FILE_PATIENCE);
-        // Without room for it, the page gets it from the server or from the memory of the browser.
-        await put(path, file).catch(() => {});
-      }
-    }),
-  );
+/** The films that were used with any version, by the names of their files. */
+async function usedFilms() {
+  try {
+    const cache = await caches.open(CACHE);
+    const marks = (await cache.keys()).map(pathOf).filter((path) => path.startsWith(USED));
+    const lists = await Promise.all(marks.map(async (path) => (await cache.match(path)).json()));
+
+    return new Set(lists.flat().filter(isFilm).map(nameOf));
+  } catch {
+    return new Set();
+  }
+}
+
+/** Waits until everything is here that the page needs to develop a photo, also with the films of this person. */
+async function prepare({ start, rest }) {
+  const get = async (path) => {
+    if (!(await stored(path))) {
+      const file = await load(path, FILE_PATIENCE);
+      // Without room for it, the page gets it from the server or from the memory of the browser.
+      await put(path, file).catch(() => {});
+    }
+  };
+  const used = await usedFilms();
+  const films = rest.filter((path) => isFilm(path) && used.has(nameOf(path)));
+  await Promise.all([
+    ...start.map(get),
+    // One that is gone from the server must not keep people from the new version.
+    ...films.map((path) => get(path).catch(() => {})),
+  ]);
 }
 
 async function storePage({ version }, html, response) {
@@ -103,23 +137,32 @@ async function storePage({ version }, html, response) {
 async function storedPages(cache) {
   const paths = new Set((await cache.keys()).map(pathOf));
 
-  return Promise.all(
+  const pages = await Promise.all(
     [...paths]
       .filter((path) => path.startsWith(PAGE))
       .map(async (path) => {
         const page = await cache.match(path);
-        const { version, start, rest } = readList(await page.clone().text());
+
+        // It was deleted just now.
+        if (!page) {
+          return [];
+        }
+
+        const { version, start, looks, rest } = readList(await page.clone().text());
         const isStored = (file) => paths.has(file);
+
         return {
           page,
           version,
-          files: [...start, ...rest],
-          canStart: start.filter(neverChanges).every(isStored),
+          files: [...start, ...looks, ...rest],
+          canStart: start.every(isStored),
           value: isStored(COMPLETE + version) ? 2 : Number(isStored(USED + version)),
           time: Number(page.headers.get(TIME)),
         };
       }),
   );
+
+  return pages.flat();
 }
 
 /** The one that has the most of what this person needs. Of equal ones, the last that came from the server. */
@@ -136,15 +179,15 @@ async function bestPage() {
 }
 
 /**
- * The page from the server. A page without a list counts as well: it can be an older version of this site that was
- * published again. Only an error does not, because the stored page is more useful.
+ * The page from the server. An older version of this site has no list, and still has to be shown when it is published
+ * again. For anything else, such as an error, the stored page is more useful.
  */
 async function freshPage(request) {
   const response = await fetch(request);
 
   // The browser follows it by itself.
   if (response.type === "opaqueredirect") {
-    return { response, isError: false };
+    return { response, isOurs: true };
   }
 
   const { ok, status, headers } = response;
@@ -152,11 +195,20 @@ async function freshPage(request) {
   const list = ok ? readList(html) : undefined;
 
   if (list) {
-    await prepare(list);
-    await storePage(list, html, response).catch(() => {});
+    preparing++;
+
+    try {
+      await prepare(list);
+      await storePage(list, html, response).catch(() => {});
+    } finally {
+      preparing--;
+    }
   }
 
-  return { response: new Response(html, { status, headers }), isError: !ok };
+  return {
+    response: new Response(html, { status, headers }),
+    isOurs: ok && (list !== undefined || html.includes('<div id="app">')),
+  };
 }
 
 async function page(event) {
@@ -165,23 +217,23 @@ async function page(event) {
   event.waitUntil(fresh.catch(() => {}));
   const late = new Promise((resolve) => {
     setTimeout(resolve, PATIENCE);
-  }).then(async () => {
-    const response = await bestPage();
-
-    if (response) {
-      slowSince = performance.now();
-    }
-
-    return response && { response, isError: false };
   });
 
-  try {
-    const { response, isError } = (await Promise.race([fresh, late])) ?? (await fresh);
+  const inTime = await Promise.race([fresh, late]).catch(() => undefined);
 
-    return isError ? ((await bestPage()) ?? response) : response;
-  } catch {
-    return (await bestPage()) ?? fetch(event.request);
+  if (inTime?.isOurs) {
+    return inTime.response;
   }
+
+  const known = await bestPage();
+
+  if (known) {
+    slowSince = performance.now();
+
+    return known;
+  }
+
+  return fresh.then(({ response }) => response).catch(() => fetch(event.request));
 }
 
 async function file(event, path) {
@@ -222,58 +274,76 @@ async function storeAll(paths) {
   return isComplete;
 }
 
-/** Takes all files that a page has used so far, so the mark is never about a part of them. */
-async function storeUsed({ version, files }) {
-  const paths = await Promise.all(files.map(async (path) => ((await stored(path)) ? [] : [path])));
+/** Takes all files that a page has used so far. The mark is only there while all of them are. */
+async function storeUsed({ version, files, looks }) {
+  const turn = ++lastUsed;
+  await (await caches.open(CACHE)).delete(USED + version);
+  const missing = await Promise.all(
+    [...files, ...looks].map(async (path) => ((await stored(path)) ? [] : [path])),
+  );
+  const [needed, extra] = [files, looks].map((list) =>
+    list.filter((path) => missing.flat().includes(path)),
+  );
 
-  if (await storeAll(paths.flat())) {
-    await put(USED + version, new Response(""));
-  } else {
-    await (await caches.open(CACHE)).delete(USED + version);
+  if ((await storeAll(needed)) && turn === lastUsed) {
+    await put(USED + version, new Response(JSON.stringify(files)));
   }
+
+  await storeAll(extra);
 }
 
-/** Stores a whole version, and only then deletes the others, but nothing that a newer page needs. */
-async function storeVersion({ version, start, rest }) {
-  if ((await stored(COMPLETE + version)) || !(await storeAll([...start, ...rest]))) {
-    return;
-  }
-
+/** Deletes versions that nobody needs any more. When somebody still might, the next visit does it. */
+async function cleanUp(version) {
   const cache = await caches.open(CACHE);
   const pages = await storedPages(cache);
   const own = pages.find((page) => page.version === version);
+  const open = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
 
-  if (!own) {
+  // Another tab can still have an older version open.
+  if (!own || open.length > 1 || preparing > 0) {
     return;
   }
 
-  await put(COMPLETE + version, new Response(""));
-  const kept = pages.filter(({ time }) => time >= own.time);
   const needed = new Set(
-    kept.flatMap((page) => [
-      ...[PAGE, USED, COMPLETE].map((mark) => mark + page.version),
-      ...page.files,
-    ]),
+    pages
+      .filter(({ time }) => time >= own.time)
+      .flatMap((page) => [
+        ...[PAGE, USED, COMPLETE].map((mark) => mark + page.version),
+        ...page.files,
+      ]),
   );
 
   for (const request of await cache.keys()) {
-    if (!needed.has(pathOf(request))) {
+    if (preparing === 0 && !needed.has(pathOf(request))) {
       await cache.delete(request);
     }
   }
 }
 
-/** Only what the app cannot develop a photo without has to be there. */
+async function storeVersion({ version, start, looks, rest }) {
+  if (!(await stored(COMPLETE + version))) {
+    if (!(await storeAll([...start, ...looks, ...rest]))) {
+      return;
+    }
+
+    await put(COMPLETE + version, new Response(""));
+  }
+
+  await cleanUp(version);
+}
+
 async function install() {
-  const response = await load("/", FILE_PATIENCE);
+  const response = await fetch("/", {
+    cache: "no-cache",
+    signal: AbortSignal.timeout(FILE_PATIENCE),
+  });
   const html = await response.text();
   const list = readList(html);
-  await Promise.all(list.start.filter(neverChanges).map(store));
-  await storeAll(list.start);
+  await Promise.all(list.start.map(store));
   await storePage(list, html, response);
 }
 
-/** Two versions at the same time could delete the files of each other. */
+/** One after the other, because they share their files. */
 let versions = Promise.resolve();
 
 self.addEventListener("install", (event) => event.waitUntil(install()));

@@ -7,6 +7,7 @@ import { photos, settings } from "./store";
 interface Version {
   version: string;
   start: string[];
+  looks: string[];
   rest: string[];
 }
 
@@ -69,6 +70,7 @@ export async function workOffline(): Promise<void> {
     const version: Version = JSON.parse(list);
     const used = new Set<string>();
     // The worker sees most of it by itself, but not what is already in the memory of this page.
+    const { version: id, looks } = version;
     watch(
       [() => settings.value.film, photos],
       () => {
@@ -76,7 +78,7 @@ export async function workOffline(): Promise<void> {
         [...neededFiles(version)].forEach((path) => used.add(path));
 
         if (used.size > before) {
-          active!.postMessage({ used: { version: version.version, files: [...used] } });
+          active!.postMessage({ used: { version: id, files: [...used], looks } });
         }
       },
       { deep: true, immediate: true },
