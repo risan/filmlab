@@ -330,6 +330,18 @@ test("the names on the two halves never cover each other, however narrow the pho
   await page.evaluate(() => {
     document.documentElement.style.fontSize = "";
   });
+  // The photo gets its new size a moment after the screen.
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const [photo, room] = [".area .frame", ".area"].map((part) =>
+          document.querySelector(part)!.getBoundingClientRect(),
+        );
+
+        return Math.abs(photo!.height - room!.height);
+      }),
+    )
+    .toBeLessThan(2);
   const divider = page.getByRole("slider", { name: "Compare original and film" });
   const onLine = await page.evaluate(() => {
     const names = document.querySelector<HTMLElement>(".names")!;

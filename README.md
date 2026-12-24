@@ -24,6 +24,8 @@ npm test           # unit tests, also compares colours with spektrafilm
 npm run test:e2e   # browser tests; needs `npx playwright install chromium` once, and after an update of Playwright
 ```
 
+GitHub runs all tests for every pull request, in `.github/workflows/tests.yml`. It stores no caches and no artifacts.
+
 ## Publish it
 
 ```sh
