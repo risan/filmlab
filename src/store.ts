@@ -3,6 +3,7 @@ import { WHOLE, type Crop } from "./engine/crop";
 import { DEFAULTS, fromFirstVersion, sanitizeSettings, type Settings } from "./engine/settings";
 import { FILM_IDS, PAPER_IDS } from "./engine/stocks";
 import { decodeThumbnail, isPhoto, type Thumbnail } from "./io/decode";
+import { whileOpening } from "./opening";
 import {
   MAX_PRESETS,
   mergePresets,
@@ -26,9 +27,13 @@ export interface PhotoItem {
   id: string;
   file: File;
   seed: number;
+  /** Photos stand in the order in which they were added, also after a reload. */
+  order: number;
   sample: boolean;
   thumbnail?: Thumbnail;
   failed: boolean;
+  /** The page stopped while it opened this photo, so it only opens again when somebody asks for it. */
+  held?: boolean;
   /** Settings of its own. Photos without them follow the shared look. */
   own?: Settings;
   /** Missing for the whole photo. Not part of the look, because every photo needs another one. */
@@ -47,6 +52,7 @@ const OLD_PRESETS_KEY = "filmlab.presets";
 const PANEL_KEY = "filmlab.panel";
 const ROLL_KEY = "filmlab.roll";
 const FAVOURITES_KEY = "filmlab.favourites";
+const OPEN_KEY = "filmlab.open";
 const HISTORY_LIMIT = 100;
 
 function readStorage(key: string): string | null {
@@ -223,6 +229,7 @@ export function endGesture(): void {
 
 // Whoever still drags something meant the photo before.
 watch(activeId, endGesture, { flush: "sync" });
+watch(activeId, (id) => writeStorage(OPEN_KEY, id ?? ""));
 
 /** Takes the last step of one list back, and puts the way back to now on the other list. */
 function travel(from: Step[], to: Step[]): void {
@@ -391,23 +398,36 @@ export function showNext(step: 1 | -1): void {
 
 let thumbnailQueue = Promise.resolve();
 let nextSeed = 1;
+let lastOrder = 0;
 
 function createItem(file: File, sample: boolean): PhotoItem {
-  return { id: crypto.randomUUID(), file, seed: nextSeed++, sample, failed: false };
+  // The time, so photos of two tabs mix well. Those that are added together still differ.
+  lastOrder = Math.max(lastOrder + 1, Date.now());
+
+  return {
+    id: crypto.randomUUID(),
+    file,
+    seed: nextSeed++,
+    order: lastOrder,
+    sample,
+    failed: false,
+  };
 }
 
 /** Thumbnails are made one after the other, so a large batch does not fill the memory. */
 function queueThumbnail(id: string): void {
   thumbnailQueue = thumbnailQueue.then(async () => {
     const find = () => photos.value.find((item) => item.id === id);
-    const file = find()?.file;
+    const { file, thumbnail: made, held } = find() ?? {};
 
-    if (!file) {
+    if (!file || made || held) {
       return;
     }
 
     try {
-      const thumbnail = await decodeThumbnail(toRaw(file), () => find() !== undefined);
+      const thumbnail = await whileOpening(id, () =>
+        decodeThumbnail(toRaw(file), () => find() !== undefined),
+      );
       const photo = find();
 
       if (photo) {
@@ -441,9 +461,7 @@ export function addFiles(files: Iterable<File>, sample = false): void {
   }
 
   if (!sample) {
-    for (const photo of photos.value.filter((item) => item.sample)) {
-      removePhoto(photo.id);
-    }
+    removeSamples();
   }
 
   const items = usable.map((file) => createItem(file, sample));
@@ -453,6 +471,52 @@ export function addFiles(files: Iterable<File>, sample = false): void {
   for (const item of items) {
     queueThumbnail(item.id);
   }
+}
+
+function removeSamples(): void {
+  for (const photo of photos.value.filter((item) => item.sample)) {
+    removePhoto(photo.id);
+  }
+}
+
+/** Puts photos back in their places: from an earlier visit, from another tab, or after they were removed. */
+export function bringBack(items: PhotoItem[]): void {
+  removeSamples();
+  photos.value.push(...items);
+  photos.value.sort((a, b) => a.order - b.order);
+  nextSeed = Math.max(nextSeed, ...items.map((item) => item.seed + 1));
+
+  if (!active.value) {
+    const last = readStorage(OPEN_KEY);
+    activeId.value = (photos.value.find((item) => item.id === last) ?? photos.value[0])?.id;
+  }
+
+  for (const item of items) {
+    queueThumbnail(item.id);
+  }
+}
+
+/** Opens a photo that was held back, whatever happens. */
+export function openHeld(photo: PhotoItem): void {
+  photo.held = false;
+  queueThumbnail(photo.id);
+}
+
+export function removeAllPhotos(): void {
+  const removed = photos.value.filter((photo) => !photo.sample).map((photo) => ({ ...photo }));
+
+  if (removed.length === 0) {
+    return;
+  }
+
+  for (const { id } of removed) {
+    removePhoto(id);
+  }
+
+  notify(removed.length === 1 ? "Removed 1 photo." : `Removed ${removed.length} photos.`, {
+    label: "Bring back",
+    run: () => bringBack(removed),
+  });
 }
 
 export function removePhoto(id: string): void {

@@ -3,6 +3,7 @@ import { defineConfig, devices } from "@playwright/test";
 // On WSL, an unused IPv4 port hangs instead of refusing the connection, so the servers use IPv6.
 const HARNESS = "http://[::1]:5198";
 const APP = "http://[::1]:4198";
+const DESKTOP = /(app|kept-photos)\.spec\.ts/;
 // Software rendering works on every machine, also on servers without a graphics card.
 const launchOptions = {
   args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"],
@@ -43,7 +44,7 @@ export default defineConfig({
     },
     {
       name: "chrome-desktop",
-      testMatch: "app.spec.ts",
+      testMatch: DESKTOP,
       use: { ...chrome, baseURL: APP },
     },
     {
@@ -61,7 +62,7 @@ export default defineConfig({
       testMatch: "engine.spec.ts",
       use: { ...safari, baseURL: HARNESS },
     },
-    { name: "safari-desktop", testMatch: "app.spec.ts", use: { ...safari, baseURL: APP } },
+    { name: "safari-desktop", testMatch: DESKTOP, use: { ...safari, baseURL: APP } },
     {
       name: "safari-phone",
       testMatch: "phone.spec.ts",
@@ -77,7 +78,7 @@ export default defineConfig({
       testMatch: "engine.spec.ts",
       use: { ...firefox, baseURL: HARNESS },
     },
-    { name: "firefox-desktop", testMatch: "app.spec.ts", use: { ...firefox, baseURL: APP } },
+    { name: "firefox-desktop", testMatch: DESKTOP, use: { ...firefox, baseURL: APP } },
     {
       name: "firefox-phone",
       testMatch: "phone.spec.ts",

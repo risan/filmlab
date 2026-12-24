@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { nextTick, useTemplateRef, watch } from "vue";
+import { computed, nextTick, useTemplateRef, watch } from "vue";
 import { filmCard } from "../films";
-import { activeId, photos, removePhoto, settingsOf } from "../store";
+import { activeId, photos, removeAllPhotos, removePhoto, settingsOf } from "../store";
 import AppIcon from "./kit/AppIcon.vue";
 import RollFrame from "./RollFrame.vue";
 
 const roll = useTemplateRef<HTMLElement>("roll");
+const ownPhotos = computed(() => photos.value.filter((photo) => !photo.sample).length);
 
 /** Keys and undo can open a photo that is outside of the visible part, also while the roll is hidden. */
 watch(
@@ -56,6 +57,11 @@ watch(
             @click="removePhoto(photo.id)"
           >
             <AppIcon name="close" />
+          </button>
+        </li>
+        <li v-if="ownPhotos > 1" class="all">
+          <button type="button" class="remove-all" @click="removeAllPhotos">
+            <AppIcon name="trash" />Remove all
           </button>
         </li>
       </ol>
@@ -171,6 +177,22 @@ li {
   background: var(--photo-shade);
   color: var(--on-photo);
   opacity: 0;
+}
+
+.remove-all {
+  display: grid;
+  width: 100%;
+  height: var(--frame-height);
+  place-content: center;
+  justify-items: center;
+  gap: var(--space-1);
+  border-radius: var(--space-half);
+  color: var(--on-photo);
+  font: var(--type-micro);
+}
+
+.remove-all:hover {
+  background: var(--strip-hole);
 }
 
 li:hover .remove,

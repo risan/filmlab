@@ -12,6 +12,7 @@ import {
 import { DEFAULTS, type Settings } from "../engine/settings";
 import { isChanged } from "../controls";
 import { ACCEPT } from "../io/decode";
+import { keepPhotos } from "../kept-photos";
 import {
   active,
   addFiles,
@@ -195,9 +196,12 @@ const EVENTS: [keyof WindowEventMap, (event: never) => void][] = [
   ["storage", followStorage],
 ];
 
-onMounted(() => {
+onMounted(async () => {
   EVENTS.forEach(([name, listener]) => window.addEventListener(name, listener as EventListener));
-  void addSamples();
+
+  if (!(await keepPhotos())) {
+    await addSamples();
+  }
 });
 
 onBeforeUnmount(() => {

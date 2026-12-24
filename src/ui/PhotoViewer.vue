@@ -14,7 +14,8 @@ import {
 import { Engine, type CompareMode, type Layout, type Look } from "../engine/engine";
 import { UnsupportedError } from "../engine/gl/context";
 import { filmCard } from "../films";
-import { active, dragging, notify, photos, rollOpen, settings } from "../store";
+import { whileOpening } from "../opening";
+import { active, dragging, notify, openHeld, photos, rollOpen, settings } from "../store";
 import CropBox from "./CropBox.vue";
 import {
   engine,
@@ -204,7 +205,7 @@ watch(
 );
 
 watch(
-  [() => active.value?.id, engine],
+  [() => active.value?.id, () => active.value?.held, engine],
   async () => {
     const photo = active.value;
     fit();
@@ -217,7 +218,7 @@ watch(
       return;
     }
 
-    if (!photo) {
+    if (!photo || photo.held) {
       engine.value.clear();
       loading.value = false;
 
@@ -226,14 +227,16 @@ watch(
 
     loading.value = true;
 
+    const shown = {
+      id: photo.id,
+      file: toRaw(photo.file),
+      seed: photo.seed,
+      crop: toRaw(photo.crop),
+    };
+
     try {
       // Loading ends with the first drawing, which can also have to wait for the film.
-      await engine.value.show({
-        id: photo.id,
-        file: toRaw(photo.file),
-        seed: photo.seed,
-        crop: toRaw(photo.crop),
-      });
+      await whileOpening(photo.id, () => engine.value!.show(shown));
     } catch (error) {
       console.error(error);
 
@@ -551,6 +554,15 @@ defineExpose({ hold, toggleZoom });
           @click="retry"
         >
           Try again
+        </button>
+      </div>
+      <div v-else-if="active?.held" class="notice unready" role="alert">
+        <p>
+          The page stopped while it opened {{ active.file.name }}. This photo may be too large for
+          this device.
+        </p>
+        <button type="button" class="button" @pointerdown.stop @click="openHeld(active)">
+          Open it again
         </button>
       </div>
       <p v-else-if="loading" class="loading" role="status">Opening photo…</p>
