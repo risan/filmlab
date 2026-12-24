@@ -46,8 +46,15 @@ export class NotNeededError extends Error {}
 const waiting: { urgent: boolean; start: () => void }[] = [];
 let busy = false;
 
+let watchDecoding = (_file: File, _isBusy: boolean): void => {};
+
+/** Tells when decoding a photo starts and ends. It needs so much memory that it can end the page of a phone. */
+export function onDecoding(listener: typeof watchDecoding): void {
+  watchDecoding = listener;
+}
+
 /** One decoded photo can take hundreds of megabytes, so photos are decoded one at a time. */
-async function inTurn<T>(turn: Turn, decode: () => Promise<T>): Promise<T> {
+async function inTurn<T>(file: File, turn: Turn, decode: () => Promise<T>): Promise<T> {
   if (busy) {
     await new Promise<void>((start) => waiting.push({ urgent: turn.urgent ?? false, start }));
   }
@@ -59,7 +66,13 @@ async function inTurn<T>(turn: Turn, decode: () => Promise<T>): Promise<T> {
       throw new NotNeededError();
     }
 
-    return await decode();
+    watchDecoding(file, true);
+
+    try {
+      return await decode();
+    } finally {
+      watchDecoding(file, false);
+    }
   } finally {
     const first = waiting.findIndex((job) => job.urgent);
     const [next] = waiting.splice(Math.max(0, first), 1);
@@ -297,7 +310,7 @@ function keepThumbnail(file: File, thumbnail: Promise<Thumbnail>): void {
 
 /** Small picture for the roll. RAW files carry a finished JPEG that is much faster to read. */
 export function decodeThumbnail(file: File, wanted: () => boolean): Promise<Thumbnail> {
-  return inTurn({ wanted }, async () => {
+  return inTurn(file, { wanted }, async () => {
     const made = thumbnails.get(file);
 
     if (made) {
@@ -332,12 +345,12 @@ const asPixels = (bitmap: ImageBitmap): Pixels => ({
 
 /** The photo for editing on screen. */
 export function decodeOverview(file: File, space: PictureSpace, turn: Turn): Promise<DecodedPhoto> {
-  return inTurn({ urgent: true, ...turn }, () => decode(file, space));
+  return inTurn(file, { urgent: true, ...turn }, () => decode(file, space));
 }
 
 /** Only the pixels in full size, for looking at details of a photo that is already open. */
 export function decodeDetails(file: File, look: PhotoLook, turn: Turn): Promise<Pixels> {
-  return inTurn({ urgent: true, ...turn }, async () => {
+  return inTurn(file, { urgent: true, ...turn }, async () => {
     if (!isRaw(file)) {
       return asPixels((await decodeBitmap(file)).bitmap);
     }
@@ -359,7 +372,7 @@ export function decodeFull(
   turn: Turn = {},
   crop: Crop = WHOLE,
 ): Promise<FullPhoto> {
-  return inTurn(turn, () => decode(file, space, { longSide, crop }) as Promise<FullPhoto>);
+  return inTurn(file, turn, () => decode(file, space, { longSide, crop }) as Promise<FullPhoto>);
 }
 
 async function decode(

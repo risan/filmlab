@@ -12,6 +12,7 @@ numbers that the film makers publish. No photo ever leaves the device.
 - Compare by slider, side by side, or by holding a button; edit and save many photos at once
 - Tone curves, a colour mixer with a picker, colour grading, clarity, vignette and a histogram
 - Crop, straighten, turn and mirror, for each photo
+- Keeps your photos and edits in the browser, so a reload loses nothing, until you remove them
 - Simple sliders, a darkroom with every step of the process, and presets that can be shared as files
 - Saves JPEG (keeps date and camera, and the GPS location only if you want), PNG and 16-bit TIFF
 
@@ -81,6 +82,15 @@ the logo and the badges of film makers and apps are drawn for Film Lab and live 
 
 It is plain CSS without Tailwind, because each component already keeps its own few styles next to its markup. There is
 no Astro either: this is one page, and `index.html` holds the text that search engines need.
+
+## What is kept in the browser
+
+- `localStorage` holds the look that all photos share, presets, favourites and the state of the window (`src/store.ts`).
+- IndexedDB holds the photos, their own looks and their crops (`src/kept-photos.ts`). Only the
+  tab that was opened last keeps them, and an older tab says so. The steps for undo are not kept. Private windows of
+  Safari cannot store photos, and the app says so.
+- A photo that ended the page, for example because it is too large for the phone, is not opened again by itself
+  (`src/opening.ts`).
 
 ## How it works
 

@@ -12,6 +12,7 @@ import {
 import { DEFAULTS, type Settings } from "../engine/settings";
 import { isChanged } from "../controls";
 import { ACCEPT } from "../io/decode";
+import { keepPhotos } from "../kept-photos";
 import {
   active,
   addFiles,
@@ -22,6 +23,7 @@ import {
   clearMessage,
   endGesture,
   followStorage,
+  keepsPhotos,
   message,
   messageAction,
   panelOpen,
@@ -87,6 +89,9 @@ function pick(event: Event): void {
   addFiles(input.files ?? []);
   input.value = "";
 }
+
+/** Makes this the newest tab, with the photos and edits of the other one. */
+const reload = () => location.reload();
 
 const hasFiles = (event: DragEvent) => event.dataTransfer?.types.includes("Files") ?? false;
 
@@ -195,9 +200,12 @@ const EVENTS: [keyof WindowEventMap, (event: never) => void][] = [
   ["storage", followStorage],
 ];
 
-onMounted(() => {
+onMounted(async () => {
   EVENTS.forEach(([name, listener]) => window.addEventListener(name, listener as EventListener));
-  void addSamples();
+
+  if (!(await keepPhotos())) {
+    await addSamples();
+  }
 });
 
 onBeforeUnmount(() => {
@@ -289,6 +297,10 @@ onBeforeUnmount(() => {
         @done="openTab(TABS[1]!)"
       />
       <p v-if="onlySamples" class="sample">Sample photos. Yours will never leave your device.</p>
+      <p v-else-if="!keepsPhotos && photos.length > 0" class="other-tab" role="status">
+        Film Lab is open in a newer tab, so changes here are not kept.
+        <button type="button" @click="reload">Go on here</button>
+      </p>
       <PhotoRoll v-if="photos.length > 0 && rollOpen" />
     </main>
 
@@ -415,10 +427,16 @@ main {
   grid-auto-rows: auto;
 }
 
-.sample {
+.sample,
+.other-tab {
   padding: 0 var(--space-4) var(--space-3);
   color: var(--muted);
   text-align: center;
+}
+
+.other-tab button {
+  color: var(--accent);
+  text-decoration: underline;
 }
 
 aside {

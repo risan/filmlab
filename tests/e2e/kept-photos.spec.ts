@@ -1,0 +1,353 @@
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, test as base, type Page } from "@playwright/test";
+import { addPhotos, fixture, openApp, openTab, waitForPhoto } from "./app-page";
+
+/** The windows of tests are private ones, where Safari does not store files. There, use a normal one. */
+const test = base.extend({
+  context: async (
+    { browserName, playwright, context, baseURL, viewport, deviceScaleFactor },
+    use,
+  ) => {
+    if (browserName !== "webkit") {
+      await use(context);
+
+      return;
+    }
+
+    const folder = mkdtempSync(join(tmpdir(), "filmlab-"));
+    const normal = await playwright.webkit.launchPersistentContext(folder, {
+      baseURL,
+      viewport,
+      deviceScaleFactor,
+    });
+    await use(normal);
+    await normal.close();
+    rmSync(folder, { recursive: true, force: true });
+  },
+});
+
+const frames = (page: Page) => page.getByRole("button", { name: /^Photo \d/ });
+const names = (page: Page) =>
+  frames(page).evaluateAll((all) => all.map((frame) => frame.getAttribute("aria-label")));
+const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
+
+/** What the browser has stored: the number of photos, of files and their size. */
+const stored = (page: Page) =>
+  page.evaluate(
+    () =>
+      new Promise<{ photos: number; files: number; bytes: number; looks: unknown[] }>((resolve) => {
+        const open = indexedDB.open("filmlab");
+        open.addEventListener("success", () => {
+          const transaction = open.result.transaction(["photos", "files"]);
+          const photos = transaction.objectStore("photos").getAll();
+          const files = transaction.objectStore("files").getAll();
+          transaction.addEventListener("complete", () => {
+            open.result.close();
+            resolve({
+              photos: photos.result.length,
+              files: files.result.length,
+              bytes: files.result.reduce((sum: number, file: File) => sum + file.size, 0),
+              looks: photos.result.map((photo) => [photo.own?.contrast, photo.crop?.turns]),
+            });
+          });
+        });
+      }),
+  );
+
+test("photos, their own looks and crops are still there after a reload", async ({ page }) => {
+  const watch = await openApp(page);
+  expect(await stored(page)).toMatchObject({ photos: 0, files: 0 });
+  await addPhotos(page, "rotated.jpg", "photo.dng", "photo.heic");
+  await button(page, "Photo 2, photo.dng").click();
+  await button(page, "This photo only").click();
+  await openTab(page, "Edit");
+  const contrast = page.getByRole("spinbutton", { name: "Contrast, exact value" });
+  await contrast.fill("35");
+  await contrast.press("Enter");
+  await openTab(page, "Crop");
+  await button(page, "Turn right").click();
+  await expect.poll(async () => (await stored(page)).looks).toContainEqual([35, 1]);
+
+  // The last change is made in the moment before the page goes.
+  await button(page, "Turn right").click();
+  await page.reload();
+  await waitForPhoto(page);
+  expect(await names(page)).toEqual([
+    "Photo 1, rotated.jpg",
+    "Photo 2, photo.dng",
+    "Photo 3, photo.heic",
+  ]);
+  await expect(page.getByText("Your 3 photos are still here.")).toBeVisible();
+  // The one that was open, with everything that was done to it.
+  await expect(button(page, "Photo 2, photo.dng")).toHaveAttribute("aria-current", "true");
+  await expect(button(page, "This photo only")).toHaveAttribute("aria-pressed", "true");
+  await openTab(page, "Edit");
+  await expect(contrast).toHaveValue("35");
+  expect((await stored(page)).looks).toContainEqual([35, 2]);
+  await button(page, "Photo 1, rotated.jpg").click();
+  await expect(contrast).toHaveValue("0");
+  // It opens and can be saved like before.
+  await page.keyboard.press("Control+s");
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByRole("button", { name: /^Save 3 photos/ }).click(),
+  ]);
+  expect(download.suggestedFilename()).toMatch(/\.zip$/);
+  expect(watch.problems).toEqual([]);
+});
+
+test("removed photos are deleted from the browser, and can be brought back at once", async ({
+  page,
+}) => {
+  await openApp(page);
+  await addPhotos(page, "rotated.jpg", "photo.webp");
+  await expect.poll(() => stored(page)).toMatchObject({ photos: 2, files: 2 });
+  await button(page, "Photo 2, photo.webp").click();
+  await button(page, "Remove photo.webp").click();
+  await button(page, "Bring back").click();
+  await expect(button(page, "Photo 2, photo.webp")).toHaveAttribute("aria-current", "true");
+  await button(page, "Remove photo.webp").click();
+  // The file is deleted when the message with the way back has gone.
+  expect(await stored(page)).toMatchObject({ photos: 2, files: 2 });
+  const { size } = new Blob([readFileSync(fixture("rotated.jpg"))]);
+  await expect
+    .poll(() => stored(page), { timeout: 15_000 })
+    .toMatchObject({ photos: 1, files: 1, bytes: size });
+  await addPhotos(page, "photo.webp", "photo.heic");
+  await expect.poll(() => stored(page)).toMatchObject({ photos: 3, files: 3 });
+
+  // From a fresh page, so the files come out of the storage that is being emptied.
+  await page.reload();
+  await waitForPhoto(page);
+  await button(page, "Remove all").first().click();
+  await expect(page.getByText("Drop photos here")).toBeVisible();
+  await button(page, "Bring back").click();
+  await waitForPhoto(page);
+  await expect(frames(page)).toHaveCount(3);
+  await expect.poll(() => stored(page)).toMatchObject({ photos: 3, files: 3 });
+  await page.reload();
+  await waitForPhoto(page);
+  await expect(frames(page)).toHaveCount(3);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+
+  await button(page, "Help").click();
+  await button(page, "Remove all photos").click();
+  await expect(page.getByText("Drop photos here")).toBeVisible();
+  // Leaving at once deletes them as well.
+  await page.reload();
+  await expect(page.getByText("Sample photos.")).toBeVisible();
+  await expect.poll(() => stored(page)).toMatchObject({ photos: 0, files: 0 });
+});
+
+test("the tab that was opened last keeps the photos, and the other one says so", async ({
+  page,
+  context,
+}) => {
+  await openApp(page);
+  await addPhotos(page, "rotated.jpg", "photo.webp");
+  await expect.poll(() => stored(page)).toMatchObject({ photos: 2 });
+  const newer = await context.newPage();
+  await openApp(newer);
+  await expect(frames(newer)).toHaveCount(2);
+  const note = (tab: Page) => tab.getByText("Film Lab is open in a newer tab");
+  await expect(note(page)).toBeVisible();
+  await expect(note(newer)).toBeHidden();
+
+  // The older one goes on, but can neither delete nor change what is stored.
+  await page.locator(".film", { hasText: "Velvia 50" }).click();
+  await button(page, "Remove rotated.jpg").click();
+  await openTab(newer, "Crop");
+  await button(newer, "Turn right").click();
+  await expect.poll(async () => (await stored(page)).looks).toContainEqual([undefined, 1]);
+  expect(await stored(page)).toMatchObject({ photos: 2, files: 2 });
+  await button(page, "Go on here").click();
+  await expect(frames(page)).toHaveCount(2);
+  await expect(page.getByRole("heading", { name: "Kodak Portra 400" })).toBeVisible();
+  await expect(note(page)).toBeHidden();
+  await expect(note(newer)).toBeVisible();
+});
+
+test("photos are stored at once, also when the page goes away in the middle of it", async ({
+  page,
+  browserName,
+}) => {
+  await openApp(page);
+  const buffer = readFileSync(fixture("rotated.jpg"));
+  const many = Array.from({ length: 30 }, (_, i) => ({
+    name: `${i + 1}.jpg`,
+    mimeType: "image/jpeg",
+    buffer,
+  }));
+  const questions: string[] = [];
+  page.on("dialog", async (dialog) => {
+    questions.push(dialog.type());
+    await dialog.accept();
+  });
+  await page.getByTestId("photo-files").setInputFiles(many);
+  await expect(frames(page)).toHaveCount(30);
+  await page.reload();
+
+  // Safari drops what still waits, so there somebody has to agree first.
+  if (browserName === "webkit") {
+    expect(questions).toEqual(["beforeunload"]);
+    await expect(page.getByRole("button", { name: "Photo 1, 1.jpg" })).toBeVisible();
+  } else {
+    await expect(frames(page)).toHaveCount(30);
+    expect((await names(page)).slice(8, 10)).toEqual(["Photo 9, 9.jpg", "Photo 10, 10.jpg"]);
+  }
+
+  await expect(page.getByText("Opening photo…")).toBeHidden();
+});
+
+test("a photo that ended the page does not end it again", async ({ page }) => {
+  await openApp(page);
+  await addPhotos(page, "rotated.jpg", "photo.webp");
+  await expect.poll(() => stored(page)).toMatchObject({ photos: 2 });
+  await expect
+    .poll(() => page.evaluate(() => sessionStorage.getItem("filmlab.opening")))
+    .toBe("[]");
+  const mark = JSON.stringify([await page.evaluate(() => localStorage.getItem("filmlab.open"))]);
+
+  // Every photo is marked while it is decoded.
+  await page.evaluate(() => {
+    const store = Storage.prototype.setItem;
+    const marks: string[] = [];
+    Object.assign(window, { marks });
+    Storage.prototype.setItem = function (key: string, value: string) {
+      marks.push(value);
+      store.call(this, key, value);
+    };
+  });
+  await button(page, "Photo 2, photo.webp").click();
+  await expect(page.locator(".frame .handle")).toBeVisible();
+  await button(page, "Photo 1, rotated.jpg").click();
+  await expect
+    .poll(() => page.evaluate(() => (window as unknown as { marks: string[] }).marks))
+    .toContain(mark);
+
+  // What stays behind when the browser stops the page in the middle of it.
+  await page.addInitScript((value) => {
+    if (!sessionStorage.getItem("done")) {
+      sessionStorage.setItem("filmlab.opening", value);
+      sessionStorage.setItem("done", "yes");
+    }
+  }, mark);
+
+  // It stays closed until somebody asks for it, however often the page is loaded.
+  for (let visit = 0; visit < 2; visit++) {
+    await page.reload();
+    await expect(page.getByRole("alert")).toContainText("may be too large for this device");
+    await expect(page.getByText("Opening photo…")).toBeHidden();
+    await button(page, "Photo 2, photo.webp").click();
+    await expect(page.getByRole("alert")).toBeHidden();
+    await expect(page.locator(".frame .handle")).toBeVisible();
+    await button(page, "Photo 1, rotated.jpg").click();
+    await expect(page.getByRole("alert")).toBeVisible();
+  }
+
+  await button(page, "Open it again").click();
+  await expect(page.locator(".frame .handle")).toBeVisible();
+  // Leaving in the middle of opening is no such end.
+  await page.reload();
+  await page.reload();
+  await waitForPhoto(page);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
+base(
+  "a private window in Safari says that it does not keep photos",
+  async ({ page, browserName }) => {
+    base.skip(browserName !== "webkit", "Other browsers do keep them until the window is closed");
+    const watch = await openApp(page);
+    await addPhotos(page, "rotated.jpg");
+    await expect(page.getByText("could not keep all photos")).toBeVisible();
+    // Each photo that is added later says so again, and nobody is asked before leaving.
+    await expect(page.getByText("could not keep all photos")).toBeHidden({ timeout: 10_000 });
+    await page.getByTestId("photo-files").setInputFiles(fixture("photo.webp"));
+    await expect(page.getByText("could not keep all photos")).toBeVisible();
+    page.on("dialog", (dialog) => watch.problems.push(dialog.type()));
+    await page.reload();
+    await expect(page.getByText("Sample photos.")).toBeVisible();
+    expect(watch.problems).toEqual([]);
+  },
+);
+
+test("says what the browser cannot store, delete or read, and goes on", async ({ page }) => {
+  // Each of these makes one kind of request fail, as long as its name is set on the window.
+  await page.addInitScript(() => {
+    const { put, delete: remove } = IDBObjectStore.prototype;
+    IDBObjectStore.prototype.put = function (value: unknown, key?: IDBValidKey) {
+      if ("full" in window && value instanceof File && value.name === "photo.heic") {
+        throw new DOMException("Full", "QuotaExceededError");
+      }
+
+      return put.call(this, value, key);
+    };
+    IDBObjectStore.prototype.delete = function (key) {
+      if ("stuck" in window) {
+        Object.assign(window, { tries: ((window as { tries?: number }).tries ?? 0) + 1 });
+        throw new DOMException("Broken", "UnknownError");
+      }
+
+      return remove.call(this, key);
+    };
+  });
+  const watch = await openApp(page);
+  await page.evaluate(() => Object.assign(window, { full: true }));
+  await addPhotos(page, "rotated.jpg", "photo.heic", "photo.webp");
+  await expect(page.getByText("could not keep all photos")).toBeVisible();
+  // The others are stored, and nothing is left of the one that did not fit.
+  await expect.poll(() => stored(page)).toMatchObject({ photos: 2, files: 2 });
+  await expect(frames(page)).toHaveCount(3);
+
+  // Removing one makes room, but the browser does not manage to do it at first.
+  await page.evaluate(() => {
+    Reflect.deleteProperty(window, "full");
+    Object.assign(window, { stuck: true });
+  });
+  await button(page, "Remove rotated.jpg").click();
+  await expect(page.getByText("could not delete the removed photos yet")).toBeVisible({
+    timeout: 15_000,
+  });
+  expect(await stored(page)).toMatchObject({ photos: 2, files: 2 });
+  // It tries again every few seconds, not all the time.
+  await page.waitForTimeout(1000);
+  expect(await page.evaluate(() => (window as { tries?: number }).tries)).toBeLessThan(4);
+  await page.evaluate(() => Reflect.deleteProperty(window, "stuck"));
+  const sizes = ["photo.heic", "photo.webp"].map((name) => readFileSync(fixture(name)).length);
+  await expect
+    .poll(() => stored(page), { timeout: 15_000 })
+    .toMatchObject({ photos: 2, files: 2, bytes: sizes[0]! + sizes[1]! });
+
+  // A photo that cannot be read stays stored, and does not keep the others away.
+  await page.addInitScript(() => {
+    const { get } = IDBObjectStore.prototype;
+    let count = 0;
+    IDBObjectStore.prototype.get = function (key) {
+      if (count++ === 0) {
+        throw new DOMException("Broken", "UnknownError");
+      }
+
+      return get.call(this, key);
+    };
+  });
+  await page.reload();
+  await expect(page.getByText("Some of your photos could not be read")).toBeVisible();
+  await expect(frames(page)).toHaveCount(1);
+  await page.waitForTimeout(500);
+  expect(await stored(page)).toMatchObject({ photos: 2, files: 2 });
+
+  await page.addInitScript(() => {
+    IDBFactory.prototype.open = () => {
+      throw new DOMException("Blocked", "SecurityError");
+    };
+  });
+  await page.reload();
+  await expect(page.getByText("Sample photos.")).toBeVisible();
+  await addPhotos(page, "rotated.jpg");
+  await expect(page.getByText("could not keep all photos")).toBeVisible();
+  // Nothing of this is an error of the site, so nothing is reported.
+  expect(watch.problems).toEqual([]);
+});

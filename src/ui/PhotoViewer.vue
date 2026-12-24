@@ -14,6 +14,7 @@ import {
 import { Engine, type CompareMode, type Layout, type Look } from "../engine/engine";
 import { UnsupportedError } from "../engine/gl/context";
 import { filmCard } from "../films";
+import { openAgain } from "../opening";
 import { active, dragging, notify, photos, rollOpen, settings } from "../store";
 import CropBox from "./CropBox.vue";
 import {
@@ -204,7 +205,7 @@ watch(
 );
 
 watch(
-  [() => active.value?.id, engine],
+  [() => active.value?.id, () => active.value?.held, engine],
   async () => {
     const photo = active.value;
     fit();
@@ -217,7 +218,7 @@ watch(
       return;
     }
 
-    if (!photo) {
+    if (!photo || photo.held) {
       engine.value.clear();
       loading.value = false;
 
@@ -551,6 +552,15 @@ defineExpose({ hold, toggleZoom });
           @click="retry"
         >
           Try again
+        </button>
+      </div>
+      <div v-else-if="active?.held" class="notice unready" role="alert">
+        <p>
+          The page stopped while it opened {{ active.file.name }}. This photo may be too large for
+          this device.
+        </p>
+        <button type="button" class="button" @pointerdown.stop @click="openAgain(active)">
+          Open it again
         </button>
       </div>
       <p v-else-if="loading" class="loading" role="status">Opening photo…</p>

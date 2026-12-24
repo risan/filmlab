@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useTemplateRef } from "vue";
+import { photos, removeAllPhotos } from "../store";
 import AppIcon from "./kit/AppIcon.vue";
 import { AUTHOR_URL, isOnGitHub, SOURCE_URL } from "./links";
 
@@ -16,6 +17,12 @@ const KEYS: [keys: string, does: string][] = [
   ["P", "Hide or show the film roll"],
   ["?", "This help"],
 ];
+
+/** The message about it, with the way back, would be behind this window. */
+function removeAll(): void {
+  dialog.value!.close();
+  removeAllPhotos();
+}
 
 defineExpose({ open: () => dialog.value!.showModal() });
 </script>
@@ -50,7 +57,19 @@ defineExpose({ open: () => dialog.value!.showModal() });
       prints it on paper. The numbers come from the data sheets that the film makers publish.
     </p>
     <h3>Your photos stay with you</h3>
-    <p>Everything runs in your browser. No photo is ever uploaded.</p>
+    <p>
+      Everything runs in your browser. No photo is ever uploaded. Your photos and edits are kept in
+      this browser, so they are still here after a reload, until you remove them. Your browser can
+      also delete them when space gets low, so save the pictures that matter.
+    </p>
+    <button
+      type="button"
+      class="button remove"
+      :disabled="!photos.some((photo) => !photo.sample)"
+      @click="removeAll"
+    >
+      <AppIcon name="trash" />Remove all photos
+    </button>
     <h3>How exact is it?</h3>
     <p>
       Most films follow published data. The colours of the lab scan and the strength of the grain
@@ -133,6 +152,7 @@ b {
   font: var(--type-label);
 }
 
+.remove,
 .source {
   margin-top: var(--space-3);
   color: inherit;
