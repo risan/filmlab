@@ -47,6 +47,25 @@ Build of the Worker:
 `npm run deploy` stops when `VITE_SOURCE_URL` is not set. The GPL requires a public link to the source code, and
 the page shows that link. The build also writes `licenses.txt` with the licences of all parts.
 
+## Error reports
+
+Errors on `filmlab.risanb.com` go to [Ooops!](https://github.com/risan/ooops), the site owner's own error tracker at
+`errors.risanb.com`. A copy of the site on another address sends nothing. `src/errors.ts` starts it.
+
+A report holds the error and its stack, the page address without the part after `?` or `#`, the browser, the screen and
+window size, and up to 15 recent steps: pages opened, the kind of control clicked, failed requests, and that something was
+printed as an error or warning. Everything that the code prints with `console.error` or `console.warn` is reported.
+
+A report never holds a photo. Quoted text, links, email addresses and numbers are removed from messages, because they can
+hold the name of a file or typed text. A name without quotes is not recognised, so do not put one into an error message.
+
+The build makes source maps, so that a report shows the original file and line. A build of `main` in Workers Builds
+uploads them with the build secret `OOOPS_UPLOAD_TOKEN`, which only production builds may have. Every build then deletes
+the maps from `dist/`.
+
+Do not edit `src/vendor/ooops`: a test compares it with its `manifest.json`. To update it, run
+`npm run export:app -- <this folder>/src/vendor/ooops` in a clean checkout of Ooops!.
+
 ## Use the engine in another app
 
 `packages/engine` turns the engine into a package for npm, without the interface. Its

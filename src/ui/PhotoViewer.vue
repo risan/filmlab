@@ -111,11 +111,18 @@ onMounted(() => {
     matchBackground();
     darkMode.addEventListener("change", matchBackground);
   } catch (error) {
-    console.error(error);
-    engineError.value =
-      error instanceof UnsupportedError
-        ? "Film Lab needs WebGL2, which this browser does not offer. Update your browser, or turn on hardware acceleration in its settings."
-        : "The graphics card could not be started. Reload the page to try again.";
+    const unsupported = error instanceof UnsupportedError;
+
+    if (unsupported) {
+      // Not an error of this site, so not an error report.
+      console.info(error);
+    } else {
+      console.error(error);
+    }
+
+    engineError.value = unsupported
+      ? "Film Lab needs WebGL2, which this browser does not offer. Update your browser, or turn on hardware acceleration in its settings."
+      : "The graphics card could not be started. Reload the page to try again.";
 
     return;
   }
