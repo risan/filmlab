@@ -12,6 +12,7 @@ import {
   updateRecord,
   type PhotoRecord,
 } from "./io/photo-db";
+import type { Thumbnail } from "./io/decode";
 import { isHeld, release, setLeaving, watchOpening } from "./opening";
 import {
   becomeKeeper,
@@ -55,11 +56,11 @@ const toRecord = (photo: PhotoItem): PhotoRecord => ({
   seed: photo.seed,
   own: photo.own && { ...toRaw(photo.own) },
   crop: photo.crop && { ...toRaw(photo.crop) },
-  thumbnail: photo.thumbnail && { ...toRaw(photo.thumbnail) },
+  preview: photo.thumbnail && { ...toRaw(photo.thumbnail) },
 });
 
-const editsOf = ({ own, crop, thumbnail }: PhotoRecord) =>
-  JSON.stringify([own, crop, thumbnail !== undefined]);
+const editsOf = ({ own, crop, preview }: PhotoRecord) =>
+  JSON.stringify([own, crop, preview !== undefined]);
 
 /**
  * Stored photos that nobody wants any more. Those that can still be brought back are only marked: Safari cannot store
@@ -78,21 +79,23 @@ const isNew = (photo: PhotoItem) =>
   !photo.sample && !stored.has(photo.id) && !refused.has(photo.id);
 
 let timer: ReturnType<typeof setTimeout> | undefined;
+/** When a look or a crop was stored last. */
+let lastEdit = -PAUSE;
 /** Runs after a failed deletion, until the next try. */
 let retryTimer: ReturnType<typeof setTimeout> | undefined;
 
-/** A page that ends while this is not stored yet would lose the photo, or keep one that nobody wants. */
-const cannotWait = () =>
-  removed().length > 0 ||
-  restorable.value.length > 0 ||
-  photos.value.some((photo) => isNew(photo) || stored.get(photo.id) === REMOVED);
-
-/** New, removed and returned photos cannot wait. Edits come in quick rows, for example while a slider moves. */
+/**
+ * Stores a single edit at once, because Safari drops everything that a page hands over while it ends. Only edits that
+ * come in quick rows, for example while a slider moves, share a pause.
+ */
 function saveSoon(): void {
-  if (cannotWait()) {
+  const rest = lastEdit + PAUSE - performance.now();
+
+  if (rest <= 0) {
     save();
   } else {
-    timer ??= setTimeout(save, PAUSE);
+    savePhotos(retryTimer === undefined);
+    timer ??= setTimeout(save, rest);
   }
 }
 
@@ -108,21 +111,39 @@ function save(): void {
     return;
   }
 
-  remove(removed());
-
-  for (const photo of restorable.value) {
-    update({ ...toRecord(photo), removed: true }, REMOVED);
-  }
+  savePhotos();
 
   for (const photo of photos.value) {
     const record = toRecord(photo);
-    const edits = editsOf(record);
+    update(record, editsOf(record));
+  }
+}
 
-    if (isNew(photo)) {
-      void add(record, edits, toRaw(photo.file));
-    } else {
-      update(record, edits);
-    }
+/** Stores which photos there are. None of this can wait: when the page ends before, a photo is lost, or comes back. */
+function savePhotos(deletes = true): void {
+  const added = photos.value.filter(isNew);
+  const returned = photos.value.filter(({ id }) => stored.get(id) === REMOVED);
+  const marked = restorable.value.filter(({ id }) => stored.has(id) && stored.get(id) !== REMOVED);
+  const deleted = deletes ? removed() : [];
+
+  if ([added, returned, marked, deleted].every(({ length }) => length === 0) || !isKeeper()) {
+    return;
+  }
+
+  remove(deleted);
+
+  for (const photo of marked) {
+    update({ ...toRecord(photo), removed: true }, REMOVED);
+  }
+
+  for (const photo of returned) {
+    const record = toRecord(photo);
+    update(record, editsOf(record));
+  }
+
+  for (const photo of added) {
+    const record = toRecord(photo);
+    void add(record, editsOf(record), toRaw(photo.file));
   }
 }
 
@@ -131,7 +152,14 @@ function update(record: PhotoRecord, edits: string): void {
     return;
   }
 
-  const isBack = stored.get(record.id) === REMOVED;
+  const before = stored.get(record.id)!;
+  const isBack = before === REMOVED;
+
+  // Only a look or a crop. A photo that comes or goes, or gets its small picture, must not hold up the next edit.
+  if (!isBack && edits !== REMOVED && before.endsWith("true]") === edits.endsWith("true]")) {
+    lastEdit = performance.now();
+  }
+
   stored.set(record.id, edits);
   onTheirWay += Number(isBack);
   updateRecord(record)
@@ -216,6 +244,16 @@ function readCrop(saved: unknown): Crop | undefined {
     : undefined;
 }
 
+/** Without one it is made again. */
+function readThumbnail(saved: unknown): Thumbnail | undefined {
+  const { picture, width, height } = (saved ?? {}) as Partial<Thumbnail>;
+  const isSize = (size: unknown) => Number.isInteger(size) && (size as number) > 0;
+
+  return picture instanceof ArrayBuffer && picture.byteLength > 0 && isSize(width) && isSize(height)
+    ? (saved as Thumbnail)
+    : undefined;
+}
+
 /** Brings the photos of the last visit back. Returns how many, and how many could not be read. */
 async function load(): Promise<{ found: number; lost: number }> {
   const all = await readRecords();
@@ -223,7 +261,7 @@ async function load(): Promise<{ found: number; lost: number }> {
   const found: PhotoItem[] = [];
   let lost = 0;
 
-  for (const { id, order, seed, own, crop, thumbnail } of records) {
+  for (const { id, order, seed, own, crop, preview } of records) {
     // Whatever cannot be read stays stored. Another visit may have more luck.
     const file = await readFile(id).catch(() => undefined);
 
@@ -239,7 +277,7 @@ async function load(): Promise<{ found: number; lost: number }> {
       seed,
       own: own === undefined ? undefined : sanitizeSettings(own, FILM_IDS, PAPER_IDS),
       crop: readCrop(crop),
-      thumbnail,
+      thumbnail: readThumbnail(preview),
       held: isHeld(id),
       sample: false,
       failed: false,
@@ -249,7 +287,7 @@ async function load(): Promise<{ found: number; lost: number }> {
   if (found.length > 0) {
     bringBack(found);
     // Only now, because a stored photo that is not in the roll counts as removed.
-    found.forEach((photo) => stored.set(photo.id, editsOf(photo)));
+    found.forEach((photo) => stored.set(photo.id, editsOf(toRecord(photo))));
   }
 
   remove(all.filter((record) => record.removed).map(({ id }) => id));
@@ -297,6 +335,9 @@ export async function keepPhotos(): Promise<boolean> {
   });
   window.addEventListener("pageshow", show);
   window.addEventListener("beforeunload", (event) => {
+    // The last moment for Safari, though not on phones.
+    save();
+
     if (onTheirWay > 0 && !isBroken) {
       event.preventDefault();
     }
