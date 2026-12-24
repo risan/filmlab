@@ -4,7 +4,7 @@ import { crc32 } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { addExif, readExif, type CameraInfo } from "../../src/io/exif";
 import { Batch, exportName } from "../../src/io/export";
-import { heifColorSpace, UNSUPPORTED_COLORS } from "../../src/io/heif";
+import { heifColorSpace, p3ToSrgb, UNSUPPORTED_COLORS } from "../../src/io/heif";
 import { ZipWriter } from "../../src/io/zip";
 
 function readFixture(name: string): ArrayBuffer {
@@ -219,6 +219,16 @@ describe("HEIC colours", () => {
     }
 
     expect(() => heifColorSpace(new DataView(readFixture("hdr.heic")))).toThrow(UNSUPPORTED_COLORS);
+  });
+
+  it("writes Display P3 as sRGB for browsers that need it", () => {
+    // The numbers that a canvas of Chromium gives. Grays stay, and too strong a green moves to the edge.
+    const pixels = [200, 60, 50, 255, 128, 128, 128, 7, 0, 255, 0, 255, 255, 255, 255, 255];
+    const changed = Uint8ClampedArray.from(pixels);
+    p3ToSrgb(changed);
+    expect([...changed]).toEqual([
+      217, 42, 39, 255, 128, 128, 128, 7, 0, 255, 0, 255, 255, 255, 255, 255,
+    ]);
   });
 });
 

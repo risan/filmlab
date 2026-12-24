@@ -4,7 +4,22 @@ import { defineConfig, devices } from "@playwright/test";
 const HARNESS = "http://[::1]:5198";
 const APP = "http://[::1]:4198";
 // Software rendering works on every machine, also on servers without a graphics card.
-const args = ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"];
+const launchOptions = {
+  args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"],
+};
+const chrome = { ...devices["Desktop Chrome"], launchOptions };
+// On a sharp screen, the small test photos are already seen in full size, so there is nothing to zoom into.
+const safari = { ...devices["Desktop Safari"], deviceScaleFactor: 1 };
+const firefox = {
+  ...devices["Desktop Firefox"],
+  // Without a window, Firefox has no WebGL on Linux.
+  headless: false,
+  // Playwright turns off the colour profiles of photos. This is what everybody has.
+  launchOptions: { firefoxUserPrefs: { "gfx.color_management.mode": 2 } },
+};
+// Without its isMobile, because Firefox then hangs when a test sets the size that the page already has.
+const { viewport, deviceScaleFactor, hasTouch } = devices["Pixel 7"];
+const firefoxPhone = { ...firefox, viewport, deviceScaleFactor, hasTouch };
 
 export default defineConfig({
   testDir: "tests/e2e",
@@ -14,24 +29,60 @@ export default defineConfig({
   timeout: process.env.CI ? 120_000 : 60_000,
   expect: { timeout: process.env.CI ? 15_000 : 5_000 },
   reporter: [["list"]],
-  use: { launchOptions: { args }, trace: "retain-on-failure" },
+  use: { trace: "retain-on-failure" },
   projects: [
     {
-      name: "package",
+      name: "chrome-package",
       testMatch: "package.spec.ts",
-      use: { ...devices["Desktop Chrome"], baseURL: HARNESS },
+      use: { ...chrome, baseURL: HARNESS },
     },
     {
-      name: "engine",
+      name: "chrome-engine",
       testMatch: "engine.spec.ts",
-      use: { ...devices["Desktop Chrome"], baseURL: HARNESS },
+      use: { ...chrome, baseURL: HARNESS },
     },
     {
-      name: "desktop",
+      name: "chrome-desktop",
       testMatch: "app.spec.ts",
-      use: { ...devices["Desktop Chrome"], baseURL: APP },
+      use: { ...chrome, baseURL: APP },
     },
-    { name: "phone", testMatch: "phone.spec.ts", use: { ...devices["Pixel 7"], baseURL: APP } },
+    {
+      name: "chrome-phone",
+      testMatch: "phone.spec.ts",
+      use: { ...devices["Pixel 7"], launchOptions, baseURL: APP },
+    },
+    {
+      name: "safari-package",
+      testMatch: "package.spec.ts",
+      use: { ...safari, baseURL: HARNESS },
+    },
+    {
+      name: "safari-engine",
+      testMatch: "engine.spec.ts",
+      use: { ...safari, baseURL: HARNESS },
+    },
+    { name: "safari-desktop", testMatch: "app.spec.ts", use: { ...safari, baseURL: APP } },
+    {
+      name: "safari-phone",
+      testMatch: "phone.spec.ts",
+      use: { ...devices["iPhone 15"], baseURL: APP },
+    },
+    {
+      name: "firefox-package",
+      testMatch: "package.spec.ts",
+      use: { ...firefox, baseURL: HARNESS },
+    },
+    {
+      name: "firefox-engine",
+      testMatch: "engine.spec.ts",
+      use: { ...firefox, baseURL: HARNESS },
+    },
+    { name: "firefox-desktop", testMatch: "app.spec.ts", use: { ...firefox, baseURL: APP } },
+    {
+      name: "firefox-phone",
+      testMatch: "phone.spec.ts",
+      use: { ...firefoxPhone, baseURL: APP },
+    },
   ],
   // Always own servers: one that is already running can belong to another copy of the project.
   webServer: [
