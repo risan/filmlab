@@ -150,6 +150,22 @@ async function isDrawn(page: Page, photo: string): Promise<void> {
   await expect(page.getByRole("alert")).toHaveCount(0);
 }
 
+async function canBeSaved(page: Page): Promise<void> {
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  const onlyThis = page.getByRole("button", { name: "This photo", exact: true });
+
+  if (await onlyThis.isVisible()) {
+    await onlyThis.click();
+  }
+
+  await Promise.all([
+    page.waitForEvent("download"),
+    page.getByRole("button", { name: "Save photo" }).click(),
+  ]);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toBeHidden();
+}
+
 const versionOf = (page: Page) => page.locator("body").getAttribute("data-version");
 
 test("opens without internet after one visit, with the films that were looked at", async ({
@@ -176,11 +192,7 @@ test("opens without internet after one visit, with the films that were looked at
   await waitForPhoto(page);
   await expect(page.getByRole("heading", { name: "Fomapan 100" })).toBeVisible();
   await isDrawn(page, "Photo 1, rotated.jpg");
-  await page.getByRole("button", { name: "Save", exact: true }).click();
-  await Promise.all([
-    page.waitForEvent("download"),
-    page.getByRole("button", { name: "Save photo" }).click(),
-  ]);
+  await canBeSaved(page);
 });
 
 test("what was used before the worker was ready is there without internet as well", async ({
@@ -224,8 +236,11 @@ test("the second visit stores all films and decoders, also when one file is miss
   await page.reload();
   await waitForPhoto(page);
   await addPhotos(page, "photo.dng", "photo.heic");
+  // One by one, because an error of one photo is gone when the next one opens.
   await isDrawn(page, "Photo 1, photo.dng");
+  await canBeSaved(page);
   await isDrawn(page, "Photo 2, photo.heic");
+  await canBeSaved(page);
 });
 
 test("the installed app stores everything at once, and data saver stops that", async ({
