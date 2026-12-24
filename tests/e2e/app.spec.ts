@@ -465,8 +465,12 @@ test("curves, one colour and tints change the picture", async ({ page }) => {
   // Pulls the middle of the curve up. A whole drag is one step.
   await page.getByText("Curves", { exact: true }).click();
   const chart = page.getByTestId("curve");
-  // Unlike the mouse wheel, this is done before the place of the chart is read.
-  await chart.evaluate((element) => element.scrollIntoView({ block: "center" }));
+  // The mouse needs the final place of the chart, so the section has to be open completely.
+  await chart.evaluate(async (element) => {
+    const section = element.closest("details")!;
+    await Promise.all(section.getAnimations({ subtree: true }).map(({ finished }) => finished));
+    element.scrollIntoView({ block: "center" });
+  });
   const box = (await chart.boundingBox())!;
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await page.mouse.down();
