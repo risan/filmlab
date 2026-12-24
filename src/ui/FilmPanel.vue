@@ -11,12 +11,16 @@ import MakerBadge from "./kit/MakerBadge.vue";
 import SliderRow from "./kit/SliderRow.vue";
 
 const group = ref<FilmGroup>("Popular");
-/** A film that is taken off the list stays until another kind is opened, so a wrong press can be taken back. */
+/** Taken off the list just now. They stay until another kind is opened, so a wrong press can be taken back. */
+const removed = new Set<string>();
+/** The favourites on the list, together with those. */
 const kept = ref<string[]>([]);
 const sections = computed(() => filmsByMaker(group.value, kept.value));
 const cards = computed(() => sections.value.flatMap((section) => section.films));
 const chosen = computed(() => filmCard(settings.value.film));
 const canvases = useTemplateRef<HTMLCanvasElement[]>("canvases");
+/** On a small picture, a finger would press the heart by accident. There it is only a mark. */
+const canHover = matchMedia("(hover: hover)").matches;
 let turn = 0;
 
 const isFavourite = (id: string) => favourites.value.includes(id);
@@ -24,10 +28,25 @@ const isFavourite = (id: string) => favourites.value.includes(id);
 watch(
   [group, favourites],
   ([name], [before]) => {
-    kept.value = [...new Set([...(name === before ? kept.value : []), ...favourites.value])];
+    if (name !== before) {
+      removed.clear();
+    }
+
+    const stay = kept.value.filter((id) => removed.has(id) || isFavourite(id));
+    kept.value = [...new Set([...stay, ...favourites.value])];
   },
   { immediate: true },
 );
+
+function toggle(id: string): void {
+  if (isFavourite(id)) {
+    removed.add(id);
+  } else {
+    removed.delete(id);
+  }
+
+  toggleFavourite(id);
+}
 
 /** A preset or an undone step can bring a film from another group. */
 watch(
@@ -91,7 +110,7 @@ watch(
       aria-label="Favourite"
       :data-tip="isFavourite(chosen.id) ? 'Remove from favourites' : 'Add to favourites'"
       :aria-pressed="isFavourite(chosen.id)"
-      @click="toggleFavourite(chosen.id)"
+      @click="toggle(chosen.id)"
     >
       <AppIcon name="heart" />
     </button>
@@ -119,7 +138,7 @@ watch(
         <button
           type="button"
           class="film"
-          :aria-label="isFavourite(card.id) ? `${card.fullName}, favourite` : card.fullName"
+          :aria-label="card.fullName"
           :aria-pressed="settings.film === card.id"
           @click="change({ film: card.id })"
         >
@@ -135,17 +154,24 @@ watch(
             <span>{{ card.name }}</span>
           </span>
         </button>
-        <!-- A short way for the mouse. The heart next to the name of the chosen film works for everybody. -->
         <button
+          v-if="canHover"
           type="button"
           class="heart favourite"
-          tabindex="-1"
-          aria-hidden="true"
-          :class="{ on: isFavourite(card.id) }"
-          @click="toggleFavourite(card.id)"
+          :aria-label="`Favourite: ${card.fullName}`"
+          :aria-pressed="isFavourite(card.id)"
+          @click="toggle(card.id)"
         >
           <AppIcon name="heart" />
         </button>
+        <span
+          v-else-if="isFavourite(card.id)"
+          class="heart favourite on"
+          role="img"
+          :aria-label="`Favourite: ${card.fullName}`"
+        >
+          <AppIcon name="heart" />
+        </span>
       </div>
     </template>
   </div>
@@ -222,7 +248,6 @@ watch(
   display: grid;
 }
 
-/* On a small picture, a finger would press it by accident. There it only shows which films are favourites. */
 .heart {
   --icon: 16px;
   position: absolute;
@@ -233,24 +258,20 @@ watch(
   height: var(--space-6);
   place-items: center;
   border-radius: var(--radius-round);
-  background: var(--photo-shade);
+  /* Not transparent, so that the heart can be seen on every photo. */
+  background: var(--strip);
   color: var(--on-photo);
   opacity: 0;
+}
+
+/* Pressing the mark chooses the film under it. */
+.heart.on {
   pointer-events: none;
 }
 
-.heart.on {
+.heart:is(.on, [aria-pressed="true"], :focus-visible),
+.card:hover .heart {
   opacity: 1;
-}
-
-@media (hover: hover) {
-  .heart {
-    pointer-events: auto;
-  }
-
-  .card:hover .heart {
-    opacity: 1;
-  }
 }
 
 .film {

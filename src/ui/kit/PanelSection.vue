@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useTemplateRef } from "vue";
 import AppIcon from "./AppIcon.vue";
 import type { IconName } from "./icons";
 
@@ -11,17 +12,19 @@ defineProps<{
 }>();
 defineEmits<{ reset: [] }>();
 
+const summary = useTemplateRef("summary");
+
 /** The title of an open section stays in sight. When it is closed there, its real place can be further up. */
-function keepInSight({ newState, target }: ToggleEvent): void {
+function keepInSight({ newState }: ToggleEvent): void {
   if (newState === "closed") {
-    (target as Element).scrollIntoView({ block: "nearest" });
+    summary.value!.scrollIntoView({ block: "nearest" });
   }
 }
 </script>
 
 <template>
   <details :open="open" @toggle="keepInSight($event as ToggleEvent)">
-    <summary>
+    <summary ref="summary">
       <AppIcon :name="icon" />{{ title }}
       <span v-if="changed" class="changed"><span class="visually-hidden">Changed</span></span>
       <AppIcon name="chevron" class="arrow" />

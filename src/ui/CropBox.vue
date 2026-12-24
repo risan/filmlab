@@ -18,7 +18,8 @@ const GRIPS: { grip: Grip; name: string }[] = [
 const KEY_STEP = 0.01;
 
 const whole = useTemplateRef<HTMLDivElement>("whole");
-let start: { crop: Crop; grip?: Grip; x: number; y: number; id: number } | undefined;
+/** The drag that is going on. `last` is the crop that it made, to notice when something else changes it. */
+let start: { crop: Crop; last: Crop; grip?: Grip; x: number; y: number; id: number } | undefined;
 
 const percent = (value: number) => `${value * 100}%`;
 const box = computed(() => ({
@@ -71,18 +72,31 @@ function after(from: Crop, grip: Grip | undefined, x: number, y: number): Crop {
 
 function press(event: PointerEvent, grip?: Grip): void {
   if (event.button === 0 && !start) {
-    start = { crop: crop.value, grip, x: event.clientX, y: event.clientY, id: event.pointerId };
+    start = {
+      crop: crop.value,
+      last: crop.value,
+      grip,
+      x: event.clientX,
+      y: event.clientY,
+      id: event.pointerId,
+    };
     whole.value!.setPointerCapture(event.pointerId);
     dragging.value = true;
   }
 }
 
 function drag(event: PointerEvent): void {
+  // Undo by key, for example. The rest of the drag would mix the old crop with the new shape.
+  if (start && start.last !== crop.value) {
+    start = undefined;
+  }
+
   if (start?.id === event.pointerId) {
     const { width, height } = whole.value!.getBoundingClientRect();
     const x = (event.clientX - start.x) / width;
     const y = (event.clientY - start.y) / height;
     setCrop(after(start.crop, start.grip, x, y), "crop");
+    start.last = crop.value;
   }
 }
 

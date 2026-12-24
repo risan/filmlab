@@ -203,7 +203,9 @@ describe("a crop that stays upright while the photo turns", () => {
 
     return [width, height];
   };
-  const story = resized(withRatio(WHOLE, 9 / 16, PHOTO), [1, 1], { x: 0.5, y: 0.5 }, 0.5);
+  // 9 by 16 in pixels, as shares of the photo.
+  const shape = ((9 / 16) * PHOTO.height) / PHOTO.width;
+  const story = resized(withRatio(WHOLE, 9 / 16, PHOTO), [1, 1], { x: 0.5, y: 0.5 }, shape);
   // A bit away from the middle.
   const small = moved(story, 0.45, 0.3);
 
@@ -238,6 +240,33 @@ describe("a crop that stays upright while the photo turns", () => {
         const [first, second] = size(start) as [number, number];
         expect(width / height / (first / second)).toBeCloseTo(1, 1);
       }
+    }
+
+    // As wide as the photo now is, and no smaller than that. The other one fits and only moves to the edge.
+    expect(size(turn(header, 1))).toEqual([3000, 1000]);
+    const edge = turn(moved(story, 0, 0), 1);
+    expect(size(edge)).toEqual(size(story));
+    expect(edge.y).toBe(0);
+  });
+
+  it("does not grow when a grip is pushed inwards below the smallest size", () => {
+    const tall = { width: 3000, height: 4000 };
+    const least = {
+      ...WHOLE,
+      x: 0.4,
+      y: 0.4,
+      width: MIN_CROP,
+      height: (MIN_CROP * 3000 * 16) / 9 / 4000,
+    };
+    const now = withSize(turned(least), least, tall);
+    expect(now.width).toBeLessThan(MIN_CROP);
+    const ratio = now.width / now.height;
+
+    for (const wanted of [ratio, undefined]) {
+      const pushed = resized(now, [1, 0], { x: now.x + now.width - 0.01, y: 0 }, wanted);
+      expect(pushed.width).toBeCloseTo(now.width, 6);
+      const pulled = resized(now, [1, 0], { x: now.x + 0.2, y: 0 }, wanted);
+      expect(pulled.width).toBeCloseTo(0.2, 6);
     }
   });
 });

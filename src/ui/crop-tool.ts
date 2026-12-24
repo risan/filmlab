@@ -56,6 +56,9 @@ export const shape = computed(
   () => [...SHAPES, ...SOCIAL].find((item) => idOf(item) === crop.value.shape) ?? FREE,
 );
 
+/** Whether a shape can lie or stand. A square is the same both ways. */
+export const hasDirection = ({ ratio: wide, use }: Shape): boolean => !!wide && wide !== 1 && !use;
+
 /** Width by height in pixels that a crop with this shape has to keep, if any. */
 export function ratioOf(item: Shape, tall = false): number | undefined {
   if (item.ratio) {

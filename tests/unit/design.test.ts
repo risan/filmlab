@@ -53,6 +53,9 @@ describe.each(Object.entries(themes))("the %s theme", (_, theme) => {
     for (const mark of ["--track", "--accent", "--layer-red", "--layer-green", "--layer-blue"]) {
       expect(between(mark, "--panel"), mark).toBeGreaterThanOrEqual(3);
     }
+
+    // The heart on a picture.
+    expect(between("--layer-red", "--strip")).toBeGreaterThanOrEqual(3);
   });
 
   it("surrounds photos with pure grays", () => {

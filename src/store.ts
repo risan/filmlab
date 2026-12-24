@@ -196,12 +196,16 @@ export function change(values: Partial<Settings>, gesture?: string): void {
   Object.assign(current, values);
 }
 
+/** The same crop, calculated in another way, can differ by far less than a pixel. */
+const isSame = (a: unknown, b: unknown) =>
+  typeof a === "number" && typeof b === "number" ? Math.abs(a - b) < 1e-9 : a === b;
+
 /** Changes the crop of the open photo. A `gesture` works like in change(). */
 export function setCrop(crop: ShapedCrop, gesture?: string): void {
   const photo = active.value;
   const current: ShapedCrop = photo?.crop ?? WHOLE;
 
-  if (!photo || CROP_KEYS.every((key) => crop[key] === current[key])) {
+  if (!photo || CROP_KEYS.every((key) => isSame(crop[key], current[key]))) {
     return;
   }
 
@@ -288,12 +292,18 @@ export function followStorage(event: Pick<StorageEvent, "key">): void {
   }
 }
 
-export function toggleFavourite(film: string): void {
-  favourites.value = favourites.value.includes(film)
-    ? favourites.value.filter((id) => id !== film)
-    : [...favourites.value, film];
+/** False once the browser refused to store the favourites. Then only this page knows them. */
+let areFavouritesStored = true;
 
-  if (!writeStorage(FAVOURITES_KEY, JSON.stringify(favourites.value))) {
+export function toggleFavourite(film: string): void {
+  const isAdded = !favourites.value.includes(film);
+  // Another tab can have changed the list just now, before this one heard of it.
+  const latest = areFavouritesStored ? savedFavourites() : favourites.value;
+  const others = latest.filter((id) => id !== film);
+  favourites.value = isAdded ? [...others, film] : others;
+  areFavouritesStored = writeStorage(FAVOURITES_KEY, JSON.stringify(favourites.value));
+
+  if (!areFavouritesStored) {
     notify("Your browser did not store your favourites. They are gone when you close this page.");
   }
 }

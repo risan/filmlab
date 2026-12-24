@@ -39,7 +39,7 @@ test("fits every phone screen, and every control can be reached", async ({ page 
   }
 
   await page.setViewportSize({ width: 412, height: 839 });
-  await page.getByRole("button", { name: "CineStill 800T" }).tap();
+  await page.locator(".film", { hasText: "CineStill 800T" }).tap();
   await expect(page.getByRole("heading", { name: "CineStill 800T" })).toBeVisible();
   const strength = page.getByRole("slider", { name: "Strength" });
   await strength.scrollIntoViewIfNeeded();
@@ -232,4 +232,20 @@ test("a long list stays above the keyboard of a phone", async ({ page }) => {
   expect((await search.boundingBox())!.y).toBeGreaterThanOrEqual(0);
   await choice.tap();
   await expect(paper).toHaveText("Kodak Vision 2383");
+});
+
+test("a film becomes a favourite with the heart next to its name, not by accident on its picture", async ({
+  page,
+}) => {
+  await openApp(page);
+  await page.getByRole("button", { name: "Favourite", exact: true }).tap();
+  const mark = page.getByRole("img", { name: "Favourite: Kodak Portra 400" });
+  await expect(mark).toBeVisible();
+  await page.locator(".film", { hasText: "Gold 200" }).tap();
+  await expect(page.getByRole("heading", { name: "Kodak Gold 200" })).toBeVisible();
+  // A finger on the mark chooses the film.
+  const { x, y, width, height } = (await mark.boundingBox())!;
+  await page.touchscreen.tap(x + width / 2, y + height / 2);
+  await expect(page.getByRole("heading", { name: "Kodak Portra 400" })).toBeVisible();
+  await expect(mark).toBeVisible();
 });

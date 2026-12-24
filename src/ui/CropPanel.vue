@@ -12,7 +12,17 @@ import {
   type Crop,
 } from "../engine/crop";
 import { active, dragging, endGesture, setCrop } from "../store";
-import { crop, FREE, idOf, ratioOf, shape, SHAPES, SOCIAL, type Shape } from "./crop-tool";
+import {
+  crop,
+  FREE,
+  hasDirection,
+  idOf,
+  ratioOf,
+  shape,
+  SHAPES,
+  SOCIAL,
+  type Shape,
+} from "./crop-tool";
 import { photoSize } from "./engine-host";
 import AppBadge from "./kit/AppBadge.vue";
 import AppIcon from "./kit/AppIcon.vue";
@@ -31,7 +41,7 @@ function fit(item: Shape, tall: boolean): void {
   setCrop({
     ...(wanted ? withRatio(crop.value, wanted, photoSize.value!) : crop.value),
     shape: item === FREE ? undefined : idOf(item),
-    tall: item === FREE ? undefined : tall,
+    tall: hasDirection(item) ? tall : undefined,
   });
 }
 
@@ -52,7 +62,7 @@ function turn(times: number): void {
   setCrop(
     shape.value.use
       ? withSize(next, crop.value, photoSize.value!)
-      : { ...next, tall: shape.value === FREE ? undefined : !crop.value.tall },
+      : { ...next, tall: hasDirection(shape.value) ? !crop.value.tall : undefined },
   );
 }
 
@@ -105,12 +115,7 @@ function reset(): void {
           {{ item.name }}
         </button>
       </div>
-      <div
-        v-if="shape.ratio && shape.ratio !== 1 && !shape.use"
-        class="segments"
-        role="group"
-        aria-label="Direction"
-      >
+      <div v-if="hasDirection(shape)" class="segments" role="group" aria-label="Direction">
         <button type="button" :aria-pressed="!crop.tall" @click="fit(shape, false)">Wide</button>
         <button type="button" :aria-pressed="crop.tall" @click="fit(shape, true)">Tall</button>
       </div>
