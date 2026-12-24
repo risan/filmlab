@@ -796,42 +796,44 @@ test("size and quality reach the saved file", async ({ page }) => {
 test("sections open softly, and at once for people who want less motion", async ({ page }) => {
   await openApp(page);
   await openTab(page, "Edit");
-  // Slower than for people, so that a computer that draws few pictures per second sees some of it too.
-  await page.evaluate(() => document.documentElement.style.setProperty("--quick", "1s linear"));
-  const heights = () =>
-    page.evaluate(async () => {
-      const section = [...document.querySelectorAll("details")].find((item) => !item.open)!;
-      const height = () => section.getBoundingClientRect().height;
-      const change = async (open: boolean) => {
-        section.open = open;
-        const seen: number[] = [];
+  const name = await page.locator("details:not([open]) summary").first().innerText();
+  const section = page.locator("details", { has: page.locator("summary", { hasText: name }) });
+  /** Opens or closes the section, and gives its height in the next picture on screen. */
+  const heightAfter = (open: boolean) =>
+    section.evaluate(async (element: HTMLDetailsElement, isOpen) => {
+      element.open = isOpen;
+      await new Promise(requestAnimationFrame);
 
-        for (const start = performance.now(); performance.now() - start < 1500;) {
-          await new Promise(requestAnimationFrame);
-          seen.push(height());
-        }
+      return element.getBoundingClientRect().height;
+    }, open);
 
-        const end = height();
-
-        return {
-          end,
-          between: seen.filter((value) => value > 60 && value < 200).length,
-          first: seen[0]!,
-        };
-      };
-
-      return { opening: await change(true), closing: await change(false) };
-    });
-  const soft = await heights();
-  expect(soft.opening.end).toBeGreaterThan(250);
-  expect(soft.opening.between).toBeGreaterThan(0);
-  expect(soft.closing.end).toBeLessThan(60);
-  expect(soft.closing.between).toBeGreaterThan(0);
   await page.emulateMedia({ reducedMotion: "reduce" });
-  const still = await heights();
-  expect(still.opening.first).toBe(soft.opening.end);
-  expect(still.opening.end).toBe(soft.opening.end);
-  expect(still.closing.first).toBe(soft.closing.end);
+  const opened = await heightAfter(true);
+  const closed = await heightAfter(false);
+  expect(closed).toBeLessThan(60);
+  expect(opened).toBeGreaterThan(250);
+
+  // Starts halfway and then hardly moves, so it does not matter how fast this computer draws. Scripts cannot stop this
+  // animation, because browsers do not list it.
+  const usual = await page.evaluate(() => {
+    const { style } = document.documentElement;
+    const value = getComputedStyle(document.documentElement).getPropertyValue("--quick");
+    style.setProperty("--quick", "1000s linear -500s");
+
+    return value;
+  });
+  expect(Number.parseFloat(usual)).toBeGreaterThan(0);
+
+  for (const open of [true, false]) {
+    // Both ways once without motion, which also ends an animation that is still going on.
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    expect(await heightAfter(open)).toBe(open ? opened : closed);
+    expect(await heightAfter(!open)).toBe(open ? closed : opened);
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    const half = await heightAfter(open);
+    expect(half).toBeGreaterThan(closed + 50);
+    expect(half).toBeLessThan(opened - 50);
+  }
 });
 
 test("says who made it and where the source code is", async ({ page }) => {
