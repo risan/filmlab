@@ -29,7 +29,10 @@ export function lookHash(settings: Settings, name = ""): string {
   return `#${values.toString().replaceAll("%2C", ",")}`;
 }
 
-/** Nothing when the address holds no look, and "unreadable" for a damaged one or one of a later version. */
+/**
+ * Nothing when the address holds no look, and "unreadable" for a damaged one or one of a later version. Half of a look
+ * is another look, so a single wrong value is enough for that.
+ */
 export function readLook(hash: string): LinkedLook | "unreadable" | undefined {
   const values = new URLSearchParams(hash.slice(1));
 
@@ -37,21 +40,25 @@ export function readLook(hash: string): LinkedLook | "unreadable" | undefined {
     return undefined;
   }
 
-  const film = values.get("film");
+  const { look, name, ...input } = Object.fromEntries(values);
+  const isNumber = (key: string) => Object.hasOwn(RANGES, key);
+  const settings = sanitizeSettings(
+    Object.fromEntries(
+      Object.entries(input).map(([key, value]) => [key, isNumber(key) ? Number(value) : value]),
+    ),
+    FILM_IDS,
+    PAPER_IDS,
+  );
+  const isIntact = Object.entries(input).every(([key, value]) => {
+    const read = Object.hasOwn(DEFAULTS, key) ? settings[key as keyof Settings] : undefined;
 
-  if (values.get("look") !== VERSION || !film || !FILM_IDS.has(film)) {
+    return isNumber(key) ? value.trim() !== "" && Number(value) === read : value === read;
+  });
+
+  // Something that is there twice would hide the first one.
+  if (look !== VERSION || !input.film || !isIntact || new Set(values.keys()).size < values.size) {
     return "unreadable";
   }
 
-  const input = Object.fromEntries(
-    [...values].map(([key, value]) => [
-      key,
-      Object.hasOwn(RANGES, key) && value.trim() !== "" ? Number(value) : value,
-    ]),
-  );
-
-  return {
-    name: cleanName(values.get("name")),
-    settings: sanitizeSettings(input, FILM_IDS, PAPER_IDS),
-  };
+  return { name: cleanName(name), settings };
 }

@@ -2,6 +2,7 @@ import { computed, reactive, ref, shallowRef, toRaw, watch } from "vue";
 import { WHOLE, type Crop } from "./engine/crop";
 import { DEFAULTS, fromFirstVersion, sanitizeSettings, type Settings } from "./engine/settings";
 import { FILM_IDS, PAPER_IDS } from "./engine/stocks";
+import { filmCard } from "./films";
 import type { LinkedLook } from "./look-link";
 import { decodeThumbnail, isPhoto, type Thumbnail } from "./io/decode";
 import {
@@ -417,9 +418,22 @@ export function openLook(look: LinkedLook | "unreadable"): void {
   }
 
   const isNew = change({ ...look.settings });
+  const step = past.value.at(-1)!;
   notify(
-    look.name ? `This is the look “${look.name}”.` : "This is the look from the link.",
-    isNew ? { label: "Back to mine", run: undo } : undefined,
+    look.name
+      ? `This is the look “${look.name}”.`
+      : `This is a look on ${filmCard(look.settings.film).fullName}.`,
+    isNew
+      ? {
+          label: "Back to mine",
+          run() {
+            // Together with what was changed since then. Redo brings all of it back.
+            while (past.value.includes(step)) {
+              undo();
+            }
+          },
+        }
+      : undefined,
   );
 }
 

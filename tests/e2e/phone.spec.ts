@@ -446,5 +446,5 @@ test("a look is shared through the list of apps", async ({ page }) => {
   await page.getByRole("button", { name: /^Neon night/ }).click();
   await page.getByRole("button", { name: "Share a link to this look" }).click();
   await expect(page).toHaveTitle(/#look=3&name=Neon\+night&film=cinestill_800t/);
-  await expect(page.getByText("in the address bar")).toBeHidden();
+  await expect(page.getByLabel("could not copy the link")).toBeHidden();
 });

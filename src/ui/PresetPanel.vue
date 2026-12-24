@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, toRaw, useTemplateRef } from "vue";
+import { nextTick, ref, toRaw, useTemplateRef, watch } from "vue";
 import { DEFAULTS, type Settings } from "../engine/settings";
 import { filmCard } from "../films";
 import { download } from "../io/export";
@@ -19,6 +19,9 @@ import MakerBadge from "./kit/MakerBadge.vue";
 
 const name = ref("");
 const picker = useTemplateRef<HTMLInputElement>("picker");
+/** Shown when the browser can neither copy nor share it. */
+const link = ref("");
+const linkField = useTemplateRef<HTMLInputElement>("linkField");
 
 const sharesByTouch =
   window.matchMedia("(pointer: coarse)").matches && typeof navigator.share === "function";
@@ -37,23 +40,31 @@ function save(): void {
   }
 }
 
+watch(
+  [settings, name],
+  () => {
+    link.value = "";
+  },
+  { deep: true },
+);
+
 /** Phones have a list of apps and people to send a link to. Everybody else pastes it somewhere. */
 async function shareLook(): Promise<void> {
-  const known = [...presets.value, ...BUILT_IN].find(isActive)?.name;
-  const hash = lookHash(toRaw(settings.value), known ?? name.value.trim());
-  const url = `${location.origin}/${hash}`;
+  const title = name.value.trim() || [...presets.value, ...BUILT_IN].find(isActive)?.name;
+  const url = `${location.origin}/${lookHash(toRaw(settings.value), title)}`;
 
   try {
     if (sharesByTouch) {
-      await navigator.share({ title: known ? `${known}: Film Lab` : "Film Lab", url });
+      await navigator.share({ title: title ? `${title}: Film Lab` : "Film Lab", url });
     } else {
       await navigator.clipboard.writeText(url);
       notify("Copied a link to this look. Your photos are not in it.");
     }
   } catch (error) {
     if (!(error instanceof DOMException && error.name === "AbortError")) {
-      history.replaceState(history.state, "", hash);
-      notify("The link to this look is in the address bar now. Copy it from there.");
+      link.value = url;
+      await nextTick();
+      linkField.value!.select();
     }
   }
 }
@@ -98,6 +109,10 @@ async function pick(event: Event): Promise<void> {
       sharesByTouch ? "Share a link to this look" : "Copy a link to this look"
     }}
   </button>
+  <label v-if="link" class="link">
+    This browser could not copy the link. Copy it from here:
+    <input ref="linkField" class="field" readonly :value="link" @focus="linkField!.select()" />
+  </label>
 
   <section>
     <h3>Your presets</h3>
@@ -173,6 +188,13 @@ async function pick(event: Event): Promise<void> {
 
 .save {
   margin-top: var(--space-4);
+}
+
+.link {
+  display: grid;
+  gap: var(--space-1);
+  margin-top: var(--space-2);
+  color: var(--muted);
 }
 
 .share {

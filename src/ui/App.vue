@@ -192,8 +192,15 @@ function answer(run: () => void): void {
   run();
 }
 
+/** Before that, nobody knows which photo is open, and a look belongs to it. */
+let hasStarted = false;
+
 /** Somebody came with a link to a look, or put one into the address of this page. */
 function followLink(): void {
+  if (!hasStarted || isBlocked()) {
+    return;
+  }
+
   const look = readLook(location.hash);
 
   if (look) {
@@ -216,9 +223,11 @@ const EVENTS: [keyof WindowEventMap, (event: never) => void][] = [
 
 onMounted(async () => {
   EVENTS.forEach(([name, listener]) => window.addEventListener(name, listener as EventListener));
+  // A look that came while a window like Save was open. This event only goes down to the window, not up again.
+  window.addEventListener("close", followLink, true);
 
   const hasPhotos = await keepPhotos();
-  // Not earlier: it belongs to the open photo when that has a look of its own.
+  hasStarted = true;
   followLink();
 
   if (!hasPhotos) {
@@ -228,6 +237,7 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   EVENTS.forEach(([name, listener]) => window.removeEventListener(name, listener as EventListener));
+  window.removeEventListener("close", followLink, true);
 });
 </script>
 

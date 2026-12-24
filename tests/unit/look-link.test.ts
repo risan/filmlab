@@ -33,14 +33,32 @@ describe("a look as a link", () => {
     expect(lookHash(DEFAULTS)).toBe("#look=3&film=kodak_portra_400");
   });
 
-  it("does not take wrong values over", () => {
-    const read = readLook(
-      `#look=3&film=kodak_gold_200&warmth=9999&contrast=&grain=NaN&tint=Infinity&curve=1&paper=x&format=__proto__&toString=1&name=${"x".repeat(500)}`,
-    );
-    expect(read).toEqual({
+  it("is read as a whole or not at all, because half of a look is another look", () => {
+    const start = "#look=3&film=kodak_gold_200";
+    expect(readLook(`${start}&warmth=12.0&name=${"x".repeat(500)}`)).toEqual({
       name: "x".repeat(60),
-      settings: { ...DEFAULTS, film: "kodak_gold_200", warmth: 100 },
+      settings: { ...DEFAULTS, film: "kodak_gold_200", warmth: 12 },
     });
+
+    for (const wrong of [
+      "warmth=",
+      "warmth=+",
+      "warmth=9999",
+      "warmth=NaN",
+      "warmth=Infinity",
+      "warmth=1&warmth=2",
+      "film=kodak_gold_200",
+      "look=3",
+      "curve=1",
+      "curve=0,0",
+      "paper=x",
+      "format=__proto__",
+      "__proto__=1",
+      "toString=1",
+      "warmt",
+    ]) {
+      expect(readLook(`${start}&${wrong}`), wrong).toBe("unreadable");
+    }
   });
 
   it("knows what is no look, and what it cannot read", () => {

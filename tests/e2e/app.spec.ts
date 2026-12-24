@@ -1735,13 +1735,32 @@ test("a look can be sent as a link, and opened without losing the own one", asyn
   await expect(page.getByText("cannot read the look in this link")).toBeVisible();
   await expect(page.getByRole("heading", { name: "Kodak Gold 200" })).toBeVisible();
 
-  // Without a clipboard, the address bar has it.
+  // Without a clipboard, it can be copied by hand. Without a name, it says the film.
   await openTab(page, "Presets");
   await page.evaluate(() => {
     Object.defineProperty(navigator, "clipboard", { value: undefined });
   });
   await page.getByRole("button", { name: "Copy a link to this look" }).click();
-  await expect(page.getByText("in the address bar now")).toBeVisible();
-  expect(new URL(page.url()).hash).toBe("#look=3&film=kodak_gold_200&warmth=25");
+  const field = page.getByLabel("could not copy the link");
+  await expect(field).toHaveValue(/#look=3&film=kodak_gold_200&warmth=25$/);
+  expect(await page.evaluate(() => getSelection()?.toString())).toContain("#look=3");
+  const unnamed = new URL(await field.inputValue()).hash;
+  await page.getByRole("button", { name: /^Neon night/ }).click();
+  await expect(field).toBeHidden();
+
+  // Nothing changes behind an open window. The look comes when it is closed.
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await paste(unnamed);
+  await page.waitForTimeout(300);
+  await expect(page.getByText("This is a look on")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(page.getByText("This is a look on Kodak Gold 200.")).toBeVisible();
+
+  // Also after more changes, and it can be done again.
+  await openTab(page, "Edit");
+  await setSlider(page, "Warmth", "-10");
+  await page.getByRole("button", { name: "Back to mine" }).click();
+  await openTab(page, "Film");
+  await expect(page.getByRole("heading", { name: "CineStill 800T" })).toBeVisible();
   expect(watch.problems).toEqual([]);
 });
