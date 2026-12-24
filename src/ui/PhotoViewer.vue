@@ -13,7 +13,6 @@ import {
 } from "vue";
 import { Engine, type CompareMode, type Layout, type Look } from "../engine/engine";
 import { UnsupportedError } from "../engine/gl/context";
-import { reportError } from "../errors";
 import { filmCard } from "../films";
 import { active, dragging, notify, photos, rollOpen, settings } from "../store";
 import CropBox from "./CropBox.vue";
@@ -105,7 +104,7 @@ onMounted(() => {
       restored.value++;
     };
     created.onError = (error) => {
-      reportError(error);
+      console.error(error);
       notify("Something went wrong while drawing. Try again, or reload the page.");
     };
     setEngine(created);
@@ -115,9 +114,10 @@ onMounted(() => {
     const unsupported = error instanceof UnsupportedError;
 
     if (unsupported) {
-      console.error(error);
+      // Not an error of this site, so not an error report.
+      console.info(error);
     } else {
-      reportError(error);
+      console.error(error);
     }
 
     engineError.value = unsupported

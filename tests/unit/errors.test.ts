@@ -5,7 +5,10 @@ import { ORIGIN, startErrorReports } from "../../src/errors";
 
 const VENDOR = "src/vendor/ooops";
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 it("sends nothing outside the live site", () => {
   for (const origin of [
@@ -22,8 +25,10 @@ it("sends nothing outside the live site", () => {
 it("sends an error of the live site to the one address that the page allows", async () => {
   const send = vi.fn(async (_url: string, _init: { body: string }) => new Response("{}"));
   vi.stubGlobal("fetch", send);
+  vi.spyOn(console, "error").mockImplementation(() => {});
   const client = startErrorReports(ORIGIN, "0123456")!;
-  client.captureException(new Error('Cannot read "Budi.jpg"', { cause: { file: "Budi.jpg" } }));
+  // The engine prints its errors, and so does Vue in production.
+  console.error(new Error('Cannot read "Budi.jpg"', { cause: { file: "Budi.jpg" } }));
   client.captureException({ name: "Budi.jpg" });
   await client.flush();
   client.close();
