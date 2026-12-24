@@ -1,4 +1,5 @@
-export declare const SDK_NAME = "ooops-js/0.4.0";
+export { STALE_FILES } from "./noise.js";
+export declare const SDK_NAME = "ooops-js/0.7.0";
 export type Level = "error" | "warning" | "info";
 export type Options = {
     endpoint: string;
@@ -19,6 +20,10 @@ export type Options = {
     captureDisplay?: boolean;
     /** Remove quoted text, links, paths, email addresses, numbers and object fields from errors and steps. Default false. */
     redact?: boolean;
+    /** Send nothing for errors and messages with one of these texts, or that match one of these expressions. */
+    ignore?: (string | RegExp)[];
+    /** Also capture unhandled errors of browser extensions, and those that browsers report without any detail. Default false. */
+    captureNoise?: boolean;
 };
 export type CaptureOptions = {
     level?: Level;
@@ -35,8 +40,10 @@ export declare class Client {
     private readonly display;
     private readonly collect;
     private readonly redact;
+    private readonly ignore;
     private readonly buffer;
     private readonly session;
+    private readonly onPage;
     private readonly cleanups;
     private readonly timer;
     private blockedUntil;
@@ -47,6 +54,12 @@ export declare class Client {
     private addStep;
     captureException(error: unknown, opts?: CaptureOptions): void;
     captureMessage(message: string, level?: Level, opts?: CaptureOptions): void;
+    /**
+     * Reports that a scheduled job ended well. When the next report is late, Ooops! sends an email.
+     * `every` is the number of minutes between two runs. Never rejects.
+     */
+    checkIn(name: string, every: number): Promise<void>;
+    private post;
     /** Waits for a send in flight, then sends what is buffered. Never rejects. */
     flush(): Promise<void>;
     /** Page hide: one beacon of at most 60 KB, samples dropped first to fit. */
@@ -55,13 +68,17 @@ export declare class Client {
     private age;
     close(): void;
     private add;
+    private countVisit;
     private send;
     private split;
     private backOff;
     private restore;
 }
+/** Whether these options send nothing. Says so in the console when the environment is the reason. */
+export declare function isOff(options: Options): boolean;
 export declare function init(options: Options): Client | null;
 export declare function addBreadcrumb(message: string, category?: string): void;
 export declare function captureException(error: unknown, opts?: CaptureOptions): void;
 export declare function captureMessage(message: string, level?: Level, opts?: CaptureOptions): void;
+export declare function checkIn(name: string, every: number): Promise<void>;
 export declare function flush(): Promise<void>;
