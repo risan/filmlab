@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { useTemplateRef } from "vue";
+import AppIcon from "./kit/AppIcon.vue";
+import { AUTHOR_URL, isOnGitHub, SOURCE_URL } from "./links";
 
 const dialog = useTemplateRef<HTMLDialogElement>("dialog");
 const KEYS: [keys: string, does: string][] = [
@@ -11,9 +13,9 @@ const KEYS: [keys: string, does: string][] = [
   ["← →", "Photo before or after"],
   ["C", "Crop"],
   ["H", "Hide or show the controls"],
+  ["P", "Hide or show the film roll"],
   ["?", "This help"],
 ];
-const sourceUrl = import.meta.env.VITE_SOURCE_URL as string | undefined;
 
 defineExpose({ open: () => dialog.value!.showModal() });
 </script>
@@ -57,33 +59,47 @@ defineExpose({ open: () => dialog.value!.showModal() });
       for CineStill: 800T is built from Kodak Vision3 500T, the film it is made from. CineStill
       400D, Lomography 100, Superia 200 and Phoenix 200 are less exact than the others.
     </p>
-    <h3>Credits and licences</h3>
+    <h3>Who made it</h3>
     <p>
-      The model and much of the film data come from
-      <a
-        href="https://github.com/andreavolpato/spektrafilm"
-        target="_blank"
-        rel="noopener noreferrer"
-        >spektrafilm by Andrea Volpato</a
-      >
-      (code GPL-3.0, data CC BY-SA 4.0). More films come from
-      <a href="https://github.com/noahhaasis/negs" target="_blank" rel="noopener noreferrer"
-        >Negs by Noah Haasis</a
-      >
-      and
-      <a href="https://fotufilm.com" target="_blank" rel="noopener noreferrer"
-        >Fotufilm by MUAStudio Inc.</a
-      >
-      (data CC BY-SA 4.0). Changes: rewritten for the browser, a lab scan, five more films, new
-      grain and dye coupler values.
-      <a href="/film-data-license.txt" target="_blank">Who made which film</a>. Film Lab is free
-      software under GPL-3.0, and its film data is CC BY-SA 4.0. RAW decoding by LibRaw, HEIC
-      decoding by libheif. The sample photos are in the public domain (CC0).
-      <a href="/licenses.txt" target="_blank">All licences</a
-      ><template v-if="sourceUrl"
-        >, <a :href="sourceUrl" target="_blank" rel="noopener noreferrer">source code</a></template
-      >.
+      Film Lab is made by <a :href="AUTHOR_URL" target="_blank" rel="noopener">Risan</a>. It is free
+      software, and everybody can read and improve it.
     </p>
+    <a class="button source" :href="SOURCE_URL" target="_blank" rel="noopener">
+      <AppIcon v-if="isOnGitHub" name="github" />Source code
+    </a>
+    <h3>Credits and licences</h3>
+    <ul>
+      <li>
+        <b>Film model and much of the film data:</b>{{ " " }}
+        <a
+          href="https://github.com/andreavolpato/spektrafilm"
+          target="_blank"
+          rel="noopener noreferrer"
+          >spektrafilm by Andrea Volpato</a
+        >
+        (code GPL-3.0, data CC BY-SA 4.0)
+      </li>
+      <li>
+        <b>More films:</b>{{ " " }}
+        <a href="https://github.com/noahhaasis/negs" target="_blank" rel="noopener noreferrer"
+          >Negs by Noah Haasis</a
+        >
+        and
+        <a href="https://fotufilm.com" target="_blank" rel="noopener noreferrer"
+          >Fotufilm by MUAStudio Inc.</a
+        >
+        (data CC BY-SA 4.0).
+        <a href="/film-data-license.txt" target="_blank">Who made which film</a>
+      </li>
+      <li>
+        <b>Changed here:</b> rewritten for the browser, a lab scan, five more films, new grain and
+        dye coupler values
+      </li>
+      <li><b>Film Lab itself:</b> code GPL-3.0, film data CC BY-SA 4.0</li>
+      <li><b>File formats:</b> RAW by LibRaw, HEIC by libheif</li>
+      <li><b>Sample photos:</b> public domain (CC0)</li>
+      <li><a href="/licenses.txt" target="_blank">All licences</a></li>
+    </ul>
     <p class="small">
       Film names are trademarks of their owners and only say which film is simulated. Film Lab is
       not connected to any film maker.
@@ -97,11 +113,30 @@ dialog {
   width: min(560px, calc(100vw - 2 * var(--space-4)));
 }
 
-ol {
+ol,
+ul {
   display: grid;
   gap: var(--space-1);
   margin: var(--space-3) 0;
   padding-left: var(--space-5);
+}
+
+ul {
+  margin: 0;
+}
+
+li::marker {
+  color: var(--muted);
+}
+
+b {
+  font: var(--type-label);
+}
+
+.source {
+  margin-top: var(--space-3);
+  color: inherit;
+  text-decoration: none;
 }
 
 h3 {

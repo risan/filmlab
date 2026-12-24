@@ -1,13 +1,16 @@
-<!-- The letter F, made of a strip of film with two exposed frames. public/icon.svg has the same shapes. -->
+<!-- A film cartridge with the start of its film. public/icon.svg has the same shapes. -->
 <template>
   <svg class="logo" viewBox="0 0 24 24" aria-hidden="true">
     <path
-      class="strip"
-      fill-rule="evenodd"
-      d="M4.5 1h5A1.5 1.5 0 0 1 11 2.5v19A1.5 1.5 0 0 1 9.5 23h-5A1.5 1.5 0 0 1 3 21.5v-19A1.5 1.5 0 0 1 4.5 1ZM5.5 4v3h3V4ZM5.5 10.5v3h3v-3ZM5.5 17v3h3v-3Z"
+      class="body"
+      d="M4.5 1h4a1 1 0 0 1 1 1v1.5h.5A2 2 0 0 1 12 5.5V7H1V5.5a2 2 0 0 1 2-2h.5V2a1 1 0 0 1 1-1ZM1 17.5h11V21a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2Z"
     />
-    <path class="first" d="M12.5 1h7A1.5 1.5 0 0 1 21 2.5v5A1.5 1.5 0 0 1 19.5 9h-7Z" />
-    <path class="second" d="M12.5 10.5h3.5a1.5 1.5 0 0 1 1.5 1.5v3a1.5 1.5 0 0 1-1.5 1.5h-3.5Z" />
+    <path class="label" d="M1 8.5h11v7.5H1Z" />
+    <path
+      class="film"
+      fill-rule="evenodd"
+      d="M13.5 5.5H21.5a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-8ZM15.3 7.3v2.5h2.2V7.3ZM19.5 7.3v2.5h2.2V7.3ZM15.3 15.2v2.5h2.2v-2.5ZM19.5 15.2v2.5h2.2v-2.5Z"
+    />
   </svg>
 </template>
 
@@ -19,15 +22,15 @@
   height: var(--space-6);
 }
 
-.strip {
+.body {
   fill: currentColor;
 }
 
-.first {
-  fill: var(--brand);
+.label {
+  fill: var(--brand-light);
 }
 
-.second {
-  fill: var(--brand-light);
+.film {
+  fill: var(--brand);
 }
 </style>

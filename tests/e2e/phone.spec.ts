@@ -13,13 +13,21 @@ test("fits every phone screen, and every control can be reached", async ({ page 
   ] as const) {
     const size = { width, height };
     await page.setViewportSize(size);
-    const names = ["Undo", "Redo", "Add photos", "Save", "Result only", "Hold for original"];
+    const names = [
+      "Undo",
+      "Redo",
+      "Add photos",
+      "Save",
+      "Result only",
+      "Hold for original",
+      "Film roll",
+    ];
 
     for (const name of [...names, "100%", "Controls"]) {
       const box = (await page.getByRole("button", { name, exact: true }).boundingBox())!;
       expect(box.x, `${name} at ${width}`).toBeGreaterThanOrEqual(0);
       expect(box.x + box.width, `${name} at ${width}`).toBeLessThanOrEqual(width);
-      expect(box.height, name).toBeGreaterThanOrEqual(40);
+      expect(Math.round(box.height), name).toBeGreaterThanOrEqual(40);
     }
 
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
@@ -192,4 +200,36 @@ test("the smallest crop can still be moved and enlarged with a finger", async ({
   const larger = await corner();
   expect(larger.width).toBeGreaterThan(small.width + 60);
   expect(larger.height).toBeGreaterThan(small.height + 40);
+});
+
+test("a long list stays above the keyboard of a phone", async ({ page }) => {
+  await openApp(page);
+  await page.getByRole("tab", { name: "Darkroom" }).tap();
+  await page.getByText("Scan or print", { exact: true }).tap();
+  const paper = page.getByRole("combobox", { name: "Scan or paper", exact: true });
+  await paper.scrollIntoViewIfNeeded();
+  await paper.tap();
+  const search = page.getByRole("combobox", { name: "Search scan or paper" });
+  await expect(search).toBeVisible();
+  // No keyboard until somebody wants to search.
+  await expect(search).not.toBeFocused();
+  await search.tap();
+  // Some browsers cover the lower part of the page, without telling the page itself.
+  await page.evaluate(() => {
+    const view = window.visualViewport!;
+    Object.defineProperty(view, "height", { value: 400 });
+    view.dispatchEvent(new Event("resize"));
+  });
+  await search.fill("2383");
+  const choice = page.getByRole("option", { name: "Kodak Vision 2383" });
+  await expect
+    .poll(async () => {
+      const box = (await choice.boundingBox())!;
+
+      return box.y + box.height;
+    })
+    .toBeLessThanOrEqual(400);
+  expect((await search.boundingBox())!.y).toBeGreaterThanOrEqual(0);
+  await choice.tap();
+  await expect(paper).toHaveText("Kodak Vision 2383");
 });

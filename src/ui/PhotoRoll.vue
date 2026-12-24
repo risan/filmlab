@@ -7,76 +7,115 @@ import RollFrame from "./RollFrame.vue";
 
 const roll = useTemplateRef<HTMLElement>("roll");
 
-/** Keys and undo can open a photo that is outside of the visible part. */
-watch(activeId, async () => {
-  await nextTick();
-  roll.value?.querySelector(".active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
-});
+/** Keys and undo can open a photo that is outside of the visible part, also while the roll is hidden. */
+watch(
+  activeId,
+  async () => {
+    await nextTick();
+    roll.value?.querySelector(".active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  },
+  { immediate: true },
+);
 </script>
 
 <template>
   <nav ref="roll" class="roll" aria-label="Photos">
-    <ol>
-      <li
-        v-for="(photo, index) in photos"
-        :key="photo.id"
-        :class="{ active: photo.id === activeId }"
-      >
-        <button
-          type="button"
-          class="frame"
-          :aria-label="`Photo ${index + 1}, ${photo.file.name}`"
-          :aria-current="photo.id === activeId ? 'true' : undefined"
-          @click="activeId = photo.id"
+    <div class="strip">
+      <svg class="holes" aria-hidden="true">
+        <pattern id="holes" width="15" height="100%" patternUnits="userSpaceOnUse">
+          <rect x="4.5" y="4" width="6" height="8" rx="1.5" />
+        </pattern>
+        <pattern id="small-holes" width="10" height="100%" patternUnits="userSpaceOnUse">
+          <rect x="3" y="3" width="4" height="6" rx="1" />
+        </pattern>
+        <rect class="row" width="100%" height="100%" />
+      </svg>
+      <ol>
+        <li
+          v-for="(photo, index) in photos"
+          :key="photo.id"
+          :class="{ active: photo.id === activeId }"
         >
-          <RollFrame :photo="photo" />
-          <span v-if="photo.failed" class="failed">Not readable</span>
-        </button>
-        <span class="print" aria-hidden="true">
-          <b>{{ index + 1 }}</b><span>{{ filmCard(settingsOf(photo).film).name }}</span>
-        </span>
-        <button
-          type="button"
-          class="remove"
-          :aria-label="`Remove ${photo.file.name}`"
-          @click="removePhoto(photo.id)"
-        >
-          <AppIcon name="close" />
-        </button>
-      </li>
-    </ol>
+          <button
+            type="button"
+            class="frame"
+            :aria-label="`Photo ${index + 1}, ${photo.file.name}`"
+            :aria-current="photo.id === activeId ? 'true' : undefined"
+            @click="activeId = photo.id"
+          >
+            <RollFrame :photo="photo" />
+            <span v-if="photo.failed" class="failed">Not readable</span>
+          </button>
+          <span class="print" aria-hidden="true">
+            <b>{{ index + 1 }}</b><i></i><span>{{ filmCard(settingsOf(photo).film).name }}</span>
+          </span>
+          <button
+            type="button"
+            class="remove"
+            :aria-label="`Remove ${photo.file.name}`"
+            @click="removePhoto(photo.id)"
+          >
+            <AppIcon name="close" />
+          </button>
+        </li>
+      </ol>
+      <svg class="holes" aria-hidden="true">
+        <rect class="row" width="100%" height="100%" />
+      </svg>
+    </div>
   </nav>
 </template>
 
 <style scoped>
+/*
+ * A strip of 35mm film, three pixels for each millimetre, or two on a phone: 36 by 24 for the picture, and eight holes
+ * for each frame with its gap. Only the row with the names is added.
+ */
 .roll {
+  --frame-width: 108px;
+  --frame-height: 72px;
   overflow-x: auto;
   background: var(--strip);
   scrollbar-color: var(--track) var(--strip);
   scrollbar-width: thin;
 }
 
-ol {
-  display: flex;
-  gap: var(--space-2);
+.strip {
   width: max-content;
   min-width: 100%;
+}
+
+.holes {
+  display: block;
+  width: 100%;
+  height: var(--space-4);
+  fill: var(--strip-hole);
+}
+
+.row {
+  fill: url("#holes");
+}
+
+ol {
+  display: flex;
+  gap: var(--space-3);
   margin: 0;
-  padding: var(--space-4) var(--space-4) 0;
-  /* The holes along the edge of 35mm film. */
-  background: linear-gradient(90deg, var(--strip-hole) 8px, #0000 0) 4px 5px / 16px 6px repeat-x;
+  padding: 0 var(--space-3);
   list-style: none;
 }
 
 li {
   position: relative;
+  width: var(--frame-width);
 }
 
 .frame {
   display: block;
   position: relative;
-  height: 64px;
+  width: 100%;
+  height: var(--frame-height);
   border-radius: var(--space-half);
+  background: var(--strip-edge);
 }
 
 .active .frame {
@@ -96,13 +135,22 @@ li {
 /* The numbers and names that makers expose on the edge of a film. */
 .print {
   display: flex;
+  align-items: center;
   gap: var(--space-1);
-  padding: var(--space-1) 0;
-  contain: inline-size;
+  padding-top: var(--space-1);
   color: var(--brand-light);
   font: var(--type-micro);
   font-stretch: 80%;
+  text-transform: uppercase;
   white-space: nowrap;
+}
+
+/* The small arrow next to each number. */
+.print i {
+  flex: none;
+  border: 3px solid #0000;
+  border-right: 0;
+  border-left: 5px solid var(--brand-light);
 }
 
 .print span {
@@ -132,8 +180,22 @@ li.active .remove,
 }
 
 @media (max-width: 899px) {
-  .frame {
-    height: 48px;
+  .roll {
+    --frame-width: 72px;
+    --frame-height: 48px;
+  }
+
+  .holes {
+    height: var(--space-3);
+  }
+
+  .row {
+    fill: url("#small-holes");
+  }
+
+  ol {
+    padding: 0 var(--space-2);
+    gap: var(--space-2);
   }
 }
 </style>

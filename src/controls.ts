@@ -1,3 +1,4 @@
+import type { IconName } from "./ui/kit/icons";
 import { MIX_HUES } from "./engine/edit";
 import { unusedControls } from "./engine/film-model";
 import {
@@ -24,6 +25,7 @@ export interface Control {
 
 export interface ControlGroup {
   title: string;
+  icon: IconName;
   about?: string;
   controls: Control[];
   /** Something else than sliders: a choice of papers, tone curves, or colours to pick from the photo. */
@@ -60,6 +62,7 @@ const RAINBOW = Array.from({ length: 13 }, (_, i) => color(i * 30)).join(", ");
 export const EDIT: ControlGroup[] = [
   {
     title: "Light",
+    icon: "light",
     open: true,
     controls: [
       { key: "brightness", label: "Brightness" },
@@ -72,6 +75,7 @@ export const EDIT: ControlGroup[] = [
   },
   {
     title: "Colour",
+    icon: "color",
     open: true,
     controls: [
       { key: "warmth", label: "Warmth", colors: "var(--track-warmth)" },
@@ -87,12 +91,14 @@ export const EDIT: ControlGroup[] = [
   },
   {
     title: "Curves",
+    icon: "curves",
     about: "Left is dark, right is bright. Pull the line up to make those tones lighter.",
     tool: "curves",
     controls: [],
   },
   {
     title: "Colour mixer",
+    icon: "mixer",
     about: "Changes one colour and leaves the others alone.",
     tool: "mixer",
     parts: MIX_COLORS.map((name) => ({ name, color: color(MIX_HUES[name]) })),
@@ -123,6 +129,7 @@ export const EDIT: ControlGroup[] = [
   },
   {
     title: "Colour grading",
+    icon: "grading",
     about: "Gives dark, middle and bright tones a tint of their own. Choose an amount, then a hue.",
     parts: [
       { name: "Shadows", color: "var(--tone-shadows)" },
@@ -144,6 +151,7 @@ export const EDIT: ControlGroup[] = [
   },
   {
     title: "Effects",
+    icon: "effects",
     controls: [
       {
         key: "clarity",
@@ -159,6 +167,7 @@ export const EDIT: ControlGroup[] = [
 export const DARKROOM: ControlGroup[] = [
   {
     title: "Light of the scene",
+    icon: "scene",
     about: "Turns the finished phone photo back into the light that the film would have seen.",
     controls: [
       {
@@ -177,6 +186,7 @@ export const DARKROOM: ControlGroup[] = [
   },
   {
     title: "Exposure and development",
+    icon: "exposure",
     about: "How much light the film gets, and how long it is developed.",
     controls: [
       {
@@ -198,6 +208,7 @@ export const DARKROOM: ControlGroup[] = [
   },
   {
     title: "Dye couplers",
+    icon: "couplers",
     about:
       "Developed areas hold back their neighbours. This gives film its clean colours and crisp edges.",
     controls: [
@@ -207,6 +218,7 @@ export const DARKROOM: ControlGroup[] = [
   },
   {
     title: "Scan or print",
+    icon: "print",
     about: "A lab scans the negative, or prints it on photo paper with an enlarger.",
     tool: "paper",
     controls: [
@@ -224,6 +236,7 @@ export const DARKROOM: ControlGroup[] = [
   },
   {
     title: "Grain",
+    icon: "grain",
     about: "The amount comes from each film's data sheet. Set it under Film.",
     controls: [
       { key: "grainSize", label: "Size", unit: "%" },
@@ -237,6 +250,7 @@ export const DARKROOM: ControlGroup[] = [
   },
   {
     title: "Halation and sharpness",
+    icon: "halation",
     about:
       "Bright light bounces off the back of the film and returns as a glow, red on colour film.",
     controls: [
@@ -257,6 +271,7 @@ export const DARKROOM: ControlGroup[] = [
   },
   {
     title: "Levels",
+    icon: "levels",
     about: "How the finished picture is turned into a file.",
     controls: [
       {

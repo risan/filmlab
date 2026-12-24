@@ -71,6 +71,16 @@ function licenses(sourceUrl: string | undefined): Plugin {
   };
 }
 
+const OWN_SOURCE = "https://github.com/risan/filmlab";
+
+/** The text for search engines links to the source code as well. A changed copy has to link to its own. */
+export function sourceLink(sourceUrl = OWN_SOURCE): Plugin {
+  return {
+    name: "source-link",
+    transformIndexHtml: (html) => html.replaceAll(OWN_SOURCE, sourceUrl),
+  };
+}
+
 export default defineConfig(({ mode }) => {
   const sourceUrl = loadEnv(mode, ".", "VITE_").VITE_SOURCE_URL;
 
@@ -81,7 +91,7 @@ export default defineConfig(({ mode }) => {
   }
 
   return {
-    plugins: [vue(), onlyListedPackages(), licenses(sourceUrl)],
+    plugins: [vue(), sourceLink(sourceUrl), onlyListedPackages(), licenses(sourceUrl)],
     build: { target: "es2023", chunkSizeWarningLimit: 2200 },
     worker: { format: "es", plugins: () => [onlyListedPackages()] },
     // Used only inside workers, where the development server finds them late and reloads the page.

@@ -1,3 +1,4 @@
+import { sourceLink } from "../../vite.config";
 import { readFileSync } from "node:fs";
 import { crc32 } from "node:zlib";
 import { describe, expect, it } from "vitest";
@@ -280,4 +281,14 @@ describe("ZIP files", () => {
 
     expect(entry).toBe(end);
   });
+});
+
+it("a changed copy links to its own source code, also without the app", () => {
+  const html = readFileSync("index.html", "utf8");
+  const change = sourceLink("https://example.com/fork").transformIndexHtml as (
+    html: string,
+  ) => string;
+  expect(html).toContain("https://github.com/risan/filmlab");
+  expect(change(html)).toContain('href="https://example.com/fork"');
+  expect(change(html)).not.toContain("github.com/risan");
 });

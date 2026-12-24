@@ -1,4 +1,6 @@
-import { FILMS } from "./engine/stocks";
+import { papersFor, usualPaper } from "./engine/film-model";
+import { AUTO_PAPER } from "./engine/settings";
+import { FILMS, LAB_SCAN } from "./engine/stocks";
 import type { FilmInfo } from "./engine/types";
 
 export const FILM_GROUPS = [
@@ -168,4 +170,35 @@ export function filmsByMaker(group: FilmGroup): { maker?: Maker; films: FilmCard
     maker,
     films: films.filter((card) => card.maker === maker),
   })).filter((section) => section.films.length > 0);
+}
+
+/** The sizes of film, from small to large. */
+export const FORMAT_CHOICES = [
+  { value: "super16", name: "Super 16", detail: "12.5 mm wide", group: "Cinema" },
+  { value: "half", name: "Half frame", detail: "24 mm wide", group: "35mm film" },
+  { value: "35mm", name: "35mm", detail: "36 mm wide, as in most cameras", group: "35mm film" },
+  { value: "645", name: "6×4.5", detail: "56 mm wide", group: "Medium format (120)" },
+  { value: "67", name: "6×7", detail: "70 mm wide", group: "Medium format (120)" },
+  { value: "4x5", name: "4×5", detail: "120 mm wide, the finest detail", group: "Sheet film" },
+];
+
+/** The ways to make a picture from this film: scanned, or printed on a paper that fits it. */
+export function outputChoices(film: FilmInfo) {
+  const usual = usualPaper(film);
+  const papers = papersFor(film).map(({ id, name, light }) => ({
+    value: id,
+    name: name.replace("Kodak Professional ", "Kodak "),
+    // Cinema prints are made for the warm light of a projector.
+    group: light === "K75P" ? "Cinema print film" : "Photo paper",
+    maker: MAKERS.find((maker) => name.startsWith(maker))!,
+  }));
+  const scan = { value: LAB_SCAN, name: "Lab scan", detail: "As photo labs do it today" };
+  const usualName = [scan, ...papers].find(({ value }) => value === usual)!.name;
+
+  return [
+    { value: AUTO_PAPER, name: "Usual for this film", detail: usualName },
+    { ...scan, group: "Scan" },
+    // Neighbours share a heading.
+    ...papers.toSorted((a, b) => b.group.localeCompare(a.group)),
+  ];
 }
