@@ -55,6 +55,63 @@ function fromJpeg(view: DataView): DataView | undefined {
   return undefined;
 }
 
+/** In PNG, with a checksum of 4 bytes behind each chunk. */
+function fromPng(view: DataView): DataView | undefined {
+  let offset = 8;
+
+  while (offset + 8 <= view.byteLength) {
+    const length = view.getUint32(offset);
+
+    if (text(view, offset + 4, 4) === "eXIf") {
+      return new DataView(view.buffer, view.byteOffset + offset + 8, length);
+    }
+
+    offset += 12 + length;
+  }
+
+  return undefined;
+}
+
+/** In WebP, where chunks have an even length. */
+function fromWebp(view: DataView): DataView | undefined {
+  let offset = 12;
+
+  while (offset + 8 <= view.byteLength) {
+    const length = view.getUint32(offset + 4, true);
+
+    if (text(view, offset, 4) === "EXIF") {
+      return new DataView(view.buffer, view.byteOffset + offset + 8, length);
+    }
+
+    offset += 8 + length + (length % 2);
+  }
+
+  return undefined;
+}
+
+/** Some apps write the header that only JPEG needs into other files too. */
+function withoutHeader(block: DataView): DataView {
+  return text(block, 0, 6) === "Exif\0\0"
+    ? new DataView(block.buffer, block.byteOffset + 6, block.byteLength - 6)
+    : block;
+}
+
+function findBlock(view: DataView): DataView | undefined {
+  if (view.getUint16(0) === 0xffd8) {
+    return fromJpeg(view);
+  }
+
+  if (text(view, 0, 4) === "\x89PNG") {
+    return fromPng(view);
+  }
+
+  if (text(view, 0, 4) === "RIFF" && text(view, 8, 4) === "WEBP") {
+    return fromWebp(view);
+  }
+
+  return text(view, 4, 4) === "ftyp" ? heifExif(view) : view;
+}
+
 function readDirectory(view: DataView, start: number, little: boolean): Entry[] {
   const count = view.getUint16(start, little);
 
@@ -113,19 +170,14 @@ function readTiff(view: DataView): CameraInfo | undefined {
   return info.image.length + info.photo.length + info.place.length > 0 ? info : undefined;
 }
 
-/** Reads JPEG, HEIC and the many RAW formats that are built like TIFF. */
+/** Reads JPEG, HEIC, AVIF, PNG, WebP and the many RAW formats that are built like TIFF. */
 export function readExif(file: ArrayBuffer): CameraInfo | undefined {
   const view = new DataView(file);
 
   try {
-    const block =
-      view.getUint16(0) === 0xffd8
-        ? fromJpeg(view)
-        : text(view, 4, 4) === "ftyp"
-          ? heifExif(view)
-          : view;
+    const block = findBlock(view);
 
-    return block && readTiff(block);
+    return block && readTiff(withoutHeader(block));
   } catch (error) {
     if (error instanceof RangeError) {
       return undefined;

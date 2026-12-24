@@ -98,6 +98,64 @@ describe("camera information", () => {
     expect(text).not.toContain("makernote");
   });
 
+  /** The camera information of a photo, as it is inside a PNG or WebP file. */
+  const block = () => {
+    const photo = Buffer.from(readFixture("rotated.jpg"));
+    const start = photo.indexOf("Exif\0\0") + 6;
+
+    return photo.subarray(start, start + photo.readUInt16BE(start - 8) - 8);
+  };
+  const fileOf = (...parts: (Buffer | string)[]) => {
+    const file = Buffer.concat(
+      parts.map((part) => (typeof part === "string" ? Buffer.from(part, "latin1") : part)),
+    );
+
+    return new Uint8Array(file).buffer;
+  };
+  const number = (value: number, little = false) => {
+    const bytes = Buffer.alloc(4);
+
+    return little ? (bytes.writeUInt32LE(value), bytes) : (bytes.writeUInt32BE(value), bytes);
+  };
+  const png = (...chunks: [string, Buffer][]) =>
+    fileOf(
+      "\x89PNG\r\n\x1a\n",
+      ...chunks.flatMap(([type, data]) => [
+        number(data.length),
+        type,
+        data,
+        number(crc32(Buffer.concat([Buffer.from(type), data]))),
+      ]),
+    );
+  const webp = (...chunks: [string, Buffer][]) => {
+    const body = chunks.flatMap(([type, data]) => [
+      type,
+      number(data.length, true),
+      data,
+      Buffer.alloc(data.length % 2),
+    ]);
+
+    return fileOf("RIFF", number(0, true), "WEBP", ...body);
+  };
+  const header = Buffer.from("Exif\0\0");
+  const odd = Buffer.alloc(13);
+
+  it.each([
+    ["PNG", () => png(["IHDR", odd], ["IDAT", odd], ["eXIf", block()], ["IEND", Buffer.alloc(0)])],
+    ["PNG with a header", () => png(["IHDR", odd], ["eXIf", Buffer.concat([header, block()])])],
+    ["WebP", () => webp(["VP8X", odd], ["VP8 ", odd], ["EXIF", block()])],
+    ["WebP with a header", () => webp(["EXIF", Buffer.concat([header, block()])])],
+  ])("is found in %s", (_, make) => {
+    const file = make();
+    const expected = readExif(readFixture("rotated.jpg"));
+    expect(expected).toBeDefined();
+    expect(readExif(file)).toEqual(expected);
+
+    for (let length = 0; length < file.byteLength; length++) {
+      expect(() => readExif(file.slice(0, length))).not.toThrow();
+    }
+  });
+
   it("is never taken from another picture in the same file", () => {
     expect(Buffer.from(readFixture("neighbour.heic")).toString("latin1")).toContain("Test Phone");
     expect(readExif(readFixture("neighbour.heic"))).toBeUndefined();
