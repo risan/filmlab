@@ -1,14 +1,13 @@
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Plugin } from "vite";
-import { DEFAULTS } from "../src/engine/settings";
+import { runnerImport, type Plugin } from "vite";
 
 /** What the app cannot open without, next to the page itself. The rest is stored later. */
-const SHELL = [
+const shellWith = (film: string) => [
   /^\/assets\/(index|tables\.worker)-/,
   /^\/assets\/archivo-latin-wdth-/,
-  new RegExp(`^/stocks/\\w+/(core|${DEFAULTS.film})\\.bin$`),
+  new RegExp(`^/stocks/\\w+/(core|${film})\\.bin$`),
   /^\/(manifest\.webmanifest|icon\.svg|icon-192\.png)$/,
 ];
 const REST = [/^\/(assets|stocks|samples)\//];
@@ -25,12 +24,15 @@ export function offline(): Plugin {
     configResolved(config) {
       directory = config.build.outDir;
     },
-    writeBundle() {
+    async writeBundle() {
+      const { module } = await runnerImport<typeof import("../src/engine/settings")>(
+        "./src/engine/settings.ts",
+      );
       const files = readdirSync(directory, { recursive: true, withFileTypes: true })
         .filter((entry) => entry.isFile() && !entry.name.endsWith(".map"))
         .map((entry) => join(entry.parentPath, entry.name).slice(directory.length))
         .toSorted();
-      const shell = files.filter(isIn(SHELL));
+      const shell = files.filter(isIn(shellWith(module.DEFAULTS.film)));
       const rest = files.filter((path) => isIn(REST)(path) && !shell.includes(path));
 
       if (shell.length < 9) {

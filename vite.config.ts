@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import vue from "@vitejs/plugin-vue";
 import { loadEnv, type Plugin } from "vite";
 import { defineConfig } from "vitest/config";
-import { offline } from "./build/offline";
+import { offline } from "./build/offline.ts";
 import { buildRelease, publishMaps } from "./src/vendor/ooops/upload-maps.mjs";
 
 type Part = [name: string, folder: string, files: string[], inside?: string[]];
