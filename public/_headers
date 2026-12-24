@@ -24,3 +24,6 @@
 
 /samples/*
   Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+
+/pictures/*
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800

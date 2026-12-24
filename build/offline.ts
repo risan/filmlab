@@ -13,7 +13,8 @@ const LOOKS = [
   /^\/assets\/archivo-latin-wdth-/,
   /^\/(manifest\.webmanifest|icon\.svg|icon-192\.png)$/,
 ];
-const REST = [/^\/(assets|stocks|samples)\//];
+/** The pages about the films only open with internet. */
+const REST = [/^\/(assets\/(?!film-pages-)|stocks\/|samples\/)/];
 
 const isIn = (list: RegExp[]) => (path: string) => list.some((pattern) => pattern.test(path));
 

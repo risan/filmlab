@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import vue from "@vitejs/plugin-vue";
 import { loadEnv, type Plugin } from "vite";
 import { defineConfig } from "vitest/config";
+import { filmPages } from "./build/film-pages.ts";
 import { offline } from "./build/offline.ts";
 import { buildRelease, publishMaps } from "./src/vendor/ooops/upload-maps.mjs";
 
@@ -84,11 +85,13 @@ export function licenses(sourceUrl: string | undefined, without: string[] = []):
 
 const OWN_SOURCE = "https://github.com/risan/filmlab";
 
+const ownSource = (html: string, sourceUrl = OWN_SOURCE) => html.replaceAll(OWN_SOURCE, sourceUrl);
+
 /** The text for search engines links to the source code as well. A changed copy has to link to its own. */
-export function sourceLink(sourceUrl = OWN_SOURCE): Plugin {
+export function sourceLink(sourceUrl?: string): Plugin {
   return {
     name: "source-link",
-    transformIndexHtml: (html) => html.replaceAll(OWN_SOURCE, sourceUrl),
+    transformIndexHtml: (html) => ownSource(html, sourceUrl),
   };
 }
 
@@ -121,6 +124,7 @@ export default defineConfig(({ mode }) => {
       sourceLink(sourceUrl),
       onlyListedPackages(),
       licenses(sourceUrl),
+      filmPages((html) => ownSource(html, sourceUrl)),
       offline(),
       sourceMaps(),
     ],

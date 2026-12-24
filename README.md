@@ -54,7 +54,8 @@ the page shows that link. The build also writes `licenses.txt` with the licences
 [Pagepulse](https://github.com/risan/pagepulse), the site owner's own analytics at `stats.risanb.com`, counts the
 visits of `filmlab.risanb.com` without cookies. It gets the page address, the page before it, campaign tags such as
 `utm_source`, the time on the page, how far they scrolled, and clicks on links to other sites. It never gets a photo. A
-copy of the site on another address sends nothing. `src/visits.ts` starts it, and `public/missing.js` on the 404 page.
+copy of the site on another address sends nothing. `src/visits.ts` starts it, `public/visits.js` on the film pages, and
+`public/missing.js` on the 404 page.
 
 ## Error reports
 
@@ -89,7 +90,7 @@ screens. `tests/unit/design.test.ts` checks that components use nothing else and
 the logo and the badges of film makers and apps are drawn for Film Lab and live in `src/ui/kit/`.
 
 It is plain CSS without Tailwind, because each component already keeps its own few styles next to its markup. There is
-no Astro either: this is one page, and `index.html` holds the text that search engines need.
+no Astro either: the app is one page, and `index.html` holds the text that search engines need.
 
 ## What is kept in the browser
 
@@ -106,6 +107,12 @@ A service worker, `public/sw.js`, stores what the app needs. The first visit sto
 that somebody looks at. The second visit, or the installed app, stores the rest: about 6 MB, unless the browser is set to
 save data. `build/offline.ts` writes the names of all files into the page, so the worker is the same for every version.
 With internet, the page always comes from the server, so a new version is there at once.
+
+## A page about each film
+
+`build/film-pages.ts` writes plain HTML pages without JavaScript from `src/film-pages`: `/films/` with all films, and one
+page per film with pictures, facts and its curves. It also writes the sitemap. The pictures are in `public/pictures`. Make
+them again when the engine or the film data changes: `node tools/film-pictures.mjs`.
 
 ## How it works
 

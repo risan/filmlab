@@ -23,6 +23,9 @@
   --type-label: 550 0.875rem/1.25rem var(--font);
   --type-title: 650 1rem/1.5rem var(--font);
   --type-heading: 700 1.25rem/1.75rem var(--font);
+  /* For pages that are read, and not worked with. */
+  --type-display: 700 1.75rem/2.25rem var(--font);
+  --type-reading: 400 1rem/1.5rem var(--font);
   --type-field: var(--type-body);
 
   /* Heights of things to press. */

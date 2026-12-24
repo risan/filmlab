@@ -1,0 +1,206 @@
+@import "@fontsource-variable/archivo/wdth.css";
+@import "../ui/style.css";
+
+/* The app fills the window and never scrolls. These pages do. */
+:root {
+  height: auto;
+  background: var(--panel);
+}
+
+body {
+  max-width: 1024px;
+  height: auto;
+  margin: 0 auto;
+  padding: 0 var(--space-4) var(--space-8);
+  font: var(--type-reading);
+}
+
+header,
+.home,
+.try {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+header {
+  justify-content: space-between;
+  padding: var(--space-3) 0;
+}
+
+header a {
+  display: flex;
+  align-items: center;
+  min-height: var(--control);
+}
+
+.home {
+  color: inherit;
+  font: var(--type-title);
+  text-decoration: none;
+}
+
+main,
+section {
+  display: grid;
+  gap: var(--space-4);
+}
+
+section {
+  margin-top: var(--space-8);
+}
+
+h1 {
+  font: var(--type-display);
+  font-stretch: 112%;
+}
+
+.about,
+.try,
+footer,
+figcaption,
+.films p {
+  color: var(--muted);
+}
+
+.try {
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+}
+
+.try .button {
+  padding: 0 var(--space-5);
+  text-decoration: none;
+}
+
+img {
+  display: block;
+}
+
+figure {
+  margin: 0;
+}
+
+.pair {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: var(--space-2);
+}
+
+.pair img,
+.films img {
+  width: 100%;
+  height: auto;
+  border-radius: var(--radius-small);
+}
+
+figcaption {
+  margin-top: var(--space-1);
+  font: var(--type-body);
+}
+
+dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: var(--space-4);
+  margin: 0;
+}
+
+dt {
+  color: var(--muted);
+  font: var(--type-body);
+}
+
+dd {
+  margin: 0;
+  font-weight: 550;
+}
+
+.charts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: var(--space-6);
+}
+
+.charts figure {
+  display: flex;
+  flex-direction: column;
+}
+
+.charts p,
+.key {
+  color: var(--muted);
+  font: var(--type-body);
+}
+
+.key {
+  display: flex;
+  gap: var(--space-3);
+  margin-top: auto;
+  padding: var(--space-2) 0;
+}
+
+.key i {
+  display: inline-block;
+  width: 12px;
+  height: 2px;
+  margin-right: var(--space-1);
+  vertical-align: middle;
+}
+
+svg {
+  display: block;
+  width: 100%;
+}
+
+svg line {
+  stroke: var(--line);
+}
+
+svg text {
+  fill: var(--muted);
+  font: var(--type-micro);
+  font-weight: 400;
+}
+
+svg path {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 2;
+}
+
+.films {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(152px, 1fr));
+  gap: var(--space-5) var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.films a {
+  display: grid;
+  gap: var(--space-2);
+  color: inherit;
+  font: var(--type-label);
+  text-decoration: none;
+}
+
+.films a:hover span {
+  text-decoration: underline;
+}
+
+.films p {
+  margin-top: var(--space-half);
+  font: var(--type-body);
+}
+
+footer {
+  display: grid;
+  gap: var(--space-2);
+  margin-top: var(--space-8);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--line);
+  font: var(--type-body);
+}

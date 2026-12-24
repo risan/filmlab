@@ -1,12 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, useId } from "vue";
-
-export interface Series {
-  name: string;
-  color: string;
-  /** One value per x position. Missing values break the line. */
-  values: (number | null)[];
-}
+import { BOTTOM, HEIGHT, LEFT, plot, RIGHT, TOP, WIDTH, type Series } from "../chart";
 
 const {
   title,
@@ -28,53 +22,11 @@ const {
   digits?: number;
 }>();
 
-const WIDTH = 320;
-const HEIGHT = 168;
-const LEFT = 30;
-const RIGHT = 306;
-const TOP = 12;
-const BOTTOM = 134;
 const TABLE_ROWS = 12;
 
 const id = useId();
 const picked = ref<number>();
-const bounds = computed(() => {
-  const all = series.flatMap((line) => line.values.filter((value) => value !== null));
-  const step = Math.max(...all) - Math.min(0, ...all) > 2 ? 1 : 0.5;
-
-  return {
-    min: Math.min(0, Math.floor(Math.min(...all) / step) * step),
-    max: Math.ceil(Math.max(...all) / step) * step,
-    step,
-  };
-});
-const yTicks = computed(() => {
-  const { min, max, step } = bounds.value;
-
-  return Array.from({ length: Math.round((max - min) / step) + 1 }, (_, i) => min + i * step);
-});
-const px = (value: number) => LEFT + ((value - x[0]!) / (x.at(-1)! - x[0]!)) * (RIGHT - LEFT);
-const py = (value: number) =>
-  BOTTOM - ((value - bounds.value.min) / (bounds.value.max - bounds.value.min)) * (BOTTOM - TOP);
-const paths = computed(() =>
-  series.map((line) => {
-    let path = "";
-    let drawing = false;
-
-    line.values.forEach((value, i) => {
-      if (value === null) {
-        drawing = false;
-
-        return;
-      }
-
-      path += `${drawing ? "L" : "M"}${px(x[i]!).toFixed(1)} ${py(value).toFixed(1)}`;
-      drawing = true;
-    });
-
-    return path;
-  }),
-);
+const drawing = computed(() => plot(x, series));
 const rows = computed(() =>
   Array.from({ length: TABLE_ROWS }, (_, i) => Math.round((i / (TABLE_ROWS - 1)) * (x.length - 1))),
 );
@@ -124,14 +76,14 @@ function step(by: number): void {
       @keydown.right.prevent="step(4)"
     >
       <g class="grid">
-        <g v-for="tick in yTicks" :key="tick">
-          <line :x1="LEFT" :x2="RIGHT" :y1="py(tick)" :y2="py(tick)" />
-          <text :x="LEFT - 5" :y="py(tick) + 3.5" text-anchor="end">{{ tick }}</text>
+        <g v-for="tick in drawing.yTicks" :key="tick">
+          <line :x1="LEFT" :x2="RIGHT" :y1="drawing.py(tick)" :y2="drawing.py(tick)" />
+          <text :x="LEFT - 5" :y="drawing.py(tick) + 3.5" text-anchor="end">{{ tick }}</text>
         </g>
         <text
           v-for="tick in xTicks"
           :key="tick"
-          :x="px(tick)"
+          :x="drawing.px(tick)"
           :y="BOTTOM + 14"
           text-anchor="middle"
         >
@@ -141,19 +93,25 @@ function step(by: number): void {
         <text :x="LEFT" :y="TOP - 4">{{ yLabel }}</text>
       </g>
       <path
-        v-for="(path, i) in paths"
+        v-for="(path, i) in drawing.paths"
         :key="series[i]!.name"
         :d="path"
         :stroke="series[i]!.color"
         class="line"
       />
       <g v-if="picked !== undefined">
-        <line class="cross" :x1="px(x[picked]!)" :x2="px(x[picked]!)" :y1="TOP" :y2="BOTTOM" />
+        <line
+          class="cross"
+          :x1="drawing.px(x[picked]!)"
+          :x2="drawing.px(x[picked]!)"
+          :y1="TOP"
+          :y2="BOTTOM"
+        />
         <template v-for="line in series" :key="line.name">
           <circle
             v-if="line.values[picked] !== null"
-            :cx="px(x[picked]!)"
-            :cy="py(line.values[picked]!)"
+            :cx="drawing.px(x[picked]!)"
+            :cy="drawing.py(line.values[picked]!)"
             r="4"
             :fill="line.color"
             class="dot"
