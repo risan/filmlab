@@ -1497,9 +1497,9 @@ test("colours are the same in browsers without wide colours", async ({ page, bro
   expect(wide || browserName === "webkit").toBe(true);
 
   for (const { name, usual, basic } of looks) {
-    // Brighter lamps start at almost full brightness, so rounding on the way to the graphics card counts more. Firefox
-    // converts colours less exactly.
-    const limit = name === "lamps" || browserName === "firefox" ? 9 : 4;
+    // Firefox reads pure blue as 244 in P3, and the others as 245. Brighter lamps start there, so one step counts a lot.
+    const [strict, loose] = browserName === "firefox" ? [9, 25] : [4, 9];
+    const limit = name === "lamps" ? loose : strict;
     usual.forEach((color, i) => {
       expect(distance(color, basic[i]!), `${name}, colour ${i}`).toBeLessThan(limit);
     });
