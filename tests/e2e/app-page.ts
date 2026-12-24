@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 
 /** The headers that Cloudflare will send, because the preview server ignores public/_headers. */
 export const securityHeaders = Object.fromEntries(
@@ -78,6 +78,29 @@ export async function colorAt(page: Page, x: number, y: number): Promise<[number
 
 export const difference = (a: readonly number[], b: readonly number[]) =>
   Math.max(...a.map((value, k) => Math.abs(value - b[k]!)));
+
+/** The window with this many films, once every picture is there in its final size. */
+export async function comparison(page: Page, films: number): Promise<Locator> {
+  const dialog = page.getByRole("dialog", { name: "Compare films" });
+  const pictures = dialog.getByRole("img", { name: /^Your photo on/ });
+  await expect(pictures).toHaveCount(films);
+  await expect(dialog.locator("canvas[aria-busy=true]")).toHaveCount(0);
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+  const sizes = await pictures.evaluateAll((list) =>
+    (list as HTMLCanvasElement[]).map((canvas) => {
+      const { width, height } = canvas.getBoundingClientRect();
+      const density = Math.min(2, window.devicePixelRatio);
+
+      return Math.max(
+        Math.abs(canvas.width - width * density),
+        Math.abs(canvas.height - height * density),
+      );
+    }),
+  );
+  expect(Math.max(...sizes)).toBeLessThanOrEqual(1);
+
+  return dialog;
+}
 
 /** Chooses from a list, such as "Film format". */
 export async function choose(page: Page, list: string, name: string): Promise<void> {

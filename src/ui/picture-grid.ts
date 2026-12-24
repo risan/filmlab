@@ -33,10 +33,12 @@ export function pictureGrid(
     const scale = Math.max(0, Math.min(roomX / shape.width, roomY / shape.height));
 
     if (columns === 1 || shape.width * scale > best.width) {
+      // A narrow crop can be thinner than a pixel, but it must not disappear.
+      const least = scale > 0 ? 1 : 0;
       best = {
         columns,
-        width: Math.floor(shape.width * scale),
-        height: Math.floor(shape.height * scale),
+        width: Math.max(least, Math.floor(shape.width * scale)),
+        height: Math.max(least, Math.floor(shape.height * scale)),
       };
     }
   }

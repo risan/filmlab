@@ -71,8 +71,11 @@ interface OpenPhoto {
   photo: Photo;
   decoded: Omit<DecodedPhoto, "overview">;
   overview: PhotoTexture;
-  /** `scale` is the size of the texture compared with the same part of the photo. */
-  detail?: { part: PhotoTexture; key: string; scale: number };
+  /**
+   * `scale` is the size of the texture compared with the same part of the photo. Only with `smaller` can it be drawn
+   * much smaller than that.
+   */
+  detail?: { part: PhotoTexture; key: string; scale: number; smaller: boolean };
 }
 
 /** The photo in full size, for looking at details. It has no pixels while it is being decoded. */
@@ -704,11 +707,17 @@ export class Engine {
     }
 
     try {
+      const smaller = isMuchSmaller(ratio * scale);
       const part = this.renderer.uploadPhoto((context) =>
-        photoPart(context, pixels, area, ratio * scale > 1.33, scale),
+        photoPart(context, pixels, area, smaller, scale),
       );
       this.renderer.releasePhoto(open.detail?.part);
-      open.detail = { part, scale, key: `${part.left},${part.top},${part.width},${scale}` };
+      open.detail = {
+        part,
+        scale,
+        smaller,
+        key: `${part.left},${part.top},${part.width},${scale}`,
+      };
     } catch (error) {
       // The overview still works. Without pixels, this photo is not tried again on every move.
       console.error(error);
@@ -825,8 +834,8 @@ export class Engine {
 
   /**
    * Draws the open photo with other settings on another canvas, to compare films. `size` is the one on
-   * screen, in the shape of the picture.
-   * Returns false when it was not drawn, because it was no longer wanted or no photo is open.
+   * screen, in the shape of the picture. Returns false when it was not drawn, because it was no longer wanted, or
+   * because no photo is open, or another one or another crop in the meantime.
    */
   async drawOpen(
     target: HTMLCanvasElement,
@@ -834,23 +843,35 @@ export class Engine {
     size: { width: number; height: number },
     wanted: () => boolean,
   ): Promise<boolean> {
+    const { open } = this;
+
+    if (!open) {
+      return false;
+    }
+
+    // Every change of the crop makes a new one.
+    const { photo } = open;
+    const isCurrent = () => wanted() && this.open === open && open.photo === photo;
     const settings = usedSettings(look);
     const tables = await this.cachedTables(this.largeTables, LARGE_CACHE, settings, FINAL_SIZE);
-    const { open, renderer } = this;
+    const { renderer } = this;
 
-    if (!open || !wanted() || renderer.context.gl.isContextLost()) {
+    if (!isCurrent() || renderer.context.gl.isContextLost()) {
       return false;
     }
 
     const frame = this.framing(open);
     const { width, height } = Engine.canvasSize(size.width, size.height, window.devicePixelRatio);
     const view = { frameWidth: width, frameHeight: height, x: 0, y: 0, width, height };
+    const { detail } = open;
     // A small crop is sharper in the part that the viewer has loaded for it.
-    const detail =
-      open.detail && covers(open.detail.part, photoArea(frame, shareOf(view)))
-        ? open.detail
-        : undefined;
-    const shot = this.shot(open, detail?.part ?? open.overview, frame, detail?.key ?? "overview");
+    const usesDetail =
+      detail &&
+      covers(detail.part, photoArea(frame, shareOf(view))) &&
+      (detail.smaller || !isMuchSmaller((frame.width / width) * detail.scale));
+    const shot = usesDetail
+      ? this.shot(open, detail.part, frame, detail.key)
+      : this.shot(open, open.overview, frame, "overview");
     const image = new ImageData(width, height);
     // Its memory is needed for a moment only, and several films would need it at the same time.
     const pipeline = new Pipeline(renderer);
@@ -867,7 +888,7 @@ export class Engine {
 
     await reading;
 
-    if (!wanted() || this.open !== open) {
+    if (!isCurrent()) {
       return false;
     }
 
@@ -967,7 +988,9 @@ export class Engine {
             width: used.width * pixels.width,
             height: used.height * pixels.height,
           };
-          const part = renderer.uploadPhoto(() => photoPart(context, pixels, source, step > 1.33));
+          const part = renderer.uploadPhoto(() =>
+            photoPart(context, pixels, source, isMuchSmaller(step)),
+          );
           const shot: Shot = {
             photo: part,
             overview,
@@ -1044,6 +1067,9 @@ export class Engine {
     }
   }
 }
+
+/** Whether so many pixels of a photo for each pixel of the picture need a texture that is made for it. */
+const isMuchSmaller = (pixels: number) => pixels > 1.33;
 
 /** The visible part of the picture, from 0 to 1. */
 function shareOf({ x, y, width, height, frameWidth, frameHeight }: View): Rect {

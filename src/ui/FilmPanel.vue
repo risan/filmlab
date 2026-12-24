@@ -128,7 +128,6 @@ watch(
     >
       <AppIcon name="films" /><span class="word">Compare<span class="more"> films</span></span>
     </button>
-    <CompareDialog ref="compareDialog" />
   </section>
   <div class="groups" role="group" aria-label="Kind of film">
     <button
@@ -197,6 +196,7 @@ watch(
       :control="control"
     />
   </div>
+  <CompareDialog ref="compareDialog" />
 </template>
 
 <style scoped>
@@ -403,9 +403,26 @@ watch(
   }
 }
 
-@media (max-width: 379px) {
-  .compare .word {
-    display: none;
+/* Only the icon, where the name of the film needs the room. */
+@media (max-width: 899px) {
+  .chosen {
+    gap: var(--space-2);
+    container-type: inline-size;
+  }
+
+  h2 {
+    overflow-wrap: anywhere;
+  }
+
+  @container (max-width: 21.5rem) {
+    .compare {
+      justify-content: center;
+      width: var(--control-small);
+    }
+
+    .compare .word {
+      display: none;
+    }
   }
 }
 </style>

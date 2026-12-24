@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, toRaw, useTemplateRef } from "vue";
 import { framing, WHOLE } from "../engine/crop";
 import { FILM_CARDS, filmCard, filmsIn, MAKERS } from "../films";
 import { active, change, favourites, settings } from "../store";
 import ComparePicture from "./ComparePicture.vue";
-import { photoSize } from "./engine-host";
+import { engine, photoSize } from "./engine-host";
 import AppIcon from "./kit/AppIcon.vue";
 import SelectField from "./kit/SelectField.vue";
 import { pictureGrid, type Size } from "./picture-grid";
@@ -21,7 +21,9 @@ const most = ref(4);
 /** Each keeps its place and its `id` when it gets another film. They stay for the next time. */
 const chosen = ref<{ id: number; film: string }[]>([]);
 const area = ref<Size>({ width: 0, height: 0 });
+/** Height of a field or button, and how much larger than usual the text of this browser is. */
 const control = ref(0);
+const textScale = ref(1);
 let nextId = 0;
 
 const choices = MAKERS.flatMap((maker) =>
@@ -38,8 +40,9 @@ const choicesFor = (film: string) =>
     ({ value }) => value === film || !chosen.value.some((other) => other.film === value),
   );
 
-/** Narrower than this, the buttons get a line of their own. With more than two films, there is one to remove each. */
-const narrow = computed(() => (chosen.value.length > 2 ? 300 : 240));
+/** Without enough room for the field next to its buttons, they get a line of their own. */
+const isStacked = (width: number) =>
+  width < 160 + 80 * textScale.value + (chosen.value.length > 2 ? 60 : 0);
 const layout = computed(() =>
   pictureGrid(
     chosen.value.length,
@@ -48,14 +51,19 @@ const layout = computed(() =>
       ? framing(active.value?.crop ?? WHOLE, photoSize.value)
       : { width: 3, height: 2 },
     GAP,
-    (width) => 8 + control.value + (width < narrow.value ? 8 + control.value : 0),
+    (width) => (8 + control.value) * (isStacked(width) ? 2 : 1),
   ),
+);
+
+const cellWidth = computed(
+  () => (area.value.width - GAP * (layout.value.columns - 1)) / layout.value.columns,
 );
 
 const resizing = new ResizeObserver(([entry]) => {
   if (entry!.contentRect.width > 0) {
     area.value = { width: entry!.contentRect.width, height: entry!.contentRect.height };
-    control.value = Number.parseFloat(getComputedStyle(grid.value!).getPropertyValue("--control"));
+    control.value = grid.value!.querySelector<HTMLElement>(".select")!.offsetHeight;
+    textScale.value = Number.parseFloat(getComputedStyle(document.documentElement).fontSize) / 16;
   }
 });
 
@@ -86,15 +94,24 @@ async function open(): Promise<void> {
   resizing.observe(grid.value!);
 }
 
+/** The browser says it a moment later. The window can be open again by then. */
 function closed(): void {
-  resizing.disconnect();
-  isOpen.value = false;
+  if (!dialog.value!.open) {
+    resizing.disconnect();
+    isOpen.value = false;
+  }
 }
 
 function use(film: string): void {
   dialog.value!.close();
-  change({ film });
+
+  if (!change({ film })) {
+    // It was chosen before, but the large picture may still be waiting for it after an error.
+    engine.value?.update(toRaw(settings.value), false);
+  }
 }
+
+const actionFor = (film: string) => (film === settings.value.film ? "Keep" : "Use");
 
 onMounted(() => {
   matchScreen();
@@ -135,9 +152,9 @@ defineExpose({ open });
           :film="item.film"
           :width="layout.width"
           :height="layout.height"
-          @click="use(item.film)"
+          @choose="use(item.film)"
         />
-        <div class="bar">
+        <div class="bar" :class="{ stacked: isStacked(cellWidth) }">
           <SelectField
             v-model="item.film"
             :label="`Film ${index + 1}`"
@@ -148,10 +165,10 @@ defineExpose({ open });
           <button
             type="button"
             class="button"
-            :aria-label="`Use ${filmCard(item.film).fullName}`"
+            :aria-label="`${actionFor(item.film)} ${filmCard(item.film).fullName}`"
             @click="use(item.film)"
           >
-            {{ item.film === settings.film ? "Keep" : "Use" }}
+            {{ actionFor(item.film) }}
           </button>
           <button
             v-if="chosen.length > 2"
@@ -194,7 +211,7 @@ header {
 .grid {
   display: grid;
   flex: 1;
-  align-content: center;
+  align-content: safe center;
   gap: var(--space-4);
   min-height: 0;
 }
@@ -202,26 +219,29 @@ header {
 section {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  justify-items: center;
   gap: var(--space-2);
   min-width: 0;
 }
 
-.picture {
-  cursor: pointer;
-}
-
 .bar {
   display: flex;
-  flex-wrap: wrap;
   justify-content: center;
+  justify-self: center;
   gap: var(--space-2);
   width: 100%;
   max-width: 480px;
 }
 
 .bar .select {
-  flex: 1 1 160px;
+  flex: 1;
   min-width: 0;
+}
+
+.stacked {
+  flex-wrap: wrap;
+}
+
+.stacked .select {
+  flex-basis: 100%;
 }
 </style>

@@ -325,6 +325,8 @@ onBeforeUnmount(() => listen("removeEventListener"));
 <style scoped>
 .select {
   display: grid;
+  /* A long name is cut off, and does not make the field wider than its place. */
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-1);
 }
 

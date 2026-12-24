@@ -1337,3 +1337,90 @@ test("a smaller picture keeps its shape to the nearest pixel", async ({ page }) 
     [1080, 720],
   ]);
 });
+
+test("a comparison keeps fine patterns, also when the viewer has loaded a larger part", async ({
+  page,
+}) => {
+  const { mean, loaded } = await page.evaluate(async () => {
+    const { harness } = window;
+    const { engine, canvas } = harness;
+    const { DEFAULTS } = await import("/src/engine/settings.ts" as string);
+    const settings = { ...DEFAULTS, strength: 0 };
+    // Lines as far apart as the pixels of the small picture: without care, it shows only the lines or only the gaps.
+    const lines = Array.from({ length: 400 }, (_, i) => ({
+      x: 600 + i * 3,
+      y: 200,
+      width: 1,
+      height: 900,
+      color: "white",
+    }));
+    const file = await harness.paint(2700, 1400, [
+      { x: 0, y: 0, width: 2700, height: 1400, color: "black" },
+      ...lines,
+    ]);
+    const crop = {
+      x: 600 / 2700,
+      y: 200 / 1400,
+      width: 1200 / 2700,
+      height: 900 / 1400,
+      angle: 0,
+      turns: 0,
+      flip: false,
+    } as const;
+    [canvas.width, canvas.height] = [1400, 1050];
+    engine.stage = { ...engine.stage, compare: "off" };
+    engine.update(settings, false);
+    await engine.show({ id: "lines", file, seed: 1, crop });
+    const viewer = engine as unknown as { open: { detail?: object } };
+
+    for (let i = 0; i < 100 && !viewer.open.detail; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+
+    const target = document.createElement("canvas");
+    await engine.drawOpen(target, settings, { width: 400, height: 300 }, () => true);
+    const { data } = target.getContext("2d")!.getImageData(100, 100, 200, 100);
+    let sum = 0;
+
+    for (let i = 0; i < data.length; i += 4) {
+      sum += data[i]!;
+    }
+
+    return {
+      mean: sum / (data.length / 4),
+      loaded: viewer.open.detail !== undefined,
+    };
+  });
+  expect(loaded).toBe(true);
+  // One white line on two black ones is 85, or 156 when the light itself is added up. Only gaps would be 0.
+  expect(mean).toBeGreaterThan(70);
+  expect(mean).toBeLessThan(170);
+});
+
+test("a comparison never shows another photo or crop than the one it was asked for", async ({
+  page,
+}) => {
+  const result = await page.evaluate(async () => {
+    const { harness } = window;
+    const { engine } = harness;
+    const { DEFAULTS } = await import("/src/engine/settings.ts" as string);
+    const { WHOLE } = await import("/src/engine/crop.ts" as string);
+    const paint = (color: string) =>
+      harness.paint(400, 300, [{ x: 0, y: 0, width: 400, height: 300, color }]);
+    const [red, blue] = [await paint("red"), await paint("blue")];
+    const target = document.createElement("canvas");
+    const draw = (film: string) =>
+      engine.drawOpen(target, { ...DEFAULTS, film }, { width: 200, height: 150 }, () => true);
+    const nothing = await draw("kodak_gold_200");
+    await engine.show({ id: "red", file: red, seed: 1 });
+    const asked = await draw("kodak_gold_200");
+    const beforeCrop = draw("kodak_portra_160");
+    engine.setCrop("red", { ...WHOLE, width: 0.5 });
+    const crop = await beforeCrop;
+    const beforePhoto = draw("kodak_ektar_100");
+    await engine.show({ id: "blue", file: blue, seed: 1 });
+
+    return { nothing, asked, crop, photo: await beforePhoto };
+  });
+  expect(result).toEqual({ nothing: false, asked: true, crop: false, photo: false });
+});
