@@ -664,6 +664,7 @@ canvas {
 }
 
 .frame {
+  container: photo / inline-size;
   position: absolute;
   pointer-events: none;
 }
@@ -685,6 +686,23 @@ canvas {
 
 .tag.right {
   right: var(--space-3);
+}
+
+/* Too narrow for both. Each label starts in the middle and grows over the edge of its half, where there is room. */
+@container photo (max-width: 240px) {
+  .tag:not(.tip) {
+    width: max-content;
+  }
+
+  .tag.left:not(.tip) {
+    right: calc(50% + var(--space-2));
+    left: auto;
+  }
+
+  .tag.right {
+    right: auto;
+    left: calc(50% + var(--space-2));
+  }
 }
 
 /* Explains itself, then gets out of the way. */

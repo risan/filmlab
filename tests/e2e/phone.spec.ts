@@ -249,3 +249,65 @@ test("a film becomes a favourite with the heart next to its name, not by acciden
   await expect(page.getByRole("heading", { name: "Kodak Portra 400" })).toBeVisible();
   await expect(mark).toBeVisible();
 });
+
+test("the names on the two halves never cover each other, however narrow the photo is", async ({
+  page,
+}) => {
+  await openApp(page);
+  // The film with the longest name on screen.
+  await page.getByRole("button", { name: "Colour negative", exact: true }).tap();
+  const names = await page
+    .locator(".film .name")
+    .evaluateAll((all) => all.map((name) => name.textContent!.trim()));
+  const longest = names.toSorted((a, b) => b.length - a.length)[0]!;
+  await page.locator(".film", { hasText: longest }).first().tap();
+  const [original, film] = [page.locator(".area .tag.left"), page.locator(".area .tag.right")];
+  await expect(film).toHaveText(longest);
+  const photo = page.locator(".area .frame");
+  const area = page.locator(".area");
+  const widths: number[] = [];
+
+  for (const shape of [
+    "Original",
+    "1:1",
+    "Instagram post 4:5",
+    "Instagram and TikTok story 9:16",
+  ]) {
+    await page.setViewportSize({ width: 412, height: 839 });
+    await page.getByRole("tab", { name: "Crop" }).tap();
+    await page.getByRole("button", { name: shape, exact: true }).tap();
+    await page.getByRole("tab", { name: "Film" }).tap();
+
+    for (const [width, height] of [
+      [412, 839],
+      [360, 640],
+      [320, 568],
+      [568, 320],
+      [1280, 800],
+    ] as const) {
+      await page.setViewportSize({ width, height });
+      const where = `${shape} at ${width}`;
+      await expect(async () => {
+        const [a, b, box, room] = (await Promise.all(
+          [original, film, photo, area].map((part) => part.boundingBox()),
+        )) as { x: number; y: number; width: number; height: number }[];
+        expect(a!.x + a!.width, where).toBeLessThan(b!.x);
+
+        for (const tag of [a!, b!]) {
+          expect(tag.x, where).toBeGreaterThanOrEqual(room!.x);
+          expect(tag.x + tag.width, where).toBeLessThanOrEqual(room!.x + room!.width);
+          expect(tag.y, where).toBeGreaterThanOrEqual(box!.y);
+          expect(tag.y + tag.height, where).toBeLessThanOrEqual(box!.y + box!.height);
+          // On one line.
+          expect(tag.height, where).toBeLessThan(30);
+        }
+
+        widths.push(box!.width);
+      }).toPass({ timeout: 4000 });
+    }
+  }
+
+  // From smaller than one name to wider than both.
+  expect(Math.min(...widths)).toBeLessThan(60);
+  expect(Math.max(...widths)).toBeGreaterThan(300);
+});
