@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { fixture, openApp, openTab } from "./app-page";
+import { choose, fixture, openApp, openTab } from "./app-page";
 
 const FINGERS = "Only in Chromium, a test can move fingers over the screen";
 
@@ -198,6 +198,22 @@ test("shares finished photos, and drops them when the choices change", async ({ 
   await page.getByRole("button", { name: "This photo", exact: true }).click();
   await expect(page.getByRole("button", { name: "Share or save to Photos" })).toBeHidden();
   await expect(page.getByRole("button", { name: "Save photo" })).toBeVisible();
+});
+
+test("borders and dates fit into the save window of a phone", async ({ page }) => {
+  await openApp(page);
+  await page.getByRole("button", { name: "Save", exact: true }).tap();
+  const dialog = page.getByRole("dialog", { name: "Save" });
+  await choose(page, "Border", "Edge of the film");
+  await choose(page, "Date in the corner", "Another day");
+
+  for (const width of [412, 320]) {
+    await page.setViewportSize({ width, height: 640 });
+    expect(await dialog.evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0);
+    await dialog.getByRole("button", { name: "Save photo" }).scrollIntoViewIfNeeded();
+    await expect(dialog.getByRole("button", { name: "Save photo" })).toBeInViewport({ ratio: 1 });
+    await expect(dialog.getByRole("img", { name: "How it will look" })).toHaveCount(1);
+  }
 });
 
 test("the smallest crop can still be moved and enlarged with a finger", async ({

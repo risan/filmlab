@@ -16,6 +16,7 @@ numbers that the film makers publish. No photo ever leaves the device.
 - Keeps your photos and edits in the browser, so a reload loses nothing, until you remove them
 - Simple sliders, a darkroom with every step of the process, and presets that can be shared as files or as a link
 - Works without internet after the first visit, and can be installed as an app
+- Adds a white border, the edge of the film with its name, or a date in the corner, as old cameras did
 - Saves JPEG (keeps date and camera, and the GPS location only if you want), PNG and 16-bit TIFF
 
 ## Run it

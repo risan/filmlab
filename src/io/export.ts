@@ -16,6 +16,18 @@ export interface ExportOptions {
   removePlace: boolean;
 }
 
+/** Something around a picture, or on top of it. */
+export interface Frame {
+  /** The space on each side of a picture with this size, in whole pixels. */
+  margins: (width: number, height: number) => { x: number; y: number };
+  /** Draws over the finished picture, which starts where the margins end. The size is that of the picture alone. */
+  draw: (
+    context: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
+    width: number,
+    height: number,
+  ) => void;
+}
+
 const EXTENSION: Record<FileFormat, string> = { jpeg: "jpg", png: "png", tiff: "tif" };
 /** ZIP files stop working at 4 GB, so large batches are split. */
 const ZIP_LIMIT = 1_500_000_000;
@@ -26,8 +38,27 @@ export async function exportPhoto(
   settings: Settings,
   options: ExportOptions,
   wanted?: () => boolean,
+  frame?: Frame,
 ): Promise<Blob> {
   const longSide = options.longSide || Infinity;
+  const margins = (width: number, height: number) =>
+    frame?.margins(width, height) ?? { x: 0, y: 0 };
+  /** With the frame, because that is the picture that people get. */
+  const longest = (width: number, height: number) => {
+    const { x, y } = margins(width, height);
+
+    return Math.max(width + 2 * x, height + 2 * y);
+  };
+  const picture = { width: 0, height: 0, x: 0, y: 0 };
+  const size = { width: 0, height: 0 };
+  const measure = (width: number, height: number) => {
+    Object.assign(picture, { width, height, ...margins(width, height) });
+    size.width = width + 2 * picture.x;
+    size.height = height + 2 * picture.y;
+  };
+
+  const drawFrame = (target: OffscreenCanvasRenderingContext2D) =>
+    frame!.draw(target, picture.width, picture.height);
 
   if (options.format === "tiff") {
     let writer: TiffWriter | undefined;
@@ -37,18 +68,31 @@ export async function exportPhoto(
       longSide,
       16,
       (width, height) => {
-        writer = new TiffWriter(width, height);
+        measure(width, height);
+        writer = new TiffWriter(size.width, size.height);
       },
-      (pixels, area) => writer!.write(pixels as Float32Array, area),
+      (pixels, area) =>
+        writer!.write(pixels as Float32Array, {
+          ...area,
+          x: area.x + picture.x,
+          y: area.y + picture.y,
+        }),
       wanted,
+      longest,
     );
+
+    if (frame) {
+      drawInBands(size, drawFrame, (_, context, top) => {
+        const rows = Math.min(BAND, size.height - top);
+        writer!.cover(context.getImageData(0, 0, size.width, rows), top);
+      });
+    }
 
     return writer!.finish();
   }
 
   let canvas: OffscreenCanvas | undefined;
   let context: OffscreenCanvasRenderingContext2D | null | undefined;
-  const size = { width: 0, height: 0 };
   let blob: Blob;
 
   try {
@@ -58,8 +102,8 @@ export async function exportPhoto(
       longSide,
       8,
       (width, height) => {
-        Object.assign(size, { width, height });
-        canvas = new OffscreenCanvas(width, height);
+        measure(width, height);
+        canvas = new OffscreenCanvas(size.width, size.height);
         // Frequent reading keeps the picture in normal memory, where the encoder needs it.
         context = canvas.getContext("2d", { alpha: false, willReadFrequently: true });
 
@@ -70,12 +114,18 @@ export async function exportPhoto(
       (pixels, area) => {
         context!.putImageData(
           new ImageData(pixels as Uint8ClampedArray<ArrayBuffer>, area.width, area.height),
-          area.x,
-          area.y,
+          area.x + picture.x,
+          area.y + picture.y,
         );
       },
       wanted,
+      longest,
     );
+
+    if (frame) {
+      drawInBands(size, drawFrame, (band, _, top) => context!.drawImage(band, 0, top));
+    }
+
     blob = await canvas!.convertToBlob({
       type: `image/${options.format}`,
       quality: options.quality / 100,
@@ -99,6 +149,37 @@ export async function exportPhoto(
   }
 
   return blob;
+}
+
+/** Rows that are drawn at once. A second canvas for the whole of a large photo would need too much memory. */
+const BAND = 256;
+
+/**
+ * Draws a frame on transparent rows and hands them over from top to bottom. Straight on the picture, which has no
+ * transparency, letters would get the coloured edges that are meant for screens.
+ */
+function drawInBands(
+  { width, height }: { width: number; height: number },
+  draw: (context: OffscreenCanvasRenderingContext2D) => void,
+  take: (band: OffscreenCanvas, context: OffscreenCanvasRenderingContext2D, top: number) => void,
+): void {
+  const canvas = new OffscreenCanvas(width, BAND);
+
+  try {
+    const context = canvas.getContext("2d", { willReadFrequently: true })!;
+
+    for (let top = 0; top < height; top += BAND) {
+      context.clearRect(0, 0, width, BAND);
+      context.save();
+      context.translate(0, -top);
+      draw(context);
+      context.restore();
+      take(canvas, context, top);
+    }
+  } finally {
+    canvas.width = 1;
+    canvas.height = 1;
+  }
 }
 
 /** Original name plus the film, for example "IMG_1234 Portra 400.jpg". */

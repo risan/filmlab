@@ -36,7 +36,10 @@ defineExpose({ open: () => dialog.value!.showModal() });
         Choose a film. Every photo gets the same look, unless you choose “This photo only”. You can
         copy the look of one photo to others.
       </li>
-      <li>Change what you like under Edit, then save. The original file stays as it is.</li>
+      <li>
+        Change what you like under Edit, then save. There you can also add a border or a date. The
+        original file stays as it is.
+      </li>
     </ol>
     <p>
       Double-click a slider to bring it back to the start. To change one colour, open “Colour mixer”

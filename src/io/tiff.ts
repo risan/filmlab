@@ -23,6 +23,22 @@ export class TiffWriter {
     }
   }
 
+  /** Puts rows of a drawing, which can be transparent, over what is there. It is as wide as the picture. */
+  cover({ data }: ImageData, top: number): void {
+    let to = top * this.width * 3;
+
+    for (let from = 0; from < data.length; from += 4, to += 3) {
+      const share = data[from + 3]! / 255;
+
+      if (share > 0) {
+        for (let k = 0; k < 3; k++) {
+          const below = this.pixels[to + k]!;
+          this.pixels[to + k] = Math.round(below + (data[from + k]! * 257 - below) * share);
+        }
+      }
+    }
+  }
+
   finish(): Blob {
     const entries: [tag: number, type: 3 | 4 | 5, count: number, value: number][] = [
       [256, 4, 1, this.width],

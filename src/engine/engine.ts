@@ -822,6 +822,8 @@ export class Engine {
     begin: (width: number, height: number) => void,
     tile: (pixels: TilePixels, area: Rect) => void,
     wanted?: () => boolean,
+    /** What `longSide` counts, for a picture that gets something around it. */
+    longest: (width: number, height: number) => number = Math.max,
   ): Promise<void> {
     const { renderer } = this;
     const { context } = renderer;
@@ -841,9 +843,25 @@ export class Engine {
       textures = renderer.upload(tables);
       overview = renderer.uploadPhoto(() => wholePhoto(context, decoded.overview));
       closePixels(decoded.overview);
-      const scale = Math.min(1, longSide / Math.max(frame.width, frame.height));
-      const frameWidth = Math.max(1, Math.round(frame.width * scale));
-      const frameHeight = Math.max(1, Math.round(frame.height * scale));
+      const sizeFor = (side: number) => {
+        const share = Math.min(1, side / longest(frame.width, frame.height));
+
+        return {
+          scale: share,
+          frameWidth: Math.max(1, Math.round(frame.width * share)),
+          frameHeight: Math.max(1, Math.round(frame.height * share)),
+        };
+      };
+      // What is around the picture is rounded by itself, so together they can be a little too large. A picture alone
+      // always fits at once.
+      const limit = Math.round(longSide);
+      let side = longSide;
+
+      while (side > 1 && longest(sizeFor(side).frameWidth, sizeFor(side).frameHeight) > limit) {
+        side -= 0.5;
+      }
+
+      const { scale, frameWidth, frameHeight } = sizeFor(side);
       /** Pixels of the photo for each pixel of the picture. */
       const step = pixels.width / fullWidth / scale;
       const margin = tileMargin(settings, { frameWidth, frameHeight }, frame.reach);
