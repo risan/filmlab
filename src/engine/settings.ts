@@ -1,5 +1,30 @@
+import { formatCurve, parseCurve } from "./curves";
+
+/** Colours that the mixer changes one by one. */
+export const MIX_COLORS = [
+  "Red",
+  "Orange",
+  "Yellow",
+  "Green",
+  "Aqua",
+  "Blue",
+  "Purple",
+  "Magenta",
+] as const;
+export type MixColor = (typeof MIX_COLORS)[number];
+type MixKey = `mix${MixColor}${"Hue" | "Saturation" | "Lightness"}`;
+
+/** Parts of the picture that can get a colour of their own. */
+export const TONES = ["Shadows", "Midtones", "Highlights"] as const;
+export type Tone = (typeof TONES)[number];
+type ToneKey = `tone${Tone}${"Hue" | "Amount" | "Lightness"}`;
+
+export const CURVE_KEYS = ["curve", "curveRed", "curveGreen", "curveBlue"] as const;
+export type CurveKey = (typeof CURVE_KEYS)[number];
+
 /** The whole look of a photo. Every value is a plain number or string, so a preset is just JSON. */
-export interface Settings {
+export interface Settings
+  extends Record<MixKey, number>, Record<ToneKey, number>, Record<CurveKey, string> {
   film: string;
   strength: number;
   brightness: number;
@@ -40,7 +65,28 @@ export interface Settings {
   format: string;
 
   levels: number;
+
+  whites: number;
+  blacks: number;
+  vibrance: number;
+  /** Positive gives the highlights more room, negative the shadows. */
+  toneBalance: number;
+  clarity: number;
+  /** Below zero the corners get darker, above it lighter. */
+  vignette: number;
+  vignetteSize: number;
 }
+
+/** The same value for a list of settings. */
+const all = <K extends string, V>(keys: K[], value: V): Record<K, V> =>
+  Object.fromEntries(keys.map((key) => [key, value])) as Record<K, V>;
+const MIX_KEYS = MIX_COLORS.flatMap((color) => [
+  `mix${color}Hue` as const,
+  `mix${color}Saturation` as const,
+  `mix${color}Lightness` as const,
+]);
+/** What only makes sense for a picture with colours. */
+export const MIXER_KEYS: NumericKey[] = [...MIX_KEYS, "vibrance"];
 
 export type NumericKey = {
   [K in keyof Settings]: Settings[K] extends number ? K : never;
@@ -88,6 +134,28 @@ export const DEFAULTS: Settings = {
   format: "35mm",
 
   levels: 50,
+
+  whites: 0,
+  blacks: 0,
+  ...all([...CURVE_KEYS], ""),
+  vibrance: 0,
+  ...all(MIX_KEYS, 0),
+  ...all(
+    TONES.map((tone) => `tone${tone}Hue` as const),
+    0,
+  ),
+  ...all(
+    TONES.map((tone) => `tone${tone}Amount` as const),
+    0,
+  ),
+  ...all(
+    TONES.map((tone) => `tone${tone}Lightness` as const),
+    0,
+  ),
+  toneBalance: 0,
+  clarity: 0,
+  vignette: 0,
+  vignetteSize: 50,
 };
 
 /** Frame width in millimetres along the long edge of the photo. */
@@ -105,6 +173,8 @@ export interface Range {
   max: number;
   step: number;
 }
+
+const BOTH_WAYS: Range = { min: -100, max: 100, step: 1 };
 
 export const RANGES: Record<NumericKey, Range> = {
   strength: { min: 0, max: 100, step: 1 },
@@ -138,6 +208,26 @@ export const RANGES: Record<NumericKey, Range> = {
   halationWarmth: { min: -100, max: 100, step: 1 },
   softness: { min: -200, max: 400, step: 5 },
   levels: { min: 0, max: 100, step: 1 },
+  whites: BOTH_WAYS,
+  blacks: BOTH_WAYS,
+  vibrance: BOTH_WAYS,
+  ...all(MIX_KEYS, BOTH_WAYS),
+  ...all(
+    TONES.map((tone) => `tone${tone}Hue` as const),
+    { min: 0, max: 360, step: 1 },
+  ),
+  ...all(
+    TONES.map((tone) => `tone${tone}Amount` as const),
+    { min: 0, max: 100, step: 1 },
+  ),
+  ...all(
+    TONES.map((tone) => `tone${tone}Lightness` as const),
+    BOTH_WAYS,
+  ),
+  toneBalance: BOTH_WAYS,
+  clarity: BOTH_WAYS,
+  vignette: BOTH_WAYS,
+  vignetteSize: { min: 0, max: 100, step: 1 },
 };
 
 /** Sliders that start lower than in the first version of Film Lab, where these positions looked weaker. */
@@ -175,6 +265,14 @@ export function sanitizeSettings(
 
     if (typeof value === "number" && Number.isFinite(value)) {
       result[key] = Math.min(RANGES[key].max, Math.max(RANGES[key].min, value));
+    }
+  }
+
+  for (const key of CURVE_KEYS) {
+    const curve = source[key];
+
+    if (typeof curve === "string") {
+      result[key] = formatCurve(parseCurve(curve));
     }
   }
 

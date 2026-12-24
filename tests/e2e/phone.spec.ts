@@ -156,3 +156,40 @@ test("shares finished photos, and drops them when the choices change", async ({ 
   await expect(page.getByRole("button", { name: "Share or save to Photos" })).toBeHidden();
   await expect(page.getByRole("button", { name: "Save photo" })).toBeVisible();
 });
+
+test("the smallest crop can still be moved and enlarged with a finger", async ({ page }) => {
+  await openApp(page);
+  await page.getByRole("tab", { name: "Crop" }).tap();
+  const box = page.getByTestId("crop");
+  await expect(box).toBeVisible();
+  const touch = await page.context().newCDPSession(page);
+  const swipe = async (from: { x: number; y: number }, to: { x: number; y: number }) => {
+    const send = (type: "touchStart" | "touchMove" | "touchEnd", points: object[]) =>
+      touch.send("Input.dispatchTouchEvent", { type, touchPoints: points as never });
+    await send("touchStart", [{ ...from, id: 0 }]);
+    await send("touchMove", [{ x: (from.x + to.x) / 2, y: (from.y + to.y) / 2, id: 0 }]);
+    await send("touchMove", [{ ...to, id: 0 }]);
+    await send("touchEnd", []);
+  };
+  const whole = (await box.boundingBox())!;
+  const corner = async () => {
+    const { x, y, width, height } = (await box.boundingBox())!;
+
+    return { x: x + width, y: y + height, width, height };
+  };
+  await swipe({ x: whole.x + whole.width - 6, y: whole.y + whole.height - 6 }, whole);
+  const small = await corner();
+  expect(small.width).toBeLessThan(whole.width * 0.07);
+  // Dragging what is cut off moves the part to keep.
+  const middle = { x: whole.x + whole.width * 0.6, y: whole.y + whole.height * 0.6 };
+  await swipe(middle, { x: middle.x + 60, y: middle.y + 40 });
+  const shifted = await corner();
+  expect(shifted.x - small.x).toBeCloseTo(60, -0.5);
+  expect(shifted.width).toBeCloseTo(small.width, 0);
+  // A finger just outside of the corner makes it larger again.
+  const outside = { x: shifted.x + 10, y: shifted.y + 10 };
+  await swipe(outside, { x: outside.x + 80, y: outside.y + 60 });
+  const larger = await corner();
+  expect(larger.width).toBeGreaterThan(small.width + 60);
+  expect(larger.height).toBeGreaterThan(small.height + 40);
+});

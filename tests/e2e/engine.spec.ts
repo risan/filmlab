@@ -273,7 +273,8 @@ test("every part of a photo looks the same, wherever the drawing starts", async 
     const frame = { frameWidth: 1601, frameHeight: 64 };
     const row = (x: number, width: number) => {
       const pipeline = new Pipeline(renderer, "half");
-      const shot = { photo, overview: photo, look, id: "photo", seed: 1 };
+      const framing = { toPhoto: [1, 0, 0, 0, 1, 0, 0, 0, 1], reach: 1 };
+      const shot = { photo, overview: photo, look, framing, id: "photo", seed: 1 };
       pipeline.render(shot, textures, settings, { ...frame, x, y: 0, width, height: 64 });
       const pixels = new Float32Array(width * 4);
       gl.readPixels(0, 32, width, 1, gl.RGBA, gl.FLOAT, pixels);
@@ -871,4 +872,404 @@ test("looking at details keeps working after leaving in the middle", async ({ pa
   expect(seen.soft).toBeLessThan(100);
   expect(seen.again).toBeGreaterThan(100);
   expect(seen.moved).toBeGreaterThan(100);
+});
+
+/** Four colours, so every turn and mirror looks different. The lines between them are not measured. */
+const CORNERS = [
+  { x: 0, y: 0, width: 400, height: 300, color: "rgb(200 60 50)" },
+  { x: 400, y: 0, width: 400, height: 300, color: "rgb(60 160 70)" },
+  { x: 0, y: 300, width: 400, height: 300, color: "rgb(50 80 200)" },
+  { x: 400, y: 300, width: 400, height: 300, color: "rgb(200 190 60)" },
+];
+
+test("a crop is turned, mirrored and cut in files and on screen alike", async ({ page }) => {
+  const result = await page.evaluate(async (corners) => {
+    const { harness } = window;
+    const { WHOLE } = await import("/src/engine/crop.ts" as string);
+    const { DEFAULTS } = await import("/src/engine/settings.ts" as string);
+    const file = await harness.paint(800, 600, corners);
+    const flat = { ...harness.FLAT, strength: 0 };
+    const { engine, canvas } = harness;
+    canvas.width = 400;
+    canvas.height = 400;
+    engine.stage = { ...engine.stage, compare: "off" };
+    engine.update({ ...DEFAULTS, ...flat }, false);
+    const crops = {
+      whole: WHOLE,
+      right: { ...WHOLE, turns: 1 },
+      mirrored: { ...WHOLE, flip: true },
+      part: { ...WHOLE, x: 0.5, width: 0.5 },
+      tilted: { ...WHOLE, angle: 10 },
+    };
+    const seen: Record<string, { size: number[]; file: Measured[]; screen: Measured[] }> = {};
+    await engine.show({ id: "a", file, seed: 1 });
+
+    for (const [name, crop] of Object.entries(crops)) {
+      const { width, height } = await harness.develop(file, flat, {}, crop);
+      const quarters = (box: { x: number; y: number; width: number; height: number }) =>
+        [0.2, 0.8].flatMap((y) =>
+          [0.2, 0.8].map((x) =>
+            harness.measure({
+              x: Math.round(box.x + box.width * x) - 2,
+              y: Math.round(box.y + box.height * y) - 2,
+              width: 4,
+              height: 4,
+            }),
+          ),
+        );
+      const inFile = quarters({ x: 0, y: 0, width, height });
+      const drawn = new Promise<{ left: number; top: number; width: number; height: number }>(
+        (resolve) => {
+          engine.onLayout = resolve;
+        },
+      );
+      engine.setCrop("a", crop);
+      const box = await drawn;
+      await harness.lookAtScreen();
+      const screen = quarters({ ...box, x: box.left, y: box.top });
+      seen[name] = { size: [width, height], file: inFile, screen };
+    }
+
+    return seen;
+  }, CORNERS);
+  const [red, green, blue, yellow]: Rgb[] = [
+    [200, 60, 50],
+    [60, 160, 70],
+    [50, 80, 200],
+    [200, 190, 60],
+  ];
+  const expected = {
+    whole: { size: [800, 600], colors: [red, green, blue, yellow] },
+    right: { size: [600, 800], colors: [blue, red, yellow, green] },
+    mirrored: { size: [800, 600], colors: [green, red, yellow, blue] },
+    part: { size: [400, 600], colors: [green, green, yellow, yellow] },
+    tilted: { size: [658, 493], colors: [red, green, blue, yellow] },
+  };
+
+  for (const [name, { size, colors }] of Object.entries(expected)) {
+    expect(result[name]!.size, name).toEqual(size);
+
+    for (const [i, color] of colors.entries()) {
+      expect(distance(result[name]!.file[i]!.mean, color!), `${name} ${i}`).toBeLessThan(3);
+      expect(distance(result[name]!.screen[i]!.mean, color!), `${name} ${i}`).toBeLessThan(3);
+    }
+  }
+});
+
+test("a crop of a large photo comes from its full size, in tiles that fit", async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const { harness } = window;
+    const { WHOLE } = await import("/src/engine/crop.ts" as string);
+    // Thin lines, which the small version of the photo cannot hold.
+    const file = await harness.paint(6000, 4000, [
+      { x: 0, y: 0, width: 6000, height: 4000, color: "rgb(128 128 128)" },
+      ...Array.from({ length: 500 }, (_, i) => ({
+        x: i * 12,
+        y: 0,
+        width: 6,
+        height: 4000,
+        color: "black",
+      })),
+    ]);
+    const flat = { ...harness.FLAT, strength: 0 };
+    const crop = { ...WHOLE, turns: 1, x: 0.25, y: 0.25, width: 0.5, height: 0.5 };
+    const size = await harness.develop(file, flat, {}, crop);
+    const sharp = harness.measure({ x: 100, y: 100, width: 200, height: 240 }).noise;
+    const small = await harness.develop(file, flat, { longSide: 1500 }, crop);
+    const reduced = harness.measure({ x: 100, y: 100, width: 100, height: 120 }).noise;
+    // A tilted plain area shows every gap or edge between tiles.
+    const plain = await harness.paint(3000, 2400, [
+      { x: 0, y: 0, width: 3000, height: 2400, color: "rgb(150 110 90)" },
+    ]);
+    await harness.develop(plain, harness.FLAT, {}, { ...WHOLE, angle: 17, turns: 3 });
+    const even = harness.measure({ x: 0, y: 0, width: 1500, height: 1500 }).noise;
+
+    return { size, sharp, small, reduced, even };
+  });
+  expect(result.size).toEqual({ width: 2000, height: 3000 });
+  expect(result.sharp[0]).toBeGreaterThan(55);
+  expect(result.small).toEqual({ width: 1000, height: 1500 });
+  expect(result.reduced[0]).toBeGreaterThan(40);
+  expect(Math.max(...result.even)).toBeLessThan(0.6);
+});
+
+test("edits change what they say, and nothing else", async ({ page }) => {
+  const result = await page.evaluate(async (corners) => {
+    const { harness } = window;
+    const grays = [30, 90, 150, 220].map((value, i) => ({
+      x: i * 200,
+      y: 600,
+      width: 200,
+      height: 200,
+      color: `rgb(${value} ${value} ${value})`,
+    }));
+    const file = await harness.paint(800, 800, [...corners, ...grays]);
+    const flat = { ...harness.FLAT, strength: 0 };
+    const develop = async (change: object) => {
+      await harness.develop(file, { ...flat, ...change });
+      const at = (x: number, y: number) => harness.measure({ x, y, width: 8, height: 8 }).mean;
+
+      return {
+        colors: [at(200, 150), at(600, 150), at(200, 450), at(600, 450)],
+        grays: [at(100, 700), at(300, 700), at(500, 700), at(700, 700)],
+        corner: at(2, 2),
+        middle: at(410, 410),
+      };
+    };
+
+    return {
+      plain: await develop({}),
+      blueGone: await develop({ mixBlueSaturation: -100, mixPurpleSaturation: -100 }),
+      redTurned: await develop({ mixRedHue: 100 }),
+      vibrant: await develop({ vibrance: 60 }),
+      pale: await develop({ vibrance: -100 }),
+      greenCurve: await develop({ curveGreen: "0,0 128,170 255,255" }),
+      blueCurve: await develop({ curveBlue: "0,0 128,90 255,255" }),
+      whiter: await develop({ whites: 100 }),
+      middle: await develop({ toneMidtonesAmount: 60, toneMidtonesHue: 142 }),
+      balanced: await develop({
+        toneHighlightsAmount: 60,
+        toneHighlightsHue: 60,
+        toneBalance: 100,
+      }),
+      unbalanced: await develop({ toneHighlightsAmount: 60, toneHighlightsHue: 60 }),
+      curved: await develop({ curve: "0,0 90,60 150,180 255,255" }),
+      redCurve: await develop({ curveRed: "0,0 128,170 255,255" }),
+      tinted: await develop({ toneShadowsAmount: 60, toneShadowsHue: 255 }),
+      lifted: await develop({ blacks: 100 }),
+      dark: await develop({ vignette: -100, vignetteSize: 60 }),
+      light: await develop({ vignette: 100, vignetteSize: 60 }),
+      mono: await develop({
+        film: "kodak_tri_x_400",
+        toneHighlightsAmount: 60,
+        toneHighlightsHue: 60,
+      }),
+    };
+  }, CORNERS);
+  const { plain } = result;
+  const spread = (color: Rgb) => Math.max(...color) - Math.min(...color);
+  const same = (a: Rgb[], b: Rgb[], limit = 1.5) => {
+    a.forEach((color, i) => expect(distance(color, b[i]!), `${i}`).toBeLessThan(limit));
+  };
+  // Only the blue area loses its colour.
+  expect(spread(result.blueGone.colors[2]!)).toBeLessThan(25);
+  same(result.blueGone.colors.toSpliced(2, 1), plain.colors.toSpliced(2, 1), 3);
+  same(result.blueGone.grays, plain.grays);
+  // Red goes towards orange: more green in it.
+  expect(result.redTurned.colors[0]![1]).toBeGreaterThan(plain.colors[0]![1] + 15);
+  same(
+    [result.redTurned.colors[1]!, result.redTurned.colors[2]!],
+    [plain.colors[1]!, plain.colors[2]!],
+    3,
+  );
+  same(result.vibrant.grays, plain.grays);
+  // The paler colour gains more than the strong one.
+  const gain = (i: number) => spread(result.vibrant.colors[i]!) / spread(plain.colors[i]!);
+  expect(gain(1)).toBeGreaterThan(1.03);
+  expect(gain(1)).toBeGreaterThan(gain(0));
+  expect(spread(result.pale.colors[1]!)).toBeLessThan(spread(plain.colors[1]!) * 0.9);
+  expect(result.greenCurve.grays[2]![1]).toBeGreaterThan(plain.grays[2]![1] + 25);
+  expect(Math.abs(result.greenCurve.grays[2]![0] - plain.grays[2]![0])).toBeLessThan(1.5);
+  expect(result.blueCurve.grays[1]![2]).toBeLessThan(plain.grays[1]![2] - 15);
+  expect(Math.abs(result.blueCurve.grays[1]![1] - plain.grays[1]![1])).toBeLessThan(1.5);
+  expect(result.whiter.grays[3]![0]).toBeGreaterThan(plain.grays[3]![0] + 10);
+  same([result.whiter.grays[0]!], [plain.grays[0]!]);
+  // Green in the middle, and less of it at both ends.
+  const green = (i: number) => result.middle.grays[i]![1] - result.middle.grays[i]![0];
+  expect(green(2)).toBeGreaterThan(15);
+  expect(green(0)).toBeLessThan(green(2) / 2);
+  // With this balance, middle gray counts as bright.
+  expect(spread(result.balanced.grays[1]!)).toBeGreaterThan(
+    spread(result.unbalanced.grays[1]!) + 8,
+  );
+  // The curve goes exactly through its points.
+  [30, 60, 180, 220].forEach((value, i) => {
+    if (i === 1 || i === 2) {
+      expect(result.curved.grays[i]![0]).toBeCloseTo(value, -0.5);
+    }
+  });
+  expect(result.redCurve.grays[2]![0]).toBeGreaterThan(plain.grays[2]![0] + 25);
+  expect(Math.abs(result.redCurve.grays[2]![2] - plain.grays[2]![2])).toBeLessThan(1.5);
+  // Only dark tones get the tint, here blue.
+  const [darkest] = result.tinted.grays;
+  expect(darkest![2] - darkest![0]).toBeGreaterThan(15);
+  expect(spread(result.tinted.grays[3]!)).toBeLessThan(2);
+  expect(result.lifted.grays[0]![0]).toBeGreaterThan(plain.grays[0]![0] + 15);
+  expect(Math.abs(result.lifted.grays[3]![0] - plain.grays[3]![0])).toBeLessThan(2);
+  expect(result.dark.corner[0]).toBeLessThan(plain.corner[0] * 0.5);
+  expect(result.light.corner[1]).toBeGreaterThan(plain.corner[1] + 60);
+  same([result.dark.middle, result.light.middle], [plain.middle, plain.middle]);
+  // Tints also work on black and white film.
+  expect(result.mono.grays[3]![0] - result.mono.grays[3]![2]).toBeGreaterThan(15);
+  expect(spread(result.mono.grays[0]!)).toBeLessThan(2);
+});
+
+test("clarity sees the whole photo, so tiles and sizes match", async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const { harness } = window;
+    const file = await harness.paint(2400, 1600, [
+      { x: 0, y: 0, width: 2400, height: 1600, color: "rgb(90 90 90)" },
+      { x: 900, y: 0, width: 600, height: 1600, color: "rgb(160 160 160)" },
+    ]);
+    const develop = async (clarity: number, longSide = 0) => {
+      const flat = { ...harness.FLAT, strength: 0, clarity };
+      const { width } = await harness.develop(file, flat, { longSide });
+
+      return Array.from({ length: 48 }, (_, i) => {
+        const x = Math.round(((i + 0.5) / 48) * width) - 1;
+
+        return harness.measure({ x, y: 10, width: 2, height: 4 }).mean[0];
+      });
+    };
+    await develop(100);
+    const across = Array.from(
+      { length: 40 },
+      (_, i) => harness.measure({ x: 1004 + i, y: 1000, width: 1, height: 48 }).mean[0],
+    );
+
+    return {
+      plain: await develop(0),
+      strong: await develop(100),
+      soft: await develop(-100),
+      small: await develop(100, 800),
+      across,
+    };
+  });
+  const step = (row: number[]) => row[18]! - row[17]!;
+  expect(step(result.strong)).toBeGreaterThan(step(result.plain) + 10);
+  expect(step(result.soft)).toBeLessThan(step(result.plain) - 10);
+  // Far away from the edge nothing happens.
+  expect(Math.abs(result.strong[2]! - result.plain[2]!)).toBeLessThan(2);
+  result.small.forEach((value, i) => expect(Math.abs(value - result.strong[i]!)).toBeLessThan(4));
+  // Two tiles meet in the middle of these.
+  result.across.slice(1).forEach((value, i) => {
+    expect(Math.abs(value - result.across[i]!)).toBeLessThan(1.5);
+  });
+});
+
+test("clarity and curves together are even across tiles, from the first drawing on", async ({
+  page,
+}) => {
+  const result = await page.evaluate(async () => {
+    const { harness } = window;
+    const file = await harness.paint(2400, 300, [
+      { x: 0, y: 0, width: 2400, height: 300, color: "rgb(120 100 90)" },
+    ]);
+    const edits = { clarity: 100, whites: 40, curve: "0,20 128,150 255,255" };
+    const flat = { ...harness.FLAT, strength: 0 };
+    await harness.develop(file, { ...flat, ...edits });
+    const at = (x: number) => harness.measure({ x, y: 100, width: 60, height: 60 }).mean;
+    const both = [at(300), at(1400), at(2200)];
+    await harness.develop(file, { ...flat, ...edits, clarity: 0 });
+
+    return { both, curves: at(300) };
+  });
+
+  // A plain area has no details, so clarity must not change it.
+  for (const color of result.both) {
+    expect(distance(color, result.curves)).toBeLessThan(0.6);
+  }
+});
+
+test("a small export of a crop needs little memory, and its tiles are the same picture", async ({
+  page,
+}) => {
+  const result = await page.evaluate(async () => {
+    const { harness } = window;
+    const { WHOLE } = await import("/src/engine/crop.ts" as string);
+    const gl = harness.canvas.getContext("webgl2")!;
+    const sizes: number[] = [];
+    const upload = gl.texImage2D.bind(gl) as (...values: unknown[]) => void;
+    gl.texImage2D = ((...values: unknown[]) => {
+      sizes.push(...(values.slice(3, 5) as number[]));
+      upload(...values);
+    }) as typeof gl.texImage2D;
+    const flat = { ...harness.FLAT, strength: 0 };
+    // Fine lines that never repeat, which show every difference in how the photo is reduced.
+    const lines = Array.from({ length: 900 }, (_, i) => ({
+      x: Math.round(i * 10.7 + (i % 7)),
+      y: 0,
+      width: 2 + (i % 5),
+      height: 2400,
+      color: `rgb(${(i * 53) % 256} ${(i * 97) % 256} ${(i * 31) % 256})`,
+    }));
+    const file = await harness.paint(9600, 2400, lines);
+    const strip = { ...WHOLE, x: 0.0125, width: 0.975, y: 0.4, height: 0.2 };
+    const size = await harness.develop(file, flat, { longSide: 2048 }, strip);
+    const read = (from: number) =>
+      Array.from(
+        { length: 60 },
+        (_, i) => harness.measure({ x: from + i, y: 20, width: 1, height: 1 }).mean,
+      );
+    // The second tile starts at 1024. In the right half alone, the same place is at the start of the first one.
+    const joined = read(1024);
+    const largest = Math.max(...sizes);
+    await harness.develop(file, flat, { longSide: 1024 }, { ...strip, x: 0.5, width: 0.4875 });
+
+    return { size, largest, joined, alone: read(0) };
+  });
+  expect(result.size.width).toBe(2048);
+  expect(result.largest).toBeLessThanOrEqual(2560);
+  result.joined.forEach((color, i) => {
+    expect(distance(color, result.alone[i]!), `${i}`).toBeLessThan(3);
+  });
+});
+
+test("counts tones and reads colours without changing the picture", async ({ page }) => {
+  const result = await page.evaluate(async (corners) => {
+    const { harness } = window;
+    const { DEFAULTS } = await import("/src/engine/settings.ts" as string);
+    const { engine, canvas } = harness;
+    const file = await harness.paint(800, 600, corners);
+    canvas.width = 400;
+    canvas.height = 300;
+    engine.stage = { ...engine.stage, compare: "off" };
+    let counted: (counts: Uint32Array) => void = () => {};
+    const counts = new Promise<Uint32Array>((resolve) => {
+      counted = resolve;
+    });
+    await engine.show({ id: "a", file, seed: 1 });
+    const drawn = new Promise((resolve) => {
+      engine.onLook = ({ film }) => film && resolve(film);
+    });
+    // The colour of blue is off, but the picker must still say that it is blue.
+    const settings = {
+      ...DEFAULTS,
+      ...harness.FLAT,
+      strength: 0,
+      mixBlueSaturation: -100,
+      mixPurpleSaturation: -100,
+    };
+    engine.update(settings, false);
+    await drawn;
+    await harness.lookAtScreen();
+    const at = () => harness.measure({ x: 90, y: 220, width: 8, height: 8 }).mean;
+    const before = at();
+    engine.onHistogram = counted;
+    engine.invalidate();
+    const histogram = [...(await counts)];
+    const color = engine.colorAt(94, 224)!.map((value) => value * 255) as [number, number, number];
+    const outside = engine.colorAt(-5, 10);
+    // Counts that arrive after the photo was closed belong to nothing on screen.
+    let late = 0;
+    engine.onHistogram = () => late++;
+    await harness.lookAtScreen();
+    engine.close();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    await engine.show({ id: "a", file, seed: 1 });
+    await harness.lookAtScreen();
+
+    return { before, after: at(), color, outside, histogram, late };
+  }, CORNERS);
+  expect(distance(result.color, [50, 80, 200])).toBeLessThan(4);
+  expect(result.outside).toBeUndefined();
+  expect(result.late).toBe(0);
+  expect(Math.max(...result.before) - Math.min(...result.before)).toBeLessThan(25);
+  expect(distance(result.after, result.before)).toBeLessThan(1);
+  // Two of four areas have 200 in red, which is in group 50. Each channel counts every pixel once.
+  const sums = [0, 64, 128].map((start) =>
+    result.histogram.slice(start, start + 64).reduce((sum, count) => sum + count, 0),
+  );
+  expect(new Set(sums).size).toBe(1);
+  expect(result.histogram.slice(49, 52).reduce((a, b) => a + b, 0) / sums[0]!).toBeCloseTo(0.5, 1);
 });

@@ -20,7 +20,7 @@ import {
   xyToXyz,
   type SourceSpace,
 } from "./color";
-import { AUTO_PAPER, type NumericKey, type Settings } from "./settings";
+import { AUTO_PAPER, MIXER_KEYS, type NumericKey, type Settings } from "./settings";
 import { EXPOSURE_STEPS, filmInfo, GRAIN_SAMPLES, LAB_SCAN, PAPERS, WAVELENGTHS } from "./stocks";
 import type {
   CoreData,
@@ -144,7 +144,7 @@ export function unusedControls(settings: Settings): Set<NumericKey> {
   const unused = new Set<NumericKey>();
 
   if (film.mono) {
-    [...COLOR_CONTROLS, ...FILTERS].forEach((key) => unused.add(key));
+    [...COLOR_CONTROLS, ...FILTERS, ...MIXER_KEYS].forEach((key) => unused.add(key));
   }
 
   if (paper === null || paper === LAB_SCAN) {

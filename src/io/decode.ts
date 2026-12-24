@@ -1,6 +1,7 @@
+import { sourceLimit, WHOLE, type Crop } from "../engine/crop";
 import type { PhotoLook, Pixels } from "../engine/gl/photo";
 import { WorkerClient } from "../worker-client";
-import type { RawPhoto, RawPixels } from "./raw.worker";
+import type { RawPhoto, RawPixels, WantedFull } from "./raw.worker";
 
 /** Longest side of the picture that is kept while editing. */
 export const PREVIEW_SIZE = 2560;
@@ -171,14 +172,17 @@ async function replaceBySmaller(
   }
 }
 
+/** The wanted long side for a photo of some size. */
+type Limit = (photo: Size) => number;
+
 let decodesSmaller = "ImageDecoder" in globalThis;
 
 /**
  * JPEG files can be decoded at 1/8, 2/8 ... of their size, which takes a fraction of the time and memory.
  * Returns nothing when that is no help, or when the browser cannot do it.
  */
-async function decodeSmaller(file: Blob, limit: number): Promise<Decoded | undefined> {
-  if (!decodesSmaller || limit === Infinity || file.type !== "image/jpeg") {
+async function decodeSmaller(file: Blob, limit: Limit): Promise<Decoded | undefined> {
+  if (!decodesSmaller || file.type !== "image/jpeg") {
     return undefined;
   }
 
@@ -186,8 +190,9 @@ async function decodeSmaller(file: Blob, limit: number): Promise<Decoded | undef
   return decodeReduced(file, limit).catch(() => undefined);
 }
 
-async function decodeReduced(file: Blob, limit: number): Promise<Decoded | undefined> {
+async function decodeReduced(file: Blob, wanted: Limit): Promise<Decoded | undefined> {
   const photo = await sizeOf(file);
+  const limit = wanted(photo);
   const part = Math.ceil((limit / Math.max(photo.width, photo.height)) * 8) / 8;
 
   if (part >= 1) {
@@ -228,8 +233,8 @@ interface Decoded {
  * Browsers read most formats themselves. Only Safari reads HEIC, so others need our own decoder.
  * With a limit, the picture is reduced to that long side.
  */
-async function decodeBitmap(file: Blob, limit = Infinity): Promise<Decoded> {
-  const smaller = await decodeSmaller(file, limit);
+async function decodeBitmap(file: Blob, wanted?: Limit): Promise<Decoded> {
+  const smaller = wanted && (await decodeSmaller(file, wanted));
 
   if (smaller) {
     return smaller;
@@ -243,6 +248,8 @@ async function decodeBitmap(file: Blob, limit = Infinity): Promise<Decoded> {
     throw error;
   });
   const photo = { width: bitmap.width, height: bitmap.height };
+
+  const limit = wanted?.(photo) ?? Infinity;
 
   if (Math.max(photo.width, photo.height) <= limit) {
     return { bitmap, photo };
@@ -303,7 +310,7 @@ export function decodeThumbnail(file: File, wanted: () => boolean): Promise<Thum
     const { bitmap } =
       source instanceof ImageBitmap
         ? { bitmap: source }
-        : await decodeBitmap(source, THUMBNAIL_SIZE);
+        : await decodeBitmap(source, () => THUMBNAIL_SIZE);
 
     try {
       const thumbnail = toThumbnail(bitmap);
@@ -342,29 +349,30 @@ export function decodeDetails(file: File, look: PhotoLook, turn: Turn): Promise<
 }
 
 /**
- * The photo in full size as well. With a limit, "full" is reduced to that size: a small export of a large
- * photo then needs little graphics memory.
+ * The photo in full size as well. "full" is reduced to what a picture with this long side needs after the crop: a
+ * small export of a large photo then needs little graphics memory.
  */
 export function decodeFull(
   file: File,
   space: PictureSpace,
-  limit: number,
+  longSide: number,
   turn: Turn = {},
+  crop: Crop = WHOLE,
 ): Promise<FullPhoto> {
-  return inTurn(turn, () => decode(file, space, limit) as Promise<FullPhoto>);
+  return inTurn(turn, () => decode(file, space, { longSide, crop }) as Promise<FullPhoto>);
 }
 
 async function decode(
   file: File,
   space: PictureSpace,
-  fullLimit?: number,
+  wanted?: WantedFull,
 ): Promise<DecodedPhoto | FullPhoto> {
   if (isRaw(file)) {
     const photo = await raw.request<RawPhoto>({
       file,
       want: "photo",
       limit: PREVIEW_SIZE,
-      fullLimit,
+      full: wanted,
     });
 
     return {
@@ -376,14 +384,17 @@ async function decode(
     };
   }
 
-  const { bitmap, photo } = await decodeBitmap(file, Math.max(PREVIEW_SIZE, fullLimit ?? 0));
+  const fullLimit = (size: Size) => (wanted ? sourceLimit(wanted.crop, wanted.longSide, size) : 0);
+  const { bitmap, photo } = await decodeBitmap(file, (size) =>
+    Math.max(PREVIEW_SIZE, fullLimit(size)),
+  );
   const result = {
     look: { linear: false, space, clip: 1 },
     fullWidth: photo.width,
     fullHeight: photo.height,
   };
 
-  if (fullLimit === undefined) {
+  if (!wanted) {
     if (!thumbnails.has(file)) {
       keepThumbnail(file, toThumbnail(bitmap));
     }
@@ -393,13 +404,13 @@ async function decode(
 
   try {
     if (Math.max(bitmap.width, bitmap.height) <= PREVIEW_SIZE) {
-      const full = await shrink(bitmap, within(photo, fullLimit));
+      const full = await shrink(bitmap, within(photo, fullLimit(photo)));
 
       return { ...result, overview: asPixels(bitmap), full: asPixels(full) };
     }
 
     // Reading the file again needs far less memory than making a large picture smaller.
-    const smaller = await decodeSmaller(file, PREVIEW_SIZE);
+    const smaller = await decodeSmaller(file, () => PREVIEW_SIZE);
     const overview = smaller?.bitmap ?? (await shrink(bitmap, within(photo, PREVIEW_SIZE)));
 
     return { ...result, overview: asPixels(overview), full: asPixels(bitmap) };

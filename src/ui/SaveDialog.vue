@@ -92,7 +92,12 @@ async function save(): Promise<void> {
   // Everything is decided now, so nothing that happens during a long batch can change it.
   const jobs = chosen.value.map((photo) => {
     const settings = { ...toRaw(settingsOf(photo)) };
-    const source = { id: photo.id, file: toRaw(photo.file), seed: photo.seed };
+    const source = {
+      id: photo.id,
+      file: toRaw(photo.file),
+      seed: photo.seed,
+      crop: toRaw(photo.crop),
+    };
 
     return {
       source,

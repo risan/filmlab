@@ -1,3 +1,4 @@
+import { sourceLimit, type Crop } from "../engine/crop";
 import { LibRaw } from "@colorhythm/libraw-wasm";
 import wasmUrl from "@colorhythm/libraw-wasm/libraw.wasm?url";
 import { decodeSrgb } from "../engine/color";
@@ -20,9 +21,16 @@ export interface RawPhoto {
   clip: number;
 }
 
+/** What the photo in full size is for. */
+export interface WantedFull {
+  /** Long side of the finished picture. */
+  longSide: number;
+  crop: Crop;
+}
+
 type Job =
   | { file: Blob; want: "thumbnail" }
-  | { file: Blob; want: "photo"; limit: number; fullLimit?: number }
+  | { file: Blob; want: "photo"; limit: number; full?: WantedFull }
   /** Every pixel, with the exposure that was found for the photo before. */
   | { file: Blob; want: "details"; clip: number };
 
@@ -196,11 +204,13 @@ interface Developed {
 }
 
 /** Develops to 16-bit numbers, with a long side of `atLeast` when the photo has that many pixels. */
-function develop(raw: LibRaw, atLeast: number): Developed {
+function develop(raw: LibRaw, atLeast: (width: number, height: number) => number): Developed {
   const sensor = [raw.getIWidth(), raw.getIHeight()] as const;
   raw.unpack();
   // At half size, four sensor pixels make one. That skips the slow work of guessing the missing colours.
-  raw.setHalfSize(Math.max(...sensor) / 2 >= atLeast ? 1 : 0);
+  // Which side is up is not known yet, so the answer has to be enough for both.
+  const needed = Math.max(atLeast(...sensor), atLeast(sensor[1], sensor[0]));
+  raw.setHalfSize(Math.max(...sensor) / 2 >= needed ? 1 : 0);
   raw.setOutputColor(REC2020);
   raw.setOutputBps(16);
   raw.setGamma(0, 1);
@@ -242,11 +252,21 @@ function toLight(photo: RawPixels, gain: number): void {
   }
 }
 
-async function openPhoto(raw: LibRaw, limit: number, fullLimit?: number): Promise<RawPhoto> {
+async function openPhoto(raw: LibRaw, limit: number, wanted?: WantedFull): Promise<RawPhoto> {
   const preview = embeddedPreview(raw);
-  const { photo, ...size } = develop(raw, fullLimit ?? limit * 0.75);
+  const { photo, ...size } = develop(raw, (width, height) =>
+    wanted ? sourceLimit(wanted.crop, wanted.longSide, { width, height }) : limit * 0.75,
+  );
   const overview = reduce(photo, limit);
-  let full = fullLimit ? reduce(photo, fullLimit) : undefined;
+  let full = wanted
+    ? reduce(
+        photo,
+        sourceLimit(wanted.crop, wanted.longSide, {
+          width: size.fullWidth,
+          height: size.fullHeight,
+        }),
+      )
+    : undefined;
 
   // The two are sent away separately, so they cannot share memory.
   if (full?.data === overview.data) {
@@ -312,13 +332,13 @@ serve<Job>(async (job) => {
     }
 
     if (job.want === "details") {
-      const { photo } = develop(raw, Infinity);
+      const { photo } = develop(raw, () => Infinity);
       toLight(photo, job.clip);
 
       return { result: photo, transfer: [photo.data.buffer] };
     }
 
-    const photo = await openPhoto(raw, job.limit, job.fullLimit);
+    const photo = await openPhoto(raw, job.limit, job.full);
     const transfer = [photo.overview.data.buffer, ...(photo.full ? [photo.full.data.buffer] : [])];
 
     return { result: photo, transfer };

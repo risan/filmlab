@@ -1,12 +1,14 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, toRaw, useTemplateRef, watch } from "vue";
+import { framing, WHOLE } from "../engine/crop";
 import { dragging, settingsOf, type PhotoItem } from "../store";
-import { clearSmall, drawSmall } from "./engine-host";
+import { clearSmall, drawSmall, restored } from "./engine-host";
 
 const { photo } = defineProps<{ photo: PhotoItem }>();
 const canvas = useTemplateRef<HTMLCanvasElement>("canvas");
 const visible = ref(false);
-const look = computed(() => JSON.stringify(settingsOf(photo)));
+const look = computed(() => JSON.stringify([settingsOf(photo), photo.crop]));
+const size = computed(() => photo.thumbnail && framing(photo.crop ?? WHOLE, photo.thumbnail));
 let turn = 0;
 let shown = "";
 let shownFilm = "";
@@ -14,7 +16,7 @@ let observer: IntersectionObserver | undefined;
 
 /** Shows the photo with its current look. Waits until a slider is let go. */
 watch(
-  [look, () => photo.thumbnail, visible, dragging],
+  [look, () => photo.thumbnail, visible, dragging, restored],
   async () => {
     const mine = ++turn;
     const target = canvas.value;
@@ -54,6 +56,7 @@ watch(
         { ...settingsOf(photo) },
         photo.seed,
         () => mine === turn,
+        toRaw(photo.crop),
       )
     ) {
       shown = wanted;
@@ -85,9 +88,7 @@ onBeforeUnmount(() => {
     height="2"
     :class="{ empty: !photo.thumbnail }"
     :style="{
-      aspectRatio: photo.thumbnail
-        ? `${photo.thumbnail.width} / ${photo.thumbnail.height}`
-        : '3 / 2',
+      aspectRatio: size ? `${size.width} / ${size.height}` : '3 / 2',
     }"
     aria-hidden="true"
   ></canvas>

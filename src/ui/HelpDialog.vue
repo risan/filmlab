@@ -9,6 +9,7 @@ const KEYS: [keys: string, does: string][] = [
   ["O", "Hold to see the original"],
   ["Z", "Zoom to full size and back"],
   ["← →", "Photo before or after"],
+  ["C", "Crop"],
   ["H", "Hide or show the controls"],
   ["?", "This help"],
 ];
@@ -25,7 +26,10 @@ defineExpose({ open: () => dialog.value!.showModal() });
       <li>Choose a film. Every photo gets the same look, unless you choose “This photo only”.</li>
       <li>Change what you like under Edit, then save. The original file stays as it is.</li>
     </ol>
-    <p>Double-click a slider to bring it back to the start.</p>
+    <p>
+      Double-click a slider to bring it back to the start. To change one colour, open “Colour mixer”
+      under Edit and pick it from the photo.
+    </p>
     <section class="keys">
       <h3>Keys</h3>
       <dl>

@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { WHOLE } from "../../src/engine/crop";
 import { DEFAULTS } from "../../src/engine/settings";
-import { serializePresets } from "../../src/presets";
+import { PRESET_FILE_LIMIT, serializePresets } from "../../src/presets";
 import * as store from "../../src/store";
 
 const { photos, active, activeId, shared, settings, change, undo, redo, setOwnLook } = store;
@@ -105,6 +106,54 @@ describe("redo", () => {
   });
 });
 
+it("undoes and redoes a crop, and leaves the look alone", () => {
+  const [first, second] = photos.value;
+  store.setCrop({ ...WHOLE, turns: 1 });
+  store.setCrop({ ...WHOLE, turns: 1, angle: 2 }, "angle");
+  store.setCrop({ ...WHOLE, turns: 1, angle: 3 }, "angle");
+  store.setCrop({ ...WHOLE, turns: 1, angle: 3 });
+  store.endGesture();
+  change({ contrast: 20 });
+  expect(second!.crop).toBeUndefined();
+  activeId.value = second!.id;
+  undo();
+  expect(first!.crop!.angle).toBe(3);
+  undo();
+  expect(activeId.value).toBe(first!.id);
+  expect(first!.crop).toEqual({ ...WHOLE, turns: 1 });
+  undo();
+  expect(first!.crop).toEqual(WHOLE);
+  expect(canUndo.value).toBe(false);
+  redo();
+  redo();
+  redo();
+  expect(first!.crop!.angle).toBe(3);
+  expect(shared.contrast).toBe(20);
+});
+
+it("starts a new step when a gesture goes on with another photo", () => {
+  const [first, second] = photos.value;
+  store.dragging.value = true;
+  store.setCrop({ ...WHOLE, angle: 2 }, "angle");
+  activeId.value = second!.id;
+  expect(store.dragging.value).toBe(false);
+  store.setCrop({ ...WHOLE, angle: 5 }, "angle");
+  undo();
+  expect(second!.crop!.angle).toBe(0);
+  expect(first!.crop!.angle).toBe(2);
+  undo();
+  expect(first!.crop!.angle).toBe(0);
+
+  // The same when a photo gets a look of its own in between.
+  change({ contrast: 5 }, "contrast");
+  activeId.value = second!.id;
+  setOwnLook(true);
+  change({ contrast: 9 }, "contrast");
+  undo();
+  expect(second!.own!.contrast).toBe(5);
+  expect(shared.contrast).toBe(5);
+});
+
 it("goes to the photo before and after, and stops at the ends", () => {
   const [first, second] = photos.value;
   store.showNext(-1);
@@ -139,11 +188,34 @@ describe("the look from last time", () => {
     // Its old default for the levels is not a choice that somebody made.
     expect(await start({ "filmlab.look": first })).toEqual({ ...first, levels: DEFAULTS.levels });
     expect(await start({ "filmlab.look": first, "filmlab.look2": second })).toEqual(second);
+    const third = { ...second, curve: "0,9 255,255" };
+    expect(await start({ "filmlab.look2": second, "filmlab.look3": third })).toEqual(third);
     expect(await start({})).toEqual(DEFAULTS);
   });
 });
 
 describe("storing presets", () => {
+  it("takes over the old list once, and an older tab cannot damage the new one", async () => {
+    const preset = (name: string, curve = "") => ({ name, settings: { ...DEFAULTS, curve } });
+    const saved = new Map([["filmlab.presets", serializePresets([preset("Old")])]]);
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => saved.get(key) ?? null,
+      setItem: (key: string, value: string) => saved.set(key, value),
+    });
+    vi.resetModules();
+    const fresh = await import("../../src/store");
+    expect(fresh.presets.value.map(({ name }) => name)).toEqual(["Old"]);
+    fresh.setPresets([preset("Old"), preset("New", "0,9 255,255")]);
+    // The older tab writes what it knows.
+    saved.set("filmlab.presets", serializePresets([preset("Old")]));
+    fresh.followStorage({ key: "filmlab.presets" });
+    expect(fresh.presets.value).toHaveLength(2);
+    vi.resetModules();
+    const later = await import("../../src/store");
+    expect(later.presets.value[1]!.settings.curve).toBe("0,9 255,255");
+    vi.unstubAllGlobals();
+  });
+
   it("says so when the browser does not store them", () => {
     vi.stubGlobal("localStorage", {
       setItem() {
@@ -176,7 +248,7 @@ describe("storing presets", () => {
     full = true;
     store.deletePreset(store.presets.value[0]!);
     expect(store.message.value).toContain("did not store");
-    expect(saved.get("filmlab.presets")).toContain("Summer");
+    expect(saved.get("filmlab.presets3")).toContain("Summer");
     full = false;
     store.setPresets([{ name: "Summer", settings: { ...DEFAULTS } }]);
     store.deletePreset(store.presets.value[0]!);
@@ -200,14 +272,14 @@ describe("storing presets", () => {
     const [a, b, c] = [preset("A"), preset("B"), preset("C")];
     store.setPresets([a, b, c]);
     store.deletePreset(b);
-    saved.set("filmlab.presets", serializePresets([a, c, preset("D")]));
-    store.followStorage({ key: "filmlab.presets" });
+    saved.set("filmlab.presets3", serializePresets([a, c, preset("D")]));
+    store.followStorage({ key: "filmlab.presets3" });
     store.messageAction.value!.run();
     expect(names()).toEqual(["A", "B", "C", "D"]);
     // One with the same name that was made since then is the newer one.
     store.deletePreset(store.presets.value[1]!);
-    saved.set("filmlab.presets", serializePresets([a, preset("B", 50)]));
-    store.followStorage({ key: "filmlab.presets" });
+    saved.set("filmlab.presets3", serializePresets([a, preset("B", 50)]));
+    store.followStorage({ key: "filmlab.presets3" });
     store.messageAction.value!.run();
     expect(names()).toEqual(["A", "B"]);
     expect(store.presets.value[1]!.settings.contrast).toBe(50);
@@ -263,7 +335,7 @@ describe("storing presets", () => {
     const before = store.presets.value;
     await store.importPresets(new File(["[]"], "x.json"));
     expect(store.message.value).toContain("not a preset file");
-    await store.importPresets(new File([new Uint8Array(2_000_001)], "x.json"));
+    await store.importPresets(new File([new Uint8Array(PRESET_FILE_LIMIT + 1)], "x.json"));
     expect(store.message.value).toContain("too large");
     expect(store.presets.value).toBe(before);
   });

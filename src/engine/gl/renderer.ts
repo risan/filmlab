@@ -1,4 +1,16 @@
 import { XYZ_TO_SRGB, multiply, RGB_TO_XYZ } from "../color";
+import type { Framing } from "../crop";
+import {
+  curvesKey,
+  EDIT_CURVE_SIZE,
+  EDIT_KEYS,
+  editCurves,
+  mixerValues,
+  toneValues,
+  usesCurves,
+  usesMixer,
+  usesTones,
+} from "../edit";
 import {
   CURVE_SIZE,
   DENSITY_HEADROOM,
@@ -10,7 +22,7 @@ import {
 } from "../film-model";
 import { FORMATS, type Settings } from "../settings";
 import { filmInfo, LAB_SCAN, TC_SIZE } from "../stocks";
-import type { FilmInfo, Tables, Vec3 } from "../types";
+import type { FilmInfo, Mat3, Tables, Vec3 } from "../types";
 import { Context, Program, type Target, type TargetFormat } from "./context";
 import type { PhotoLook, PhotoTexture } from "./photo";
 import { BLUR, BLUR_RADIUS, EXPOSE, FINISH, HALVE, INHIBIT, PRESENT, SPREAD } from "./shaders";
@@ -30,7 +42,9 @@ export interface Shot {
   /** Whole photo at a moderate size: light from far away reaches every part of the picture. */
   overview: PhotoTexture;
   look: PhotoLook;
-  /** Changes when the photo changes. */
+  /** The part of the photo that is in the picture. */
+  framing: Pick<Framing, "toPhoto" | "reach">;
+  /** Changes when the photo or its crop changes. */
   id: string;
   seed: number;
 }
@@ -139,19 +153,12 @@ export class Renderer {
   setPhoto(
     program: Program,
     photo: PhotoTexture,
-    look: PhotoLook,
-    frameWidth: number,
-    frameHeight: number,
+    { look, framing }: Shot,
+    frame: Pick<View, "frameWidth" | "frameHeight">,
   ): void {
     program
       .texture("uPhoto", photo.texture)
-      .float(
-        "uPhotoMap",
-        -photo.left / photo.width,
-        -photo.top / photo.height,
-        1 / (frameWidth * photo.width),
-        1 / (frameHeight * photo.height),
-      )
+      .matrix("uPhotoMap", textureMap(photo, framing, frame))
       .int("uLinear", look.linear ? 1 : 0)
       .matrix("uToSrgb", multiply(XYZ_TO_SRGB, RGB_TO_XYZ[look.space]));
   }
@@ -160,17 +167,18 @@ export class Renderer {
   expose(
     target: Target,
     view: View,
-    { look }: Shot,
+    shot: Shot,
     photo: PhotoTexture,
     textures: TableTextures,
     settings: Settings,
   ): void {
+    const { look } = shot;
     const film = filmInfo(settings.film);
     const gain = layerExposure(settings, textures.tables.grayOffsetEv).map((ev) => 2 ** ev);
     this.context.attach([target]);
     this.context.gl.viewport(0, 0, view.width, view.height);
     const program = this.programs.expose.use();
-    this.setPhoto(program, photo, look, view.frameWidth, view.frameHeight);
+    this.setPhoto(program, photo, shot, view);
     program
       .texture("uExposure", textures.exposure)
       .float("uOrigin", view.x, view.y)
@@ -197,7 +205,7 @@ export class Renderer {
     this.clear(background);
     gl.enable(gl.SCISSOR_TEST);
     const program = this.programs.present.use();
-    this.setPhoto(program, shot.photo, shot.look, view.frameWidth, view.frameHeight);
+    this.setPhoto(program, shot.photo, shot, view);
     program
       .texture("uFilm", film.texture)
       .float("uOrigin", view.x, view.y)
@@ -247,6 +255,7 @@ export class Pipeline {
   private light?: { key: string; target: Target };
   private developed?: { key: string; exposure: Target; inhibition: Picture };
   private halation?: { key: string; map: Target };
+  private editCurves?: { key: string; texture: WebGLTexture };
   /** Everything above and all temporary pictures, so nothing is left behind when a step fails. */
   private readonly owned = new Set<Target>();
 
@@ -259,6 +268,8 @@ export class Pipeline {
     this.free(...this.owned);
     this.halation = undefined;
     this.output = undefined;
+    this.renderer.context.delete(this.editCurves?.texture);
+    this.editCurves = undefined;
   }
 
   private target({ width, height }: Size, format: TargetFormat = "half"): Target {
@@ -315,7 +326,7 @@ export class Pipeline {
     capacity: Size,
   ): Target {
     const film = filmInfo(settings.film);
-    const physical: Physical = { film, pixel: pixelSize(settings, view) };
+    const physical: Physical = { film, pixel: pixelSize(settings, view, shot.framing.reach) };
 
     if (this.output?.width !== capacity.width || this.output.height !== capacity.height) {
       this.allocate(capacity);
@@ -374,6 +385,7 @@ export class Pipeline {
       settings.grainSize,
       settings.grainColor,
       settings.strength,
+      ...EDIT_KEYS.map((key) => settings[key]),
       shot.seed,
     ].join("|");
 
@@ -407,10 +419,12 @@ export class Pipeline {
     const grain = ((settings.grain / 100) * sharpening) / pixel;
     // Fine grain stays at every position of the slider: the blotches take at most two thirds.
     const ownShare = settings.grainColor / (settings.grainColor + 50);
+    // Making a texture takes the place of one that is in use, so this comes before all others.
+    const curves = this.curveTexture(settings);
     context.attach([output]);
     gl.viewport(0, 0, view.width, view.height);
     const program = programs.finish.use();
-    this.renderer.setPhoto(program, shot.photo, shot.look, view.frameWidth, view.frameHeight);
+    this.renderer.setPhoto(program, shot.photo, shot, view);
     setPicture(program, "uInhibition", inhibition, view);
     program
       .texture("uCurves", textures.curves)
@@ -429,8 +443,56 @@ export class Pipeline {
       .seed("uSeed", shot.seed)
       .float("uStrength", settings.strength / 100)
       .int("uMono", film.mono ? 1 : 0)
-      .float("uDither", this.outputFormat === "byte" ? 1 : 0)
-      .draw();
+      .float("uDither", this.outputFormat === "byte" ? 1 : 0);
+    this.setEdits(program, curves, shot, settings, view);
+    program.draw();
+  }
+
+  /** What is not in use is switched off, so a picture without edits stays exactly as it was. */
+  private setEdits(
+    program: Program,
+    curves: WebGLTexture | undefined,
+    shot: Shot,
+    settings: Settings,
+    view: View,
+  ): void {
+    program
+      .texture("uOverview", shot.overview.texture)
+      .matrix("uOverviewMap", textureMap(shot.overview, shot.framing, view))
+      .float("uClarity", settings.clarity / 100)
+      .int("uUseCurves", usesCurves(settings) ? 1 : 0)
+      .texture("uEditCurves", curves ?? shot.overview.texture)
+      .int("uUseMixer", usesMixer(settings) ? 1 : 0)
+      .vectors("uMixer", mixerValues(settings))
+      .float("uVibrance", settings.vibrance / 100)
+      .int("uUseTones", usesTones(settings) ? 1 : 0)
+      .vectors("uTones", toneValues(settings))
+      .float("uToneBalance", settings.toneBalance / 100)
+      .float("uVignette", (settings.vignette / 100) * 0.8, (settings.vignetteSize / 100) * 0.9)
+      .float("uFrame", view.frameWidth, view.frameHeight);
+  }
+
+  private curveTexture(settings: Settings): WebGLTexture | undefined {
+    if (!usesCurves(settings)) {
+      return undefined;
+    }
+
+    const key = curvesKey(settings);
+
+    if (this.editCurves?.key !== key) {
+      const { context } = this.renderer;
+      context.delete(this.editCurves?.texture);
+      this.editCurves = undefined;
+      this.editCurves = {
+        key,
+        texture: context.create(
+          () => context.table(EDIT_CURVE_SIZE, 1, editCurves(settings)),
+          (texture) => context.delete(texture),
+        ),
+      };
+    }
+
+    return this.editCurves.texture;
   }
 
   private drawLight(
@@ -591,7 +653,8 @@ export class Pipeline {
     const frame = Math.max(frameWidth, frameHeight);
     const { halation } = filmTraits(film);
     // Sigmas as a share of the picture's long side.
-    const scale = settings.halationSize / 100 / (FORMATS[settings.format]!.width * 1000);
+    const filmWidth = FORMATS[settings.format]!.width * 1000 * shot.framing.reach;
+    const scale = settings.halationSize / 100 / filmWidth;
     const long = Math.round(
       Math.min(
         HALATION_MAP_LIMIT,
@@ -708,13 +771,32 @@ function emulsionBlur(settings: Settings, pixel: number): { narrow: Vec3; wide: 
 }
 
 /** Size of one pixel on the film, in micrometres. */
-function pixelSize(settings: Settings, { frameWidth, frameHeight }: Frame): number {
-  return (FORMATS[settings.format]!.width * 1000) / Math.max(frameWidth, frameHeight);
+function pixelSize(settings: Settings, { frameWidth, frameHeight }: Frame, reach: number): number {
+  return (FORMATS[settings.format]!.width * 1000 * reach) / Math.max(frameWidth, frameHeight);
 }
 
-/** Pixels around a tile that influence it. */
-export function tileMargin(settings: Settings, frame: Frame): number {
-  const pixel = pixelSize(settings, frame);
+/** From pixels of the picture to places in a texture that holds all of a photo or a part of it. */
+function textureMap(
+  photo: PhotoTexture,
+  { toPhoto: m }: Pick<Framing, "toPhoto">,
+  { frameWidth, frameHeight }: Frame,
+): Mat3 {
+  return [
+    m[0] / (frameWidth * photo.width),
+    m[1] / (frameHeight * photo.width),
+    (m[2] - photo.left) / photo.width,
+    m[3] / (frameWidth * photo.height),
+    m[4] / (frameHeight * photo.height),
+    (m[5] - photo.top) / photo.height,
+    0,
+    0,
+    1,
+  ];
+}
+
+/** Pixels around a tile that influence it. `reach` is explained at Framing. */
+export function tileMargin(settings: Settings, frame: Frame, reach = 1): number {
+  const pixel = pixelSize(settings, frame, reach);
   const { narrow, wide } = emulsionBlur(settings, pixel);
   const sigma = settings.couplerRadius / pixel;
 
