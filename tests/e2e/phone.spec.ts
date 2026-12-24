@@ -6,31 +6,59 @@ const FINGERS = "Only in Chromium, a test can move fingers over the screen";
 test("the top bar fits every screen with every size of text", async ({ page }) => {
   await openApp(page);
 
-  for (const text of [16, 20, 24, 32]) {
-    // People can ask their browser for larger text.
-    await page.evaluate((size) => {
-      document.documentElement.style.fontSize = `${size}px`;
-    }, text);
+  /** What the top bar shows. People can ask their browser for larger text. */
+  const measure = () =>
+    page.evaluate(() => {
+      const header = document.querySelector("header")!;
+      const title = header.querySelector("h1")!;
+      const isShown = (part: string) =>
+        header.querySelector<HTMLElement>(part)!.getClientRects().length > 0;
 
-    for (const width of [320, 360, 390, 412, 450, 480, 500, 568, 600, 667, 700, 844, 900, 1280]) {
-      await page.setViewportSize({ width, height: 390 });
-      const { right, words, name } = await page.evaluate(() => {
-        const header = document.querySelector("header")!;
-        const parts = [...header.children].map((part) => part.getBoundingClientRect().right);
+      return [16, 20, 24, 32].map((text) => {
+        document.documentElement.style.fontSize = `${text}px`;
 
         return {
-          right: Math.max(...parts),
-          words: header.querySelector<HTMLElement>(".word")!.offsetWidth > 0,
-          name: getComputedStyle(header.querySelector("h1")!).fontSize !== "0px",
+          text,
+          right: Math.max(
+            ...[...header.children].map((part) => part.getBoundingClientRect().right),
+          ),
+          words: isShown(".word"),
+          photos: isShown(".wide-only"),
+          name: getComputedStyle(title).fontSize !== "0px",
+          isCut: title.scrollWidth > title.clientWidth,
         };
       });
-      const where = `at ${width}, text ${text}`;
-      expect(right, where).toBeLessThanOrEqual(width);
+    });
 
-      // Nothing goes away before it has to.
-      if (text === 16) {
-        expect(words, where).toBe(width >= 360);
-        expect(name, where).toBe(width >= 450);
+  for (const hasFont of [true, false]) {
+    if (!hasFont) {
+      // Until the font is there, and when it never comes, another one stands in.
+      await page.route("**/*.woff2", (route) => route.abort());
+      await page.reload();
+      await expect(page.getByRole("button", { name: "Save", exact: true })).toBeVisible();
+    }
+
+    for (const width of [
+      320, 360, 390, 412, 450, 480, 500, 559, 560, 600, 640, 667, 728, 844, 900, 1280,
+    ]) {
+      for (const height of [390, 800]) {
+        await page.setViewportSize({ width, height });
+
+        for (const { text, right, words, photos, name, isCut } of await measure()) {
+          const where = `${width} x ${height}, text ${text}, ${hasFont ? "own" : "other"} font`;
+          expect(right, where).toBeLessThanOrEqual(width);
+
+          if (hasFont) {
+            expect(isCut, where).toBe(false);
+          }
+
+          // Nothing goes away before it has to.
+          if (text === 16) {
+            expect(words, where).toBe(width >= 360);
+            expect(name, where).toBe(width >= 450);
+            expect(photos, where).toBe(width >= 500);
+          }
+        }
       }
     }
   }

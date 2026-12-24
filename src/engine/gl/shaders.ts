@@ -27,6 +27,7 @@ uniform sampler2D uPhoto;
 uniform mat3 uPhotoMap; // pixel to texture coordinate: crop, turn and the part of the photo in the texture
 uniform bool uLinear; // RAW: values are scene light, without a camera look
 uniform mat3 uToSrgb;
+uniform mat3 uToWide; // from sRGB to P3
 
 const float CONTRAST = 1.35;
 const float PEAK = 1.03;
@@ -35,6 +36,12 @@ const float GRAY_ODDS = (GRAY / PEAK) / (1.0 - GRAY / PEAK);
 
 vec3 photoAt(vec2 pixel) {
   return max(texture(uPhoto, (uPhotoMap * vec3(pixel, 1.0)).xy, -0.5).rgb, 0.0);
+}
+
+// For steps that work on each channel, which need the same space in every browser. Pure sRGB red is at the limit in
+// sRGB, and would become far too bright there, but it is not in P3. Rounding can go below zero.
+vec3 widen(vec3 value) {
+  return max(uToWide * value, 0.0);
 }
 
 // A typical camera curve: contrast in the middle, soft shoulders at both ends.
@@ -72,13 +79,10 @@ uniform vec3 uGain;
 uniform float uFlatten;
 uniform float uLights;
 uniform float uClip; // value at which the camera lost all detail
-uniform mat3 uToWide; // from sRGB to P3
 out vec4 color;
 
 void main() {
-  // The next steps work on each channel, so they need the same space in every browser. Pure sRGB red is at the
-  // limit in sRGB, and would become far too bright there, but it is not in P3. Rounding can go below zero.
-  vec3 value = max(uToWide * photoAt(gl_FragCoord.xy + uOrigin), 0.0);
+  vec3 value = widen(photoAt(gl_FragCoord.xy + uOrigin));
   float clipped = smoothstep(0.85, 1.0, max(value.r, max(value.g, value.b)) / uClip);
   vec3 light = uLinear ? value : mix(value, undoCameraCurve(value), uFlatten);
   vec3 xyz = max(uToXyz * (light * exp2(uLights * clipped)), 0.0);
@@ -290,7 +294,7 @@ vec3 clarify(vec3 result, vec2 pixel) {
   ivec2 size = textureSize(uOverview, 0);
   float level = max(0.0, log2(float(max(size.x, size.y)) / 24.0));
   vec3 around = mix(softAt(place, floor(level)), softAt(place, floor(level) + 1.0), fract(level));
-  float detail = log2((dot(photoAt(pixel), LIGHTNESS) + 0.002) / (dot(around, LIGHTNESS) + 0.002));
+  float detail = log2((dot(widen(photoAt(pixel)), LIGHTNESS) + 0.002) / (dot(widen(around), LIGHTNESS) + 0.002));
   float light = dot(result, LIGHTNESS);
 
   // Black and white stay where they are.

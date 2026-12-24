@@ -162,6 +162,7 @@ export class Renderer {
       .texture("uPhoto", photo.texture)
       .matrix("uPhotoMap", textureMap(photo, framing, frame))
       .int("uLinear", look.linear ? 1 : 0)
+      .matrix("uToWide", look.space === "srgb" ? SRGB_TO_P3 : UNCHANGED)
       .matrix("uToSrgb", multiply(XYZ_TO_SRGB, RGB_TO_XYZ[look.space]));
   }
 
@@ -175,7 +176,6 @@ export class Renderer {
     settings: Settings,
   ): void {
     const { look } = shot;
-    const isBasic = look.space === "srgb";
     const film = filmInfo(settings.film);
     const gain = layerExposure(settings, textures.tables.grayOffsetEv).map((ev) => 2 ** ev);
     this.context.attach([target]);
@@ -185,8 +185,7 @@ export class Renderer {
     program
       .texture("uExposure", textures.exposure)
       .float("uOrigin", view.x, view.y)
-      .matrix("uToWide", isBasic ? SRGB_TO_P3 : UNCHANGED)
-      .matrix("uToXyz", sceneMatrix(isBasic ? "p3" : look.space, settings))
+      .matrix("uToXyz", sceneMatrix(look.space === "srgb" ? "p3" : look.space, settings))
       .float("uGain", ...gain)
       .float("uFlatten", settings.flatten / 100)
       .float("uLights", settings.lights + filmTraits(film).lights)

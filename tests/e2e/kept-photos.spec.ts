@@ -29,6 +29,38 @@ const test = base.extend({
   },
 });
 
+interface Write {
+  time: number;
+  record: { id: string; removed?: boolean; crop?: { turns: number; angle: number } };
+}
+
+declare global {
+  interface Window {
+    /** The photos that the page has given to the storage. */
+    writes: Write[];
+    /** Lets everything run that does not wait for a timer or for the browser. */
+    withoutWaiting(): Promise<void>;
+  }
+}
+
+const watchWrites = (page: Page) =>
+  page.evaluate(() => {
+    const { put } = IDBObjectStore.prototype;
+    window.writes = [];
+    window.withoutWaiting = async () => {
+      for (let i = 0; i < 100; i++) {
+        await Promise.resolve();
+      }
+    };
+    IDBObjectStore.prototype.put = function (...values) {
+      if (this.name === "photos") {
+        window.writes.push({ time: performance.now(), record: values[0] });
+      }
+
+      return put.apply(this, values);
+    };
+  });
+
 const frames = (page: Page) => page.getByRole("button", { name: /^Photo \d/ });
 const names = (page: Page) =>
   frames(page).evaluateAll((all) => all.map((frame) => frame.getAttribute("aria-label")));
@@ -42,6 +74,7 @@ const stored = (page: Page) =>
         photos: number;
         files: number;
         bytes: number;
+        ids: string[];
         looks: unknown[];
         removed: number;
         thumbnails: number;
@@ -55,6 +88,7 @@ const stored = (page: Page) =>
             open.result.close();
             resolve({
               photos: photos.result.length,
+              ids: photos.result.map(({ id }) => id).sort(),
               files: files.result.length,
               bytes: files.result.reduce((sum: number, file: File) => sum + file.size, 0),
               removed: photos.result.filter((photo) => photo.removed).length,
@@ -189,56 +223,62 @@ test("a single edit is stored at once, and a moving slider only now and then", a
   await expect.poll(async () => (await stored(page)).thumbnails).toBe(3);
   await openTab(page, "Crop");
   await page.waitForTimeout(500);
-  const count = () => {
-    const { put } = IDBObjectStore.prototype;
-    const counter = { puts: 0 };
-    IDBObjectStore.prototype.put = function (...values) {
-      counter.puts++;
-
-      return put.apply(this, values);
-    };
-    Object.assign(window, { counter });
-  };
-  await page.evaluate(count);
+  await watchWrites(page);
   // Safari drops what is still waiting when the page ends. Coming back to the page has nothing to store.
   const atOnce = await button(page, "Turn right").evaluate(async (turn: HTMLElement) => {
     document.dispatchEvent(new Event("visibilitychange"));
     turn.click();
-    await new Promise((resolve) => {
-      setTimeout(resolve, 20);
-    });
+    await window.withoutWaiting();
 
-    return (window as never as { counter: { puts: number } }).counter.puts;
+    return window.writes.map(({ record }) => record.crop?.turns);
   });
-  expect(atOnce).toBe(1);
+  expect(atOnce).toEqual([1]);
 
   // Also while a removed photo can still be brought back.
   await button(page, "Remove photo.heic").click();
   await expect(button(page, "Bring back")).toBeVisible();
   await expect.poll(async () => (await stored(page)).removed).toBe(1);
   await page.waitForTimeout(400);
-  const { whileMoving, time } = await page
+  const { times, steps, first, last } = await page
     .getByRole("slider", { name: "Straighten" })
     .evaluate(async (slider: HTMLInputElement) => {
-      const { counter } = window as never as { counter: { puts: number } };
-      counter.puts = 0;
-      const start = performance.now();
-      const elapsed = () => performance.now() - start;
+      const { writes } = window;
+      writes.length = 0;
+      const steps: number[] = [];
+      let first = 0;
+      const elapsed = () => performance.now() - steps[0]!;
 
       // A slow computer needs longer for the same number of movements.
-      for (let i = 1; elapsed() < 800 || (counter.puts < 2 && elapsed() < 10_000); i++) {
+      for (
+        let i = 1;
+        i === 1 || elapsed() < 1000 || (writes.length < 3 && elapsed() < 15_000);
+        i++
+      ) {
+        steps.push(performance.now());
         slider.value = String((i % 20) / 2 + 1);
         slider.dispatchEvent(new Event("input", { bubbles: true }));
+        await window.withoutWaiting();
+        first ||= writes.length;
         await new Promise((resolve) => {
           setTimeout(resolve, 20);
         });
       }
 
-      return { whileMoving: counter.puts, time: elapsed() };
+      return { times: writes.map(({ time }) => time), steps, first, last: Number(slider.value) };
     });
-  expect(whileMoving).toBeGreaterThan(1);
-  // One in 300 milliseconds, the first at once, and a few more for the photo that was removed.
-  expect(whileMoving).toBeLessThan(time / 300 + 3.4);
+  expect(first).toBe(1);
+  expect(times.length).toBeGreaterThan(2);
+
+  for (const [i, time] of times.slice(1).entries()) {
+    const due = times[i]! + 300;
+    // Timers may be a little early.
+    expect(time).toBeGreaterThan(due - 5);
+    // Counted in movements, because a slow computer is late with everything.
+    expect(steps.filter((step) => step > due && step < time).length).toBeLessThan(4);
+  }
+
+  // Where the slider stopped is stored as well.
+  await expect.poll(() => page.evaluate(() => window.writes.at(-1)!.record.crop?.angle)).toBe(last);
 });
 
 test("removed photos are deleted from the browser, and can be brought back at once", async ({
@@ -267,29 +307,25 @@ test("removed photos are deleted from the browser, and can be brought back at on
   await button(page, "Remove all").first().click();
   await expect(page.getByText("Drop photos here")).toBeVisible();
   await expect.poll(() => stored(page)).toMatchObject({ photos: 3, files: 3, removed: 3 });
+  const { ids } = await stored(page);
   // Edits wait for a moment, but this must not: a page that ends before would delete the photos.
   // Until it is done, the browser asks before it leaves.
-  const storedAtOnce = await button(page, "Bring back").evaluate(async (back: HTMLElement) => {
-    const { put } = IDBObjectStore.prototype;
-    // Not a count: a photo may be stored again when it gets its small picture.
-    const ids = new Set<string>();
-    IDBObjectStore.prototype.put = function (...values) {
-      const asks = !dispatchEvent(new Event("beforeunload", { cancelable: true }));
-
-      if (asks) {
-        ids.add(values[0].id);
-      }
-
-      return put.apply(this, values);
-    };
+  await watchWrites(page);
+  const back = await button(page, "Bring back").evaluate(async (back: HTMLElement) => {
     back.click();
-    await new Promise((resolve) => {
-      setTimeout(resolve, 20);
-    });
+    await window.withoutWaiting();
+    // Looked at first, because the question before leaving stores what is still waiting.
+    const ids = window.writes
+      .filter(({ record }) => !record.removed)
+      .map(({ record }) => record.id);
 
-    return ids.size;
+    return {
+      // A photo may be stored again when it gets its small picture.
+      ids: [...new Set(ids)].sort(),
+      asks: !dispatchEvent(new Event("beforeunload", { cancelable: true })),
+    };
   });
-  expect(storedAtOnce).toBe(3);
+  expect(back).toEqual({ ids, asks: true });
   await expect.poll(() => stored(page)).toMatchObject({ photos: 3, files: 3, removed: 0 });
   expect(
     await page.evaluate(() => dispatchEvent(new Event("beforeunload", { cancelable: true }))),
