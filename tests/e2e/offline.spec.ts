@@ -79,7 +79,6 @@ class Site {
       "Content-Type": TYPES[extname(file)] ?? "application/octet-stream",
       "Content-Encoding": "gzip",
       "Content-Length": packed.length,
-      // So that only the service worker can have it.
       "Cache-Control": "no-store",
     });
 
@@ -126,7 +125,8 @@ const storedFiles = (page: Page) =>
   page.evaluate(async () => {
     const cache = await caches.open("filmlab");
 
-    return (await cache.keys()).map(({ url }) => new URL(url).pathname);
+    // Safari keeps a file twice when two requests for it overlap.
+    return [...new Set((await cache.keys()).map(({ url }) => new URL(url).pathname))];
   });
 const storedFilms = async (page: Page, version = "") =>
   (await storedFiles(page)).filter((path) =>

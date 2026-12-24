@@ -1,3 +1,15 @@
+import { watch } from "vue";
+import { stockUrl } from "./engine/stock-url";
+import { photos, settings } from "./store";
+
+/** Films that somebody looked at before the service worker was there. Later, it sees for itself what is loaded. */
+const films = new Set<string>();
+const stopWatching = watch(
+  () => settings.value.film,
+  (film) => films.add(film),
+  { immediate: true },
+);
+
 /** Lets the app open without internet. See src/service-worker.js. */
 export async function workOffline(): Promise<void> {
   // There is none in the development server.
@@ -28,16 +40,19 @@ export async function workOffline(): Promise<void> {
       await registration.update();
     }
 
-    // What this page loaded before the worker could see it.
-    const used = performance
+    stopWatching();
+    photos.value.forEach(({ own }) => own && films.add(own.film));
+    const loaded = performance
       .getEntriesByType("resource")
       .map(({ name }) => new URL(name))
       .filter(({ origin }) => origin === location.origin)
       .map(({ pathname }) => pathname);
-    // Whoever comes back gets everything, about 6 MB. A first visit only stores what it needs.
-    const all = (isInstalled || !isFirstVisit) && !connection?.saveData;
     const newest = registration.installing ?? registration.waiting ?? registration.active;
-    newest?.postMessage({ all, used });
+    newest?.postMessage({
+      used: [...[...films].map(stockUrl), ...loaded],
+      // Whoever comes back gets everything, about 6 MB. A first visit only stores what it loads anyway.
+      wantsAll: (isInstalled || !isFirstVisit) && !connection?.saveData,
+    });
   } catch {
     // As above.
   }

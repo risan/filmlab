@@ -187,11 +187,10 @@ self.addEventListener("activate", (event) => {
   event.waitUntil(self.clients.claim());
 });
 self.addEventListener("message", (event) => {
-  const { all, used } = event.data;
-  // The decoder that a worker loads by itself is not in the list of the page.
-  const needsDecoder = used.some(isDecoder);
-  const first = [...used.filter(neverChanges), ...(needsDecoder ? REST.filter(isDecoder) : [])];
-  event.waitUntil(storeAll([...first, ...(all ? REST : [])]));
+  const { used, wantsAll } = event.data;
+  // A decoder loads its second part by itself, so the page does not know about that one.
+  const decoders = used.some(isDecoder) ? REST.filter(isDecoder) : [];
+  event.waitUntil(storeAll([...used.filter(neverChanges), ...decoders, ...(wantsAll ? REST : [])]));
 });
 self.addEventListener("fetch", (event) => {
   const { request } = event;
