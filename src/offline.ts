@@ -67,16 +67,16 @@ export async function workOffline(): Promise<void> {
     serviceWorker.register("/sw.js").catch(() => {});
     const { active } = await serviceWorker.ready;
     const version: Version = JSON.parse(list);
-    const told = new Set<string>();
+    const used = new Set<string>();
     // The worker sees most of it by itself, but not what is already in the memory of this page.
     watch(
       [() => settings.value.film, photos],
       () => {
-        const files = [...neededFiles(version)].filter((path) => !told.has(path));
+        const before = used.size;
+        [...neededFiles(version)].forEach((path) => used.add(path));
 
-        if (files.length > 0) {
-          files.forEach((path) => told.add(path));
-          active!.postMessage({ files });
+        if (used.size > before) {
+          active!.postMessage({ used: { version: version.version, files: [...used] } });
         }
       },
       { deep: true, immediate: true },
@@ -84,7 +84,7 @@ export async function workOffline(): Promise<void> {
 
     // Whoever comes back gets everything, about 6 MB. A first visit only stores what it uses.
     if ((isInstalled || !isFirstVisit) && !connection?.saveData) {
-      active!.postMessage({ version });
+      active!.postMessage({ all: version });
     }
   } catch {
     // As above.

@@ -17,25 +17,28 @@ const TYPES: Record<string, string> = {
   ".webmanifest": "application/manifest+json",
 };
 
-const VERSION = /"version":"(\w+)"/.exec(readFileSync("dist/index.html", "utf8"))![1]!;
-/** What has a hash in its name. */
-const HASHED = [...readdirSync("dist/assets"), ...readdirSync("dist/stocks")].filter(
-  (name) => !name.endsWith(".map"),
-);
+const readVersion = () => /"version":"(\w+)"/.exec(readFileSync("dist/index.html", "utf8"))![1]!;
 
 /** The built site on a server that can go away, slow down and publish a new version. */
 class Site {
   private readonly waiting: (() => void)[] = [];
   /** A letter in front of all names that have a hash. The names of the version before are gone then. */
   version = "";
-  isDown = false;
+  private isDown = false;
   /** Requests that get no answer until goOn(), and those that only get the start of one. */
   stuck = /^$/;
   half = /^$/;
   missing = /^$/;
+  isWebPage = /^$/;
   /** Another answer for the page itself. */
   page?: { status: number; html: string };
   requests: string[] = [];
+  /** Only now, because Playwright builds the site after it has read this file. */
+  readonly id = readVersion();
+  /** What has a hash in its name. */
+  private readonly hashed = [...readdirSync("dist/assets"), ...readdirSync("dist/stocks")].filter(
+    (name) => !name.endsWith(".map"),
+  );
 
   constructor(private readonly server: Server) {
     server.on("request", (request, response) => {
@@ -52,6 +55,16 @@ class Site {
     });
   }
 
+  /** Also ends what is still under way. A browser waits for a few open connections before it tries a new one. */
+  goDown(): void {
+    this.isDown = true;
+    this.server.closeAllConnections();
+  }
+
+  goUp(): void {
+    this.isDown = false;
+  }
+
   goOn(): void {
     this.stuck = /^$/;
     this.waiting.splice(0).forEach((answer) => answer());
@@ -60,6 +73,12 @@ class Site {
   private answer(path: string, response: ServerResponse): void {
     if (path === "/" && this.page) {
       response.writeHead(this.page.status, { "Content-Type": "text/html" }).end(this.page.html);
+
+      return;
+    }
+
+    if (this.isWebPage.test(path)) {
+      response.writeHead(200, { "Content-Type": "text/html" }).end("Please sign in");
 
       return;
     }
@@ -84,7 +103,7 @@ class Site {
     if (path === "/" || (isHashed && /\.(js|css)$/.test(path))) {
       let text = body.toString().replace("<body>", `<body data-version="${this.version}">`);
 
-      for (const hashed of [...HASHED, VERSION]) {
+      for (const hashed of [...this.hashed, this.id]) {
         text = text.replaceAll(hashed, this.version + hashed);
       }
 
@@ -154,7 +173,7 @@ const storedLike = async (page: Page, pattern: RegExp) =>
 const everything = (page: Page, version = "") =>
   expect
     .poll(() => storedFiles(page), { timeout: 20_000 })
-    .toContain(`/stored-files/${version}${VERSION}`);
+    .toContain(`/stored-files/${version}${readVersion()}`);
 
 /** Opens the app and waits until it could do so without internet. */
 async function visit(page: Page, site: Site): Promise<void> {
@@ -207,15 +226,15 @@ test("opens without internet after one visit, with the films that were looked at
   await page.locator(".film", { hasText: "Fomapan 100" }).click();
   await expect.poll(() => storedLike(page, /fomapan_100/)).toBe(1);
 
-  site.isDown = true;
+  site.goDown();
   await page.reload();
   await waitForPhoto(page);
   await expect(page.getByRole("heading", { name: "Fomapan 100" })).toBeVisible();
   await isDrawn(page, SAMPLE);
-  site.isDown = false;
+  site.goUp();
   await addPhotos(page, "rotated.jpg");
   await settle(page);
-  site.isDown = true;
+  site.goDown();
   await page.reload();
   await waitForPhoto(page);
   await isDrawn(page, "Photo 1, rotated.jpg");
@@ -244,7 +263,7 @@ test("what was used before the worker was ready is there without internet as wel
   expect(await storedLike(page, /heic/)).toBe(0);
   await settle(page);
 
-  site.isDown = true;
+  site.goDown();
   await page.reload();
   await waitForPhoto(page);
   await expect(page.getByRole("heading", { name: "Velvia 50" })).toBeVisible();
@@ -267,7 +286,7 @@ test("the second visit stores all films and decoders, also when something is mis
   await page.reload();
   await everything(page);
 
-  site.isDown = true;
+  site.goDown();
   await page.goto(`${site.url}#look=3&film=kodak_kodachrome_64`);
   await page.reload();
   await waitForPhoto(page);
@@ -333,18 +352,18 @@ test("a new version is there at once, and takes the place of the old one when it
   await expect.poll(() => storedLike(page, /stocks\/b/), { timeout: 20_000 }).toBeGreaterThan(40);
   await settle(page);
   // Not all of it is here, so the old one is still the better choice without internet.
-  site.isDown = true;
+  site.goDown();
   await page.reload();
   await waitForPhoto(page);
   expect(await versionOf(page)).toBe("");
   await isDrawn(page, SAMPLE);
 
-  site.isDown = false;
+  site.goUp();
   site.missing = /^$/;
   await page.reload();
   await everything(page, "b");
   await expect.poll(() => storedLike(page, /\/(assets|stocks)\/(?!b)/)).toBe(0);
-  site.isDown = true;
+  site.goDown();
   await page.reload();
   await waitForPhoto(page);
   expect(await versionOf(page)).toBe("b");
@@ -358,18 +377,101 @@ for (const [name, change] of [
   ["stops before the scripts of a new version", { version: "b", stuck: /assets\/bindex/ }],
   ["stops before the films of a new version", { version: "b", half: /stocks\/b/ }],
   ["ends in a message of the server", { page: { status: 429, html: "Too many requests" } }],
-  ["ends in the page of a hotel", { page: { status: 200, html: "Please sign in" } }],
 ] as const) {
   test(`a connection that ${name} does not keep anybody from the app`, async ({ page, site }) => {
     await visit(page, site);
     await expect.poll(() => storedLike(page, /samples/)).toBe(3);
     Object.assign(site, change);
+    const start = Date.now();
     await page.goto(site.url, { waitUntil: "commit" });
     await expect(page.getByRole("button", { name: SAMPLE })).toBeVisible({ timeout: 25_000 });
+    // Five seconds, and not again for each file.
+    expect(Date.now() - start).toBeLessThan(9000);
     expect(await versionOf(page)).toBe("");
     await isDrawn(page, SAMPLE);
   });
 }
+
+test("an older version without a list can be published again", async ({ page, site }) => {
+  await visit(page, site);
+  site.page = { status: 200, html: "The version from before" };
+  await page.reload();
+  await expect(page.getByText("The version from before")).toBeVisible();
+});
+
+test("a web page in the place of a script is not stored, and a missing icon does not matter", async ({
+  page,
+  site,
+}) => {
+  site.missing = /icon/;
+  await visit(page, site);
+  site.version = "b";
+  site.isWebPage = /assets\/bindex.*js/;
+  await page.reload();
+  await waitForPhoto(page);
+  expect(await versionOf(page)).toBe("");
+  site.isWebPage = /^$/;
+  await page.reload();
+  await waitForPhoto(page);
+  expect(await versionOf(page)).toBe("b");
+  await isDrawn(page, SAMPLE);
+});
+
+test("without everything, the version opens whose films were used", async ({ page, site }) => {
+  await visit(page, site);
+  await page.getByRole("button", { name: "Black and white" }).click();
+  await page.locator(".film", { hasText: "Fomapan 100" }).click();
+  await expect.poll(() => storedLike(page, /fomapan_100/)).toBe(1);
+  await expect.poll(() => storedLike(page, /stored-used/)).toBe(1);
+  await settle(page);
+  site.version = "b";
+  // It can start, but its films do not arrive.
+  site.stuck = /stocks\/b\w+\/(?!core|kodak_portra_400\.)/;
+  await page.reload();
+  await expect.poll(() => versionOf(page)).toBe("b");
+  await expect(page.getByRole("heading", { name: "Fomapan 100" })).toBeVisible();
+
+  site.goDown();
+  await page.reload();
+  await waitForPhoto(page);
+  expect(await versionOf(page)).toBe("");
+  await isDrawn(page, SAMPLE);
+});
+
+test("two versions that are stored at the same time leave the newer one whole", async ({
+  page,
+  context,
+  site,
+}) => {
+  await visit(page, site);
+  // The second visit stores everything of the first version, and gets stuck with one file.
+  site.stuck = /velvia_50/;
+  await page.reload();
+  await waitForPhoto(page);
+  await settle(page);
+  site.version = "b";
+  const next = await context.newPage();
+  await next.goto(site.url);
+  await waitForPhoto(next);
+  expect(await versionOf(next)).toBe("b");
+  const startOfNext = await storedLike(next, /\/b/);
+  expect(startOfNext).toBeGreaterThan(5);
+  site.version = "";
+  site.goOn();
+  await everything(next);
+  await settle(next);
+  expect(await storedLike(next, /\/b/)).toBeGreaterThanOrEqual(startOfNext);
+
+  site.version = "b";
+  await next.reload();
+  await everything(next, "b");
+  site.goDown();
+  await next.reload();
+  await waitForPhoto(next);
+  expect(await versionOf(next)).toBe("b");
+  await isDrawn(next, SAMPLE);
+  await canBeSaved(next);
+});
 
 test("a message of the server is shown to those who have nothing stored", async ({
   page,
