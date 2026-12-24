@@ -6,12 +6,13 @@ const ENDPOINT = "https://errors.risanb.com/api/ingest";
 const KEY = "6086d6e6be08b47e9a6c9b5951043113";
 
 /**
- * Errors go to Ooops!, the site owner's own error tracker, and only from the live site. `redact`
+ * Errors go to Ooops!, the site owner's own error tracker, and only from the live site. Only the build that is
+ * published there has a release: the tests also open the live address, with a build of this computer. `redact`
  * removes quoted text, links and the fields of objects, which can hold the name of a file. Vue and the engine only print
  * many errors, so the console is captured too.
  */
 export function startErrorReports(origin?: string, release?: string): Client | null {
-  if (origin !== ORIGIN) {
+  if (origin !== ORIGIN || !release) {
     return null;
   }
 

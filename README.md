@@ -65,9 +65,13 @@ copy of the site on another address sends nothing. `src/visits.ts` starts it, `p
 Errors on `filmlab.risanb.com` go to [Ooops!](https://github.com/risan/ooops), the site owner's own error tracker at
 `errors.risanb.com`. A copy of the site on another address sends nothing. `src/errors.ts` starts it.
 
+Only a build in Workers Builds sends reports, because only that one has a release. After `npm run deploy` from a computer,
+the live site sends none until the next build there.
+
 A report holds the error and its stack, the page address without the part after `?` or `#`, the browser, the screen and
-window size, and up to 15 recent steps: pages opened, the kind of control clicked, failed requests, and that something was
-printed as an error or warning. Everything that the code prints with `console.error` or `console.warn` is reported.
+window size, whether that page had the same error before, and up to 15 recent steps: pages opened, the kind of control
+clicked, failed requests, and that something was printed as an error or warning. Everything that the code prints with
+`console.error` or `console.warn` is reported.
 
 A report never holds a photo. Quoted text, links, email addresses and numbers are removed from messages, because they can
 hold the name of a file or typed text. A name without quotes is not recognised, so do not put one into an error message.

@@ -18,8 +18,13 @@ it("sends nothing outside the live site", () => {
     "https://filmlab.example.com",
     `${ORIGIN}:8443`,
   ]) {
-    expect(startErrorReports(origin)).toBeNull();
+    expect(startErrorReports(origin, "0123456")).toBeNull();
   }
+});
+
+it("sends nothing from a build without a release, also on the live address", () => {
+  expect(startErrorReports(ORIGIN)).toBeNull();
+  expect(startErrorReports(ORIGIN, "")).toBeNull();
 });
 
 it("sends an error of the live site to the address that the page allows", async () => {

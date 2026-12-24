@@ -1,8 +1,10 @@
 import { displayContext, observeBrowser } from "./breadcrumbs.js";
 import { fingerprintOf } from "./fingerprint.js";
+import { matchesAny, usablePatterns } from "./noise.js";
 import { installConsoleCapture, installDefaultHooks, safeString } from "./platform.js";
 import { redactFrames, redactName, redactPath, redactText } from "./redact.js";
-export const SDK_NAME = "ooops-js/0.4.0";
+export { STALE_FILES } from "./noise.js";
+export const SDK_NAME = "ooops-js/0.7.0";
 const DEFAULT_FLUSH_MS = 30_000;
 const MAX_BUFFER_ISSUES = 100;
 const MAX_SESSION_ISSUES = 200;
@@ -27,6 +29,8 @@ const BACKOFF_START_MS = 5000;
 const BACKOFF_MAX_MS = 300_000;
 const DEFAULT_RETRY_AFTER_S = 60;
 const SEND_TIMEOUT_MS = 10_000;
+const CHECK_IN_TRIES = 3;
+const CHECK_IN_PAUSE_MS = 2000;
 const LEVELS = new Set(["error", "warning", "info"]);
 const SKIP_ENVIRONMENTS = ["development", "dev", "local", "test"];
 const encoder = new TextEncoder();
@@ -85,8 +89,14 @@ function describeRedacted(error) {
         return clean;
     }
     // The stack repeats the message in V8.
-    const frames = redactFrames(afterMessage(stack, message));
+    const frames = redactFrames(afterMessage(stack, message), userAgent() === "Cloudflare-Workers" && hasHeader(stack, message));
     return { ...clean, stack: [`${clean.type}: ${clean.message.slice(0, MAX_CAUSE_MESSAGE)}`, ...frames].join("\n") };
+}
+// Not when the message was changed after the error was made. Then the old one can
+// still be above the frames.
+function hasHeader(stack, message) {
+    const at = stack.indexOf(`: ${message}\n`);
+    return at !== -1 && /^[\w$]+$/.test(stack.slice(0, at));
 }
 // V8 repeats the message above the frames, and it can hold any text.
 function afterMessage(stack, message) {
@@ -273,6 +283,8 @@ function sendTimeout() {
         return undefined;
     }
 }
+// The issues that this page has counted, also when the app starts the client again.
+const visited = new Set();
 export class Client {
     url;
     base;
@@ -284,8 +296,10 @@ export class Client {
     display;
     collect;
     redact;
+    ignore;
     buffer = new Map();
     session = new Set();
+    onPage = typeof document !== "undefined";
     cleanups = [];
     timer;
     blockedUntil = 0;
@@ -304,6 +318,7 @@ export class Client {
         this.display = options.captureDisplay !== false;
         this.collect = options.breadcrumbs !== false;
         this.redact = options.redact === true;
+        this.ignore = usablePatterns(options.ignore);
         if (this.collect) {
             this.cleanups.push(observeBrowser(options.endpoint, (message, category) => {
                 // A step of the browser holds at most a path, and the status of a request.
@@ -311,7 +326,7 @@ export class Client {
             }));
         }
         if (options.captureUnhandled !== false) {
-            this.cleanups.push(installDefaultHooks(this));
+            this.cleanups.push(installDefaultHooks(this, options.captureNoise === true));
         }
         if (options.captureConsole === true) {
             this.cleanups.push(installConsoleCapture(this, console));
@@ -339,8 +354,14 @@ export class Client {
     }
     captureException(error, opts) {
         try {
+            // As it is, because `redact` removes what an expression could look for. It
+            // never sends the fields of an object, so it does not read them here either.
+            const plain = describeError(error, this.redact && !isError(error) && Object(error) === error ? () => "" : safeString);
+            if (matchesAny(this.ignore, `${plain.type}: ${plain.message}`)) {
+                return;
+            }
             const level = opts?.level && LEVELS.has(opts.level) ? opts.level : "error";
-            const { type, message, stack } = this.redact ? describeRedacted(error) : describeError(error);
+            const { type, message, stack } = this.redact ? describeRedacted(error) : plain;
             this.add(level, type, message, stack, opts, error);
         }
         catch {
@@ -349,11 +370,44 @@ export class Client {
     }
     captureMessage(message, level = "info", opts) {
         try {
-            this.add(LEVELS.has(level) ? level : "info", undefined, this.redact ? redactText(safeString(message)) : safeString(message), undefined, opts);
+            const text = safeString(message);
+            if (matchesAny(this.ignore, text)) {
+                return;
+            }
+            this.add(LEVELS.has(level) ? level : "info", undefined, this.redact ? redactText(text) : text, undefined, opts);
         }
         catch {
             // Never throw into the host app.
         }
+    }
+    /**
+     * Reports that a scheduled job ended well. When the next report is late, Ooops! sends an email.
+     * `every` is the number of minutes between two runs. Never rejects.
+     */
+    async checkIn(name, every) {
+        try {
+            const body = JSON.stringify({ ...this.base, job: { name, every } });
+            // A lost report is a false alarm, so this tries again, unlike an error in a Worker.
+            for (let tries = 1; tries <= CHECK_IN_TRIES; tries += 1) {
+                const status = await this.post(body).then((response) => response.status, () => 0);
+                if (status >= 400 && status < 500) {
+                    // Not a warning, which captureConsole would send as an event.
+                    console.info(`Ooops! refused the report of the job "${name}" (${status}).`);
+                }
+                if (status !== 0 && status < 500) {
+                    return;
+                }
+                if (tries < CHECK_IN_TRIES) {
+                    await new Promise((resolve) => setTimeout(resolve, CHECK_IN_PAUSE_MS));
+                }
+            }
+        }
+        catch {
+            // Never throw into the host app.
+        }
+    }
+    post(body) {
+        return fetch(this.url, { method: "POST", headers: { "Content-Type": "text/plain" }, body, signal: sendTimeout() });
     }
     /** Waits for a send in flight, then sends what is buffered. Never rejects. */
     async flush() {
@@ -455,10 +509,19 @@ export class Client {
             type: type?.slice(0, MAX_TYPE),
             message: message.slice(0, MAX_MESSAGE),
             count: 1,
+            ...(this.onPage && { visits: this.countVisit(fp) }),
             first_ts: now,
             last_ts: now,
             sample: buildSample(stack, traces, opts, this.trail, this.display, this.redact),
         });
+    }
+    countVisit(fp) {
+        const issue = `${this.url} ${fp}`;
+        if (visited.has(issue)) {
+            return 0;
+        }
+        visited.add(issue);
+        return 1;
     }
     async send() {
         if (this.buffer.size === 0 || Date.now() < this.blockedUntil) {
@@ -470,12 +533,7 @@ export class Client {
             const unsent = chunks.slice(index).flat();
             let response;
             try {
-                response = await fetch(this.url, {
-                    method: "POST",
-                    headers: { "Content-Type": "text/plain" },
-                    body: this.body(chunks[index]),
-                    signal: sendTimeout(),
-                });
+                response = await this.post(this.body(chunks[index]));
             }
             catch {
                 this.backOff();
@@ -536,6 +594,7 @@ export class Client {
                 continue;
             }
             buffered.count = Math.min(MAX_COUNT, buffered.count + item.count);
+            buffered.visits = item.visits === undefined ? undefined : item.visits + (buffered.visits ?? 0);
             buffered.first_ts = Math.min(buffered.first_ts, item.first_ts);
             buffered.last_ts = Math.max(buffered.last_ts, item.last_ts);
             buffered.sample = item.sample ?? buffered.sample;
@@ -543,15 +602,22 @@ export class Client {
     }
 }
 let current = null;
+/** Whether these options send nothing. Says so in the console when the environment is the reason. */
+export function isOff(options) {
+    if (!options || typeof options.endpoint !== "string" || options.endpoint === "" || typeof options.key !== "string" || options.key === "") {
+        return true;
+    }
+    if (options.environment !== undefined && (options.skipEnvironments ?? SKIP_ENVIRONMENTS).includes(options.environment)) {
+        console.info(`Ooops! sends nothing, because the environment is "${options.environment}".`);
+        return true;
+    }
+    return false;
+}
 export function init(options) {
     try {
         current?.close();
         current = null;
-        if (!options || typeof options.endpoint !== "string" || options.endpoint === "" || typeof options.key !== "string" || options.key === "") {
-            return null;
-        }
-        if (options.environment !== undefined && (options.skipEnvironments ?? SKIP_ENVIRONMENTS).includes(options.environment)) {
-            console.info(`Ooops! sends nothing, because the environment is "${options.environment}".`);
+        if (isOff(options)) {
             return null;
         }
         current = new Client(options);
@@ -569,6 +635,9 @@ export function captureException(error, opts) {
 }
 export function captureMessage(message, level, opts) {
     current?.captureMessage(message, level, opts);
+}
+export function checkIn(name, every) {
+    return current ? current.checkIn(name, every) : Promise.resolve();
 }
 export function flush() {
     return current ? current.flush() : Promise.resolve();
