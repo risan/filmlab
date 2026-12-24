@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import vue from "@vitejs/plugin-vue";
 import { loadEnv, type Plugin } from "vite";
 import { defineConfig } from "vitest/config";
+import { buildRelease, publishMaps } from "./src/vendor/ooops/upload-maps.mjs";
 
 type Part = [name: string, folder: string, files: string[], inside?: string[]];
 
@@ -86,6 +87,20 @@ export function sourceLink(sourceUrl = OWN_SOURCE): Plugin {
   };
 }
 
+/** Only `main` in Workers Builds uploads the source maps. Every build deletes them, because they are not public. */
+function sourceMaps(): Plugin {
+  let directory = "";
+
+  return {
+    name: "source-maps",
+    apply: "build",
+    configResolved(config) {
+      directory = config.build.outDir;
+    },
+    closeBundle: () => publishMaps(directory),
+  };
+}
+
 export default defineConfig(({ mode }) => {
   const sourceUrl = loadEnv(mode, ".", "VITE_").VITE_SOURCE_URL;
 
@@ -96,8 +111,15 @@ export default defineConfig(({ mode }) => {
   }
 
   return {
-    plugins: [vue(), sourceLink(sourceUrl), onlyListedPackages(), licenses(sourceUrl)],
-    build: { target: "es2023", chunkSizeWarningLimit: 2200 },
+    plugins: [
+      vue(),
+      sourceLink(sourceUrl),
+      onlyListedPackages(),
+      licenses(sourceUrl),
+      sourceMaps(),
+    ],
+    define: { __RELEASE__: JSON.stringify(buildRelease()) },
+    build: { target: "es2023", sourcemap: "hidden", chunkSizeWarningLimit: 2200 },
     worker: { format: "es", plugins: () => [onlyListedPackages()] },
     // Used only inside workers, where the development server finds them late and reloads the page.
     optimizeDeps: {

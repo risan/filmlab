@@ -13,6 +13,7 @@ import {
 } from "vue";
 import { Engine, type CompareMode, type Layout, type Look } from "../engine/engine";
 import { UnsupportedError } from "../engine/gl/context";
+import { reportError } from "../errors";
 import { filmCard } from "../films";
 import { active, dragging, notify, photos, rollOpen, settings } from "../store";
 import CropBox from "./CropBox.vue";
@@ -104,18 +105,24 @@ onMounted(() => {
       restored.value++;
     };
     created.onError = (error) => {
-      console.error(error);
+      reportError(error);
       notify("Something went wrong while drawing. Try again, or reload the page.");
     };
     setEngine(created);
     matchBackground();
     darkMode.addEventListener("change", matchBackground);
   } catch (error) {
-    console.error(error);
-    engineError.value =
-      error instanceof UnsupportedError
-        ? "Film Lab needs WebGL2, which this browser does not offer. Update your browser, or turn on hardware acceleration in its settings."
-        : "The graphics card could not be started. Reload the page to try again.";
+    const unsupported = error instanceof UnsupportedError;
+
+    if (unsupported) {
+      console.error(error);
+    } else {
+      reportError(error);
+    }
+
+    engineError.value = unsupported
+      ? "Film Lab needs WebGL2, which this browser does not offer. Update your browser, or turn on hardware acceleration in its settings."
+      : "The graphics card could not be started. Reload the page to try again.";
 
     return;
   }

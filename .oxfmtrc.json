@@ -2,6 +2,7 @@
   "$schema": "./node_modules/oxfmt/configuration_schema.json",
   "ignorePatterns": [
     "playwright-report/**",
+    "src/vendor/**",
     "test-results/**",
     "src/engine/data/**",
     "tests/fixtures/**",
