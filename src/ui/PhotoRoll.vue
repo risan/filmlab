@@ -179,7 +179,8 @@ li.active .remove,
   opacity: 1;
 }
 
-@media (max-width: 899px) {
+/* A large phone on its side is wider than 899 pixels. */
+@media (max-width: 899px), (max-height: 500px) {
   .roll {
     --frame-width: 72px;
     --frame-height: 48px;
@@ -200,7 +201,7 @@ li.active .remove,
 }
 
 /* The photo needs the room more, and also shows the name of its film. */
-@media (max-width: 899px) and (max-height: 700px) {
+@media (max-width: 899px) and (max-height: 700px), (max-height: 500px) {
   .print {
     display: none;
   }

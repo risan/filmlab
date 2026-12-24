@@ -57,27 +57,33 @@ test("fits every phone screen, and every control can be reached", async ({ page 
 test("the photo has room on every phone, also between the bars of a browser", async ({ page }) => {
   await openApp(page);
 
-  for (const [width, height, least] of [
-    [320, 480, 80],
-    [375, 500, 90],
-    [375, 553, 120],
-    [320, 568, 120],
-    [390, 664, 160],
-    [412, 839, 240],
-    [568, 320, 120],
+  for (const [width, height, least, names, note] of [
+    [320, 480, 80, false, false],
+    [375, 500, 90, false, false],
+    [375, 553, 120, false, false],
+    [320, 568, 120, false, false],
+    [390, 664, 160, false, true],
+    [412, 839, 240, true, true],
+    // On their sides, also phones that are wider than some computer windows.
+    [568, 320, 120, false, false],
+    [844, 390, 180, false, false],
+    [932, 370, 160, false, false],
   ] as const) {
     await page.setViewportSize({ width, height });
     const size = `${width} by ${height}`;
-    const room = async (part: string) => (await page.locator(part).boundingBox())!.height;
+    const room = async (part: string) =>
+      (await page.locator(part).first().boundingBox())?.height ?? 0;
     expect(await room(".area"), size).toBeGreaterThanOrEqual(least);
-    // The controls and the roll can still be used.
+    // The controls can still be used, and the roll still looks like film.
     expect(await room("#panel"), size).toBeGreaterThanOrEqual(140);
-    expect(await room(".roll .frame"), size).toBeGreaterThanOrEqual(44);
+    expect(await room(".roll .frame"), size).toBe(48);
+    expect(
+      await page.locator(".roll .holes").evaluateAll((rows) => rows.map((row) => row.clientHeight)),
+      size,
+    ).toEqual([12, 12]);
+    expect((await room(".roll .print")) > 0, `names at ${size}`).toBe(names);
+    expect((await room(".sample")) > 0, `note at ${size}`).toBe(note);
   }
-
-  await expect(page.getByText("Yours will never leave your device")).toBeHidden();
-  await page.setViewportSize({ width: 390, height: 664 });
-  await expect(page.getByText("Yours will never leave your device")).toBeVisible();
 });
 
 test("a deleted preset with a long name can be brought back", async ({ page }) => {
@@ -309,6 +315,7 @@ test("the names on the two halves never cover each other, however narrow the pho
       [360, 640, 16],
       [320, 568, 16],
       [320, 568, 24],
+      [320, 480, 16],
       [568, 320, 16],
       [1280, 800, 16],
     ] as const) {

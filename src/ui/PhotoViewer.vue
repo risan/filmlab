@@ -856,7 +856,7 @@ canvas {
   }
 }
 
-@media (max-width: 899px) {
+@media (max-width: 899px), (max-height: 500px) {
   .area {
     margin: var(--space-2) var(--space-2) 0;
   }

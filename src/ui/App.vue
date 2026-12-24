@@ -636,8 +636,8 @@ footer a:hover {
   }
 }
 
-/* Here the photo needs the room more. */
-@media (max-width: 899px) and (max-height: 600px) {
+/* Here the photo needs the room more. A large phone on its side is wider than 899 pixels. */
+@media (max-width: 899px) and (max-height: 600px), (max-height: 500px) {
   .sample {
     display: none;
   }
