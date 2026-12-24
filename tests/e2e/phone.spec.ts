@@ -463,7 +463,29 @@ test("the window to copy a look fits, and its button stays in sight", async ({ p
     await page.getByRole("button", { name: "Copy this look to other photos" }).tap();
     const dialog = page.getByRole("dialog", { name: "Copy this look" });
     await expect(dialog.getByRole("checkbox")).toHaveCount(11);
-    await expect(dialog.getByRole("button", { name: /^Copy to/ })).toBeInViewport({ ratio: 1 });
+    const copy = dialog.getByRole("button", { name: /^Copy to/ });
+    await expect(copy).toBeInViewport({ ratio: 1 });
+    await dialog.getByRole("checkbox").first().check();
+    // Wherever the list is scrolled to, no box to tick covers the button.
+    const { x, y, width, height } = (await copy.boundingBox())!;
+    const found = await dialog.evaluate(
+      (element, { places, middle }) => {
+        const tags = new Set<string>();
+
+        for (let top = 0; top <= element.scrollHeight - element.clientHeight; top += 8) {
+          element.scrollTop = top;
+
+          for (const place of places) {
+            const hit = document.elementFromPoint(place, middle)!;
+            tags.add((hit.closest("button, input, li") ?? hit).tagName);
+          }
+        }
+
+        return [...tags];
+      },
+      { places: [x + 12, x + width / 2, x + width - 12], middle: y + height / 2 },
+    );
+    expect(found).toEqual(["BUTTON"]);
     expect(await dialog.evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0);
     await dialog.getByRole("button", { name: "Cancel" }).tap();
   }

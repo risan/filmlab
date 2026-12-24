@@ -737,7 +737,7 @@ test("the look of one photo is copied to chosen ones", async ({ page }) => {
   await expect(dialog.getByRole("checkbox")).toHaveCount(2);
   await expect(dialog.getByRole("button", { name: "Copy to 0 photos" })).toBeDisabled();
   await dialog.getByRole("button", { name: "Choose all" }).click();
-  await dialog.getByRole("checkbox", { name: "photo.webp" }).uncheck();
+  await dialog.getByRole("checkbox", { name: "Photo 2, photo.webp" }).uncheck();
   await dialog.getByRole("button", { name: "Copy to 1 photo" }).click();
   await expect(dialog).toBeHidden();
   await expect(page.getByText("Copied this look to 1 photo.")).toBeVisible();

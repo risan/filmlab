@@ -9,8 +9,11 @@ const dialog = useTemplateRef<HTMLDialogElement>("dialog");
 /** The pictures only exist while the window is open. */
 const isOpen = ref(false);
 const chosen = ref(new Set<string>());
+/** With their numbers from the roll, because photos can have the same name. */
 const others = computed(() =>
-  photos.value.filter((photo) => photo.id !== activeId.value && !photo.failed),
+  photos.value
+    .map((photo, index) => ({ photo, name: `${index + 1}, ${photo.file.name}` }))
+    .filter(({ photo }) => photo.id !== activeId.value),
 );
 const hasAll = computed(() => chosen.value.size === others.value.length);
 
@@ -27,7 +30,7 @@ function toggle(id: string): void {
 }
 
 function toggleAll(): void {
-  chosen.value = new Set(hasAll.value ? [] : others.value.map((photo) => photo.id));
+  chosen.value = new Set(hasAll.value ? [] : others.value.map(({ photo }) => photo.id));
 }
 
 /** The message, and the photos in the roll, would be behind this window. */
@@ -51,16 +54,16 @@ defineExpose({ open });
         <AppIcon name="check" />{{ hasAll ? "Choose none" : "Choose all" }}
       </button>
       <ul>
-        <li v-for="photo in others" :key="photo.id">
+        <li v-for="{ photo, name } in others" :key="photo.id">
           <label>
             <input
               type="checkbox"
               :checked="chosen.has(photo.id)"
-              :aria-label="photo.file.name"
+              :aria-label="`Photo ${name}`"
               @change="toggle(photo.id)"
             />
             <span class="picture"><RollFrame :photo="photo" /></span>
-            <span class="name">{{ photo.file.name }}</span>
+            <span class="name">{{ name }}</span>
             <span class="film">{{ filmCard(settingsOf(photo).film).name }}</span>
           </label>
         </li>
@@ -143,9 +146,10 @@ input {
   color: var(--muted);
 }
 
-/* Stays in sight below a long list. */
+/* Stays in sight below a long list, and above the boxes to tick. */
 .actions {
   position: sticky;
+  z-index: 2;
   bottom: calc(-1 * var(--space-6));
   display: flex;
   flex-wrap: wrap;

@@ -9,7 +9,7 @@ import {
   readRecords,
   removePhotos,
   storePhoto,
-  updateRecord,
+  updateRecords,
   type PhotoRecord,
 } from "./io/photo-db";
 import type { Thumbnail } from "./io/decode";
@@ -62,6 +62,12 @@ const toRecord = (photo: PhotoItem): PhotoRecord => ({
 const editsOf = ({ own, crop, preview }: PhotoRecord) =>
   JSON.stringify([own, crop, preview !== undefined]);
 
+function withEdits(photo: PhotoItem): { record: PhotoRecord; edits: string } {
+  const record = toRecord(photo);
+
+  return { record, edits: editsOf(record) };
+}
+
 /**
  * Stored photos that nobody wants any more. Those that can still be brought back are only marked: Safari cannot store
  * a file again that came out of the storage before.
@@ -113,10 +119,7 @@ function save(): void {
 
   savePhotos();
 
-  for (const photo of photos.value) {
-    const record = toRecord(photo);
-    update(record, editsOf(record));
-  }
+  update(photos.value.map(withEdits));
 }
 
 /** Stores which photos there are. None of this can wait: when the page ends before, a photo is lost, or comes back. */
@@ -132,14 +135,10 @@ function savePhotos(deletes = true): void {
 
   remove(deleted);
 
-  for (const photo of marked) {
-    update({ ...toRecord(photo), removed: true }, REMOVED);
-  }
-
-  for (const photo of returned) {
-    const record = toRecord(photo);
-    update(record, editsOf(record));
-  }
+  update(
+    marked.map((photo) => ({ record: { ...toRecord(photo), removed: true }, edits: REMOVED })),
+  );
+  update(returned.map(withEdits));
 
   for (const photo of added) {
     const record = toRecord(photo);
@@ -147,29 +146,46 @@ function savePhotos(deletes = true): void {
   }
 }
 
-function update(record: PhotoRecord, edits: string): void {
-  if (!isDifferent(record, edits) || isBroken) {
+/** Stores the changes of several photos as one. A look that was copied to many is never kept by only some of them. */
+function update(changes: { record: PhotoRecord; edits: string }[]): void {
+  const different = changes
+    .filter(({ record, edits }) => isDifferent(record, edits))
+    .map((change) => ({ ...change, before: stored.get(change.record.id)! }));
+
+  if (different.length === 0 || isBroken) {
     return;
   }
 
-  const before = stored.get(record.id)!;
-  const isBack = before === REMOVED;
+  const returned = different.filter(({ before }) => before === REMOVED).length;
 
   // Only a look or a crop. A photo that comes or goes, or gets its small picture, must not hold up the next edit.
-  if (!isBack && edits !== REMOVED && before.endsWith("true]") === edits.endsWith("true]")) {
+  if (
+    different.some(
+      ({ before, edits }) =>
+        before !== REMOVED &&
+        edits !== REMOVED &&
+        before.endsWith("true]") === edits.endsWith("true]"),
+    )
+  ) {
     lastEdit = performance.now();
   }
 
-  stored.set(record.id, edits);
-  onTheirWay += Number(isBack);
-  updateRecord(record)
+  for (const { record, edits } of different) {
+    stored.set(record.id, edits);
+  }
+
+  onTheirWay += returned;
+  updateRecords(different.map(({ record }) => record))
     .catch(() => {
-      // Unlike anything that a photo can have, so it is stored again. One that is still marked as removed goes first.
-      stored.set(record.id, isBack ? REMOVED : "");
+      for (const { record, before } of different) {
+        // Unlike anything that a photo can have, so it is stored again. One that is still marked as removed goes first.
+        stored.set(record.id, before === REMOVED ? REMOVED : "");
+      }
+
       notify("This browser could not keep your last change. Save your work before you leave.");
     })
     .finally(() => {
-      onTheirWay -= Number(isBack);
+      onTheirWay -= returned;
     });
 }
 
