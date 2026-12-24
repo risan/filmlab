@@ -113,6 +113,8 @@ test("counts visits and broken links on the live address, and sends nothing else
     // The preview server has no 404 page.
     const response = await route.fetch({
       url: baseURL + (path === "/old/link" ? "/404.html" : path),
+      // Firefox passes on the live name, and the preview server refuses that.
+      headers: { ...route.request().headers(), host: new URL(baseURL!).host },
     });
     await route.fulfill({ response, headers: { ...response.headers(), ...securityHeaders } });
   });
