@@ -749,7 +749,7 @@ footer a:hover {
  * What the top bar has room for depends on the size of the text as well: the buttons and gaps have a fixed size, the
  * words do not. From 560 pixels, there can be one more button.
  */
-@container app ((width < calc(312px + 11.5rem)) or ((width >= 560px) and (width < calc(360px + 11.5rem)))) {
+@container app ((width < calc(302px + 11.5rem)) or ((width >= 560px) and (width < calc(350px + 11.5rem)))) {
   .wide-only {
     display: none;
   }
@@ -758,7 +758,7 @@ footer a:hover {
 /*
  * The smallest phones have no room for the name next to all buttons. The logo stays.
  */
-@container app ((width < calc(312px + 8.5rem)) or ((width >= 560px) and (width < calc(360px + 8.5rem)))) {
+@container app ((width < calc(302px + 8.5rem)) or ((width >= 560px) and (width < calc(350px + 8.5rem)))) {
   h1 {
     gap: 0;
     font-size: 0;

@@ -39,7 +39,7 @@ test("the top bar fits every screen with every size of text", async ({ page }) =
     }
 
     for (const width of [
-      320, 360, 390, 412, 450, 480, 500, 559, 560, 600, 640, 667, 728, 844, 900, 1280,
+      320, 360, 390, 412, 430, 440, 480, 490, 559, 560, 600, 640, 667, 728, 844, 900, 1280,
     ]) {
       for (const height of [390, 800]) {
         await page.setViewportSize({ width, height });
@@ -55,8 +55,8 @@ test("the top bar fits every screen with every size of text", async ({ page }) =
           // Nothing goes away before it has to.
           if (text === 16) {
             expect(words, where).toBe(width >= 360);
-            expect(name, where).toBe(width >= 450);
-            expect(photos, where).toBe(width >= 500);
+            expect(name, where).toBe(width >= 440);
+            expect(photos, where).toBe(width >= 490);
           }
         }
       }

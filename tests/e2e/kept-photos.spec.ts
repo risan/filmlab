@@ -234,51 +234,86 @@ test("a single edit is stored at once, and a moving slider only now and then", a
   });
   expect(atOnce).toEqual([1]);
 
+  // Edits have a pause now. A photo that goes or comes back does not wait for its end.
+  const marks = await page.evaluate(async () => {
+    const press = async (name: string) => {
+      const found = [...document.querySelectorAll("button")].find(
+        (one) => (one.ariaLabel ?? one.textContent.trim()) === name,
+      );
+      window.writes.length = 0;
+      found!.click();
+      await window.withoutWaiting();
+
+      return window.writes.map(({ record }) => record.removed === true);
+    };
+    // Drawing can take longer than the pause, so the clock stands still.
+    const now = performance.now();
+    performance.now = () => now;
+    await press("Turn right");
+    const marks = { gone: await press("Remove photo.heic"), back: await press("Bring back") };
+    // The clock of the browser again.
+    delete (performance as { now?: () => number }).now;
+
+    return marks;
+  });
+  expect(marks).toEqual({ gone: [true], back: [false] });
+  await page.waitForTimeout(400);
+
   // Also while a removed photo can still be brought back.
   await button(page, "Remove photo.heic").click();
   await expect(button(page, "Bring back")).toBeVisible();
   await expect.poll(async () => (await stored(page)).removed).toBe(1);
   await page.waitForTimeout(400);
-  const { times, steps, first, last } = await page
+  const { times, turns, first, isLast } = await page
     .getByRole("slider", { name: "Straighten" })
     .evaluate(async (slider: HTMLInputElement) => {
       const { writes } = window;
       writes.length = 0;
-      const steps: number[] = [];
-      let first = 0;
-      const elapsed = () => performance.now() - steps[0]!;
-
-      // A slow computer needs longer for the same number of movements.
-      for (
-        let i = 1;
-        i === 1 || elapsed() < 1000 || (writes.length < 3 && elapsed() < 15_000);
-        i++
-      ) {
-        steps.push(performance.now());
-        slider.value = String((i % 20) / 2 + 1);
-        slider.dispatchEvent(new Event("input", { bubbles: true }));
+      /** When the page had time for something, about every 20 milliseconds. */
+      const turns: number[] = [];
+      const elapsed = () => performance.now() - turns[0]!;
+      const takeTurn = async () => {
         await window.withoutWaiting();
-        first ||= writes.length;
         await new Promise((resolve) => {
           setTimeout(resolve, 20);
         });
+      };
+      const move = (value: number) => {
+        turns.push(performance.now());
+        slider.value = String(value);
+        slider.dispatchEvent(new Event("input", { bubbles: true }));
+      };
+      move(0.5);
+      await window.withoutWaiting();
+      const first = writes.length;
+
+      // A slow computer needs longer for the same number of movements.
+      for (let i = 1; elapsed() < 1000 || (writes.length < 3 && elapsed() < 15_000); i++) {
+        await takeTurn();
+        move((i % 20) / 2 + 1);
       }
 
-      return { times: writes.map(({ time }) => time), steps, first, last: Number(slider.value) };
+      // Where the slider stopped is stored as well, and then nothing more.
+      const isLast = () => writes.at(-1)?.record.crop?.angle === Number(slider.value);
+
+      for (let rest = 0; rest < 20 && elapsed() < 20_000; rest += isLast() ? 1 : 0) {
+        await takeTurn();
+        turns.push(performance.now());
+      }
+
+      return { times: writes.map(({ time }) => time), turns, first, isLast: isLast() };
     });
   expect(first).toBe(1);
-  expect(times.length).toBeGreaterThan(2);
+  expect(isLast).toBe(true);
+  expect(times.length).toBeGreaterThan(3);
 
   for (const [i, time] of times.slice(1).entries()) {
     const due = times[i]! + 300;
-    // Timers may be a little early.
-    expect(time).toBeGreaterThan(due - 5);
-    // Counted in movements, because a slow computer is late with everything.
-    expect(steps.filter((step) => step > due && step < time).length).toBeLessThan(4);
+    // The storage may take a moment longer for one than for the next.
+    expect(time).toBeGreaterThan(due - 50);
+    // Counted in turns, because a slow computer is late with everything.
+    expect(turns.filter((turn) => turn > due && turn < time).length).toBeLessThan(4);
   }
-
-  // Where the slider stopped is stored as well.
-  await expect.poll(() => page.evaluate(() => window.writes.at(-1)!.record.crop?.angle)).toBe(last);
 });
 
 test("removed photos are deleted from the browser, and can be brought back at once", async ({
