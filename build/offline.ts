@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { runnerImport, type Plugin } from "vite";
 
 /** What the app cannot open without, next to the page itself. The rest is stored later. */
@@ -30,7 +30,9 @@ export function offline(): Plugin {
       );
       const files = readdirSync(directory, { recursive: true, withFileTypes: true })
         .filter((entry) => entry.isFile() && !entry.name.endsWith(".map"))
-        .map((entry) => join(entry.parentPath, entry.name).slice(directory.length))
+        .map((entry) => relative(directory, join(entry.parentPath, entry.name)))
+        // Windows writes paths with backslashes.
+        .map((path) => `/${path.replaceAll("\\", "/")}`)
         .toSorted();
       const shell = files.filter(isIn(shellWith(module.DEFAULTS.film)));
       const rest = files.filter((path) => isIn(REST)(path) && !shell.includes(path));
@@ -54,7 +56,7 @@ export function offline(): Plugin {
         return text.replace(name, value);
       };
       let worker = fill(template, "__VERSION__", version.digest("hex").slice(0, 12));
-      worker = fill(worker, '["__SHELL__"]', JSON.stringify(["/", ...shell]));
+      worker = fill(worker, '["__SHELL__"]', JSON.stringify(shell));
       worker = fill(worker, '["__REST__"]', JSON.stringify(rest));
       writeFileSync(join(directory, "sw.js"), worker);
     },
