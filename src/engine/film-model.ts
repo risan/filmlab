@@ -51,8 +51,11 @@ const PAPER_STEPS = 4096;
 
 interface Traits {
   halation: Halation;
-  /** Extra exposure of light sources that the phone clipped, in stops. */
-  lights: number;
+  /**
+   * How much brighter than white lamps are, in stops, where the phone lost their light. With zero, the glow takes
+   * them for white things.
+   */
+  lamps: number;
 }
 
 /** Light that goes through the film, bounces off its back and returns. */
@@ -77,12 +80,13 @@ const bounces = (amount: Vec3, sigma: number): Halation => ({
 /**
  * Film without a layer that swallows this light, such as CineStill. The back of a film reflects nearly nothing
  * straight back, but all light that hits it at more than 42.5 degrees. Through a base of 0.125 mm that light
- * returns at least 0.23 mm away: around each lamp lies a wide red disc with an edge. The strength is matched by
- * eye to photos on CineStill 800T.
+ * returns at least 0.23 mm away: around each lamp lies a wide red disc with an edge. In scans of CineStill 800T,
+ * the discs of street lamps reach half of their brightness 0.4 to 0.9 mm from the lamp, larger lamps only have a thin
+ * edge, and a window by day has none. The strength and the light of lamps are matched to that.
  */
 const NO_BACKING: Traits = {
-  halation: { amount: [0.13, 0.015, 0.0015], narrow: 150, wide: 200, wideShare: 2.2 },
-  lights: 2,
+  halation: { amount: [0.03, 0.0035, 0.00035], narrow: 150, wide: 200, wideShare: 2.2 },
+  lamps: 9,
 };
 
 export function filmTraits(film: FilmInfo): Traits {
@@ -96,7 +100,7 @@ export function filmTraits(film: FilmInfo): Traits {
     amount.fill(0.01);
   }
 
-  return { halation: bounces(amount, film.use === "cine" ? 50 : 65), lights: 0 };
+  return { halation: bounces(amount, film.use === "cine" ? 50 : 65), lamps: 0 };
 }
 
 /** What a lab does with this film when nobody asks for anything else. */

@@ -218,10 +218,18 @@ export class Context {
     return texture;
   }
 
-  target(width: number, height: number, format: TargetFormat): Target {
+  /** With `mipmaps`, there is room for them. shrinkable() fills them. */
+  target(width: number, height: number, format: TargetFormat, mipmaps = false): Target {
     const { gl } = this;
+    const levels = mipmaps ? Math.floor(Math.log2(Math.max(width, height))) + 1 : 1;
     const texture = this.texture(() =>
-      gl.texStorage2D(gl.TEXTURE_2D, 1, format === "half" ? gl.RGBA16F : gl.RGBA8, width, height),
+      gl.texStorage2D(
+        gl.TEXTURE_2D,
+        levels,
+        format === "half" ? gl.RGBA16F : gl.RGBA8,
+        width,
+        height,
+      ),
     );
 
     // Drawing into a texture without memory does nothing, and the result would be kept as if it were fine.
@@ -249,6 +257,12 @@ export class Context {
       gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, 0);
       gl.pixelStorei(gl.UNPACK_SKIP_ROWS, 0);
     }
+  }
+
+  /** After something was drawn into it, this prepares it for being read at a reduced size. */
+  shrinkable({ texture }: Target): void {
+    this.gl.bindTexture(this.gl.TEXTURE_2D, texture);
+    this.addMipmaps();
   }
 
   /** Prepares the last texture for being drawn at a reduced size. */
