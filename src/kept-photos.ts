@@ -79,6 +79,7 @@ const isNew = (photo: PhotoItem) =>
   !photo.sample && !stored.has(photo.id) && !refused.has(photo.id);
 
 let timer: ReturnType<typeof setTimeout> | undefined;
+let lastSave = -PAUSE;
 /** Runs after a failed deletion, until the next try. */
 let retryTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -88,12 +89,17 @@ const cannotWait = () =>
   restorable.value.length > 0 ||
   photos.value.some((photo) => isNew(photo) || stored.get(photo.id) === REMOVED);
 
-/** New, removed and returned photos cannot wait. Edits come in quick rows, for example while a slider moves. */
+/**
+ * Stores a single edit at once, because Safari drops everything that a page hands over while it ends. Edits that come in
+ * quick rows, for example while a slider moves, share a pause. New, removed and returned photos cannot wait for it.
+ */
 function saveSoon(): void {
-  if (cannotWait()) {
+  const rest = lastSave + PAUSE - performance.now();
+
+  if (rest <= 0 || cannotWait()) {
     save();
   } else {
-    timer ??= setTimeout(save, PAUSE);
+    timer ??= setTimeout(save, rest);
   }
 }
 
@@ -104,6 +110,7 @@ function saveSoon(): void {
 function save(): void {
   clearTimeout(timer);
   timer = undefined;
+  lastSave = performance.now();
 
   if (!isKeeper()) {
     return;
@@ -217,14 +224,13 @@ function readCrop(saved: unknown): Crop | undefined {
     : undefined;
 }
 
-/**
- * Safari cannot store a picture again that came out of the storage, once the stored one was replaced. So this is a copy.
- * Without it, the picture is made again.
- */
-async function copyThumbnail(saved: Thumbnail | undefined): Promise<Thumbnail | undefined> {
-  const bytes = await saved?.picture.arrayBuffer().catch(() => undefined);
+/** Without one it is made again. An older version of this site stored blobs. */
+function readThumbnail(saved: unknown): Thumbnail | undefined {
+  const thumbnail = saved as Thumbnail | undefined;
 
-  return bytes && { ...saved!, picture: new Blob([bytes], { type: saved!.picture.type }) };
+  return thumbnail?.picture instanceof ArrayBuffer && thumbnail.width > 0 && thumbnail.height > 0
+    ? thumbnail
+    : undefined;
 }
 
 /** Brings the photos of the last visit back. Returns how many, and how many could not be read. */
@@ -250,7 +256,7 @@ async function load(): Promise<{ found: number; lost: number }> {
       seed,
       own: own === undefined ? undefined : sanitizeSettings(own, FILM_IDS, PAPER_IDS),
       crop: readCrop(crop),
-      thumbnail: await copyThumbnail(thumbnail),
+      thumbnail: readThumbnail(thumbnail),
       held: isHeld(id),
       sample: false,
       failed: false,
@@ -308,6 +314,9 @@ export async function keepPhotos(): Promise<boolean> {
   });
   window.addEventListener("pageshow", show);
   window.addEventListener("beforeunload", (event) => {
+    // The last moment for Safari, though not on phones.
+    save();
+
     if (onTheirWay > 0 && !isBroken) {
       event.preventDefault();
     }

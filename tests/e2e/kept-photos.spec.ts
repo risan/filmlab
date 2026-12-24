@@ -57,7 +57,9 @@ const stored = (page: Page) =>
               files: files.result.length,
               bytes: files.result.reduce((sum: number, file: File) => sum + file.size, 0),
               removed: photos.result.filter((photo) => photo.removed).length,
-              thumbnails: photos.result.filter((photo) => photo.thumbnail).length,
+              thumbnails: photos.result.filter(
+                (photo) => photo.thumbnail?.picture instanceof ArrayBuffer,
+              ).length,
               looks: photos.result.map((photo) => [photo.own?.contrast, photo.crop?.turns]),
             });
           });
@@ -108,9 +110,20 @@ test("photos, their own looks and crops are still there after a reload", async (
 });
 
 test("photos that come and go quickly after a reload are stored", async ({ page }) => {
+  await page.addInitScript(() => {
+    const { put } = IDBObjectStore.prototype;
+    IDBObjectStore.prototype.put = function (...values) {
+      const request = put.apply(this, values);
+      request.addEventListener("error", () => {
+        document.documentElement.dataset.failed = String(request.error);
+      });
+
+      return request;
+    };
+  });
   await openApp(page);
   await addPhotos(page, "rotated.jpg", "photo.webp", "photo.heic");
-  // With their small pictures. Safari can fail to store one again right after the stored one was replaced.
+  // Never blobs, which Safari cannot store in the moment before a page ends, or again after a reload.
   await expect.poll(async () => (await stored(page)).thumbnails).toBe(3);
 
   for (let i = 0; i < 3; i++) {
@@ -123,9 +136,44 @@ test("photos that come and go quickly after a reload are stored", async ({ page 
       await waitForPhoto(page);
     }
 
-    await expect.poll(() => stored(page)).toMatchObject({ photos: 3, removed: 0 });
-    await expect(page.getByText("could not keep")).toHaveCount(0);
+    await expect.poll(() => stored(page)).toMatchObject({ photos: 3, removed: 0, thumbnails: 3 });
+    await expect(page.locator("[data-failed]")).toHaveCount(0);
   }
+});
+
+test("photos come back without a small picture that cannot be read, and get a new one", async ({
+  page,
+}) => {
+  await openApp(page);
+  await addPhotos(page, "rotated.jpg", "photo.webp", "photo.heic");
+  await expect.poll(async () => (await stored(page)).thumbnails).toBe(3);
+  await page.evaluate(
+    () =>
+      new Promise((resolve) => {
+        const open = indexedDB.open("filmlab");
+        open.addEventListener("success", () => {
+          const transaction = open.result.transaction("photos", "readwrite");
+          const records = transaction.objectStore("photos");
+          const all = records.getAll();
+          all.addEventListener("success", () => {
+            const [first, second] = all.result;
+            // The way that the first version stored it, and one that makes no sense.
+            const picture = new Blob([first.thumbnail.picture], { type: "image/jpeg" });
+            records.put({ ...first, thumbnail: { ...first.thumbnail, picture } });
+            records.put({ ...second, thumbnail: { picture: null } });
+          });
+          transaction.addEventListener("complete", () => {
+            open.result.close();
+            resolve(undefined);
+          });
+        });
+      }),
+  );
+  expect((await stored(page)).thumbnails).toBe(1);
+  await page.reload();
+  await waitForPhoto(page);
+  await expect(frames(page)).toHaveCount(3);
+  await expect.poll(async () => (await stored(page)).thumbnails).toBe(3);
 });
 
 test("removed photos are deleted from the browser, and can be brought back at once", async ({
