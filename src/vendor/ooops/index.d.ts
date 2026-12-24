@@ -17,7 +17,7 @@ export type Options = {
     breadcrumbs?: boolean;
     /** Include screen and viewport dimensions. Default true. */
     captureDisplay?: boolean;
-    /** Remove quoted text, links, email addresses, numbers and object fields from what is sent. Default false. */
+    /** Remove quoted text, links, paths, email addresses, numbers and object fields from errors and steps. Default false. */
     redact?: boolean;
 };
 export type CaptureOptions = {
@@ -44,6 +44,7 @@ export declare class Client {
     private sending;
     constructor(options: Options);
     addBreadcrumb(message: string, category?: string): void;
+    private addStep;
     captureException(error: unknown, opts?: CaptureOptions): void;
     captureMessage(message: string, level?: Level, opts?: CaptureOptions): void;
     /** Waits for a send in flight, then sends what is buffered. Never rejects. */
