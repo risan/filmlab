@@ -831,10 +831,7 @@ canvas {
     gap: var(--space-1);
   }
 
-  .segments button {
-    padding: 0 var(--space-1);
-  }
-
+  .segments button,
   .hold {
     padding: 0 var(--space-2);
   }

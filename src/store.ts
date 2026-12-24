@@ -12,6 +12,16 @@ import {
   type Preset,
 } from "./presets";
 
+/** The crop of a photo, with the shape that it keeps. Undo and other photos must not mix those up. */
+export interface ShapedCrop extends Crop {
+  /** Which one of the shapes in crop-tool.ts. Missing when it is free. */
+  shape?: string;
+  /** The shape stands upright instead of lying on its side. */
+  tall?: boolean;
+}
+
+const CROP_KEYS = [...Object.keys(WHOLE), "shape", "tall"] as (keyof ShapedCrop)[];
+
 export interface PhotoItem {
   id: string;
   file: File;
@@ -22,7 +32,7 @@ export interface PhotoItem {
   /** Settings of its own. Photos without them follow the shared look. */
   own?: Settings;
   /** Missing for the whole photo. Not part of the look, because every photo needs another one. */
-  crop?: Crop;
+  crop?: ShapedCrop;
 }
 
 /**
@@ -125,7 +135,7 @@ export function clearMessage(): void {
 interface Step {
   photoId?: string;
   /** Only in steps that changed the crop, and nothing else. */
-  crop?: Crop;
+  crop?: ShapedCrop;
   /** Missing when the photo had no look of its own. */
   settings?: Settings;
 }
@@ -174,11 +184,11 @@ export function change(values: Partial<Settings>, gesture?: string): void {
 }
 
 /** Changes the crop of the open photo. A `gesture` works like in change(). */
-export function setCrop(crop: Crop, gesture?: string): void {
+export function setCrop(crop: ShapedCrop, gesture?: string): void {
   const photo = active.value;
-  const current = photo?.crop ?? WHOLE;
+  const current: ShapedCrop = photo?.crop ?? WHOLE;
 
-  if (!photo || (Object.keys(WHOLE) as (keyof Crop)[]).every((key) => crop[key] === current[key])) {
+  if (!photo || CROP_KEYS.every((key) => crop[key] === current[key])) {
     return;
   }
 

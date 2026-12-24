@@ -1,6 +1,6 @@
-import { computed, ref, shallowRef, watch } from "vue";
+import { computed } from "vue";
 import { turnedSize, WHOLE } from "../engine/crop";
-import { active, activeId } from "../store";
+import { active, type ShapedCrop } from "../store";
 import { photoSize } from "./engine-host";
 
 export interface Shape {
@@ -33,51 +33,26 @@ export const SOCIAL: Shape[] = [
   { use: "X header", name: "3:1", ratio: 3 },
 ];
 
-export const shape = shallowRef<Shape>(FREE);
-export const tall = ref(false);
-export const crop = computed(() => active.value?.crop ?? WHOLE);
+export const idOf = ({ use, name }: Shape): string => use ?? name;
 
-/** Width by height in pixels that the crop has to keep, if any. */
-export const ratio = computed(() => {
-  const { ratio: wide, use } = shape.value;
+export const crop = computed<ShapedCrop>(() => active.value?.crop ?? WHOLE);
+export const shape = computed(
+  () => [...SHAPES, ...SOCIAL].find((item) => idOf(item) === crop.value.shape) ?? FREE,
+);
 
-  if (wide) {
-    return tall.value && !use ? 1 / wide : wide;
+/** Width by height in pixels that a crop with this shape has to keep, if any. */
+export function ratioOf(item: Shape, tall = false): number | undefined {
+  if (item.ratio) {
+    return tall && !item.use ? 1 / item.ratio : item.ratio;
   }
 
-  if (shape.value === ORIGINAL && photoSize.value) {
+  if (item === ORIGINAL && photoSize.value) {
     const { width, height } = turnedSize(crop.value, photoSize.value);
 
     return width / height;
   }
 
   return undefined;
-});
-
-/** Whether the crop has the chosen shape. */
-function fits(): boolean {
-  if (!ratio.value || !photoSize.value) {
-    return true;
-  }
-
-  const { width, height } = turnedSize(crop.value, photoSize.value);
-  const actual = (crop.value.width * width) / (crop.value.height * height);
-
-  return Math.abs(actual / ratio.value - 1) < 0.01;
 }
 
-// Undo can bring back a crop that has another shape, or lies on its side.
-watch(crop, () => {
-  if (!fits()) {
-    tall.value = !tall.value;
-
-    if (!fits()) {
-      shape.value = FREE;
-    }
-  }
-});
-
-// Another photo has a crop of its own, which may have any shape.
-watch(activeId, () => {
-  shape.value = FREE;
-});
+export const ratio = computed(() => ratioOf(shape.value, crop.value.tall));

@@ -164,6 +164,25 @@ export function withRatio(crop: Crop, ratio: number, photo: Size): Crop {
   };
 }
 
+/**
+ * Gives a crop the size in pixels that `before` had, around its own middle. It only gets smaller, or moves, when it
+ * does not fit into the photo as it is turned now.
+ */
+export function withSize(crop: Crop, before: Crop, photo: Size): Crop {
+  const from = turnedSize(before, photo);
+  const to = turnedSize(crop, photo);
+  const wide = (before.width * from.width) / to.width;
+  const high = (before.height * from.height) / to.height;
+  const scale = Math.min(1, 1 / wide, 1 / high);
+  const [width, height] = [wide * scale, high * scale];
+
+  return moved(
+    { ...crop, width, height },
+    crop.x + (crop.width - width) / 2,
+    crop.y + (crop.height - height) / 2,
+  );
+}
+
 /** Which sides of the crop move: -1 is left or top, 1 is right or bottom, 0 stays. */
 export type Grip = [horizontal: -1 | 0 | 1, vertical: -1 | 0 | 1];
 

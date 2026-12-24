@@ -118,7 +118,7 @@
   :root {
     --control-small: 40px;
     --control: 44px;
-    --knob: 16px;
+    --knob: 14px;
     --slider: 32px;
     --type-field: 400 1rem/1.25rem var(--font);
   }
@@ -243,27 +243,47 @@ a {
   display: flex;
   border-radius: var(--radius-large);
   background: var(--well);
+  isolation: isolate;
 }
 
-/* The chosen one is a tile with space around it. That space is a part of the button, so all of it can be pressed. */
 .segments button {
+  position: relative;
   display: inline-flex;
   flex: 1;
   align-items: center;
   justify-content: center;
   gap: var(--space-2);
   min-height: var(--control);
-  padding: 0 var(--space-2);
-  border: var(--space-1) solid transparent;
-  border-radius: var(--radius-large);
-  background-clip: padding-box;
+  padding: 0 var(--space-3);
   color: var(--muted);
   white-space: nowrap;
 }
 
 .segments button[aria-pressed="true"] {
-  background-color: var(--tile);
   color: var(--ink);
+}
+
+/* The tile has space around it, but all of the button can be pressed. */
+.segments button::before {
+  position: absolute;
+  z-index: -1;
+  border-radius: var(--radius);
+  content: "";
+  inset: var(--space-1);
+}
+
+.segments button[aria-pressed="true"]::before {
+  background: var(--tile);
+  /* Only seen when the system replaces all colours by a few of its own. */
+  outline: 2px solid transparent;
+}
+
+.segments button:focus-visible {
+  outline: 0;
+}
+
+.segments button:focus-visible::before {
+  outline: 2px solid var(--accent);
 }
 
 /* One of several choices that need more than one row. */

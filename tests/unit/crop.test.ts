@@ -11,6 +11,7 @@ import {
   turnedSize,
   WHOLE,
   withRatio,
+  withSize,
   type Crop,
 } from "../../src/engine/crop";
 
@@ -182,6 +183,60 @@ describe("changing a crop", () => {
         expect(next.y).toBeGreaterThanOrEqual(-1e-9);
         expect(next.x + next.width).toBeLessThanOrEqual(1 + 1e-9);
         expect(next.y + next.height).toBeLessThanOrEqual(1 + 1e-9);
+      }
+    }
+  });
+});
+
+describe("a crop that stays upright while the photo turns", () => {
+  const turn = (crop: Crop, times: number): Crop => {
+    let next = crop;
+
+    for (let i = 0; i < times; i++) {
+      next = turned(next);
+    }
+
+    return withSize(next, crop, PHOTO);
+  };
+  const size = (crop: Crop) => {
+    const { width, height } = framing(crop, PHOTO);
+
+    return [width, height];
+  };
+  const story = resized(withRatio(WHOLE, 9 / 16, PHOTO), [1, 1], { x: 0.5, y: 0.5 }, 0.5);
+  // A bit away from the middle.
+  const small = moved(story, 0.45, 0.3);
+
+  it("keeps its size and its place in the photo", () => {
+    const right = turn(small, 1);
+    expect(size(right)).toEqual(size(small));
+    const middle = (crop: Crop) => {
+      const { toPhoto: m } = framing(crop, PHOTO);
+
+      return [m[0] / 2 + m[1] / 2 + m[2], m[3] / 2 + m[4] / 2 + m[5]];
+    };
+    middle(right).forEach((value, i) => expect(value).toBeCloseTo(middle(small)[i]!, 6));
+
+    for (const [key, value] of Object.entries(turn(right, 3))) {
+      expect(value, key).toBeCloseTo(small[key as keyof Crop] as number, 6);
+    }
+  });
+
+  it("only gets smaller when it does not fit, and never leaves the photo", () => {
+    const header = withRatio(WHOLE, 3, PHOTO);
+
+    for (const start of [header, moved(story, 0, 0), moved(story, 1, 1)]) {
+      let crop = start;
+
+      for (let i = 0; i < 4; i++) {
+        crop = turn(crop, 1);
+        expect(crop.x).toBeGreaterThanOrEqual(0);
+        expect(crop.y).toBeGreaterThanOrEqual(0);
+        expect(crop.x + crop.width).toBeLessThanOrEqual(1 + 1e-9);
+        expect(crop.y + crop.height).toBeLessThanOrEqual(1 + 1e-9);
+        const [width, height] = size(crop) as [number, number];
+        const [first, second] = size(start) as [number, number];
+        expect(width / height / (first / second)).toBeCloseTo(1, 1);
       }
     }
   });

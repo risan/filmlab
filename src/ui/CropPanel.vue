@@ -8,36 +8,35 @@ import {
   turnedSize,
   WHOLE,
   withRatio,
+  withSize,
   type Crop,
 } from "../engine/crop";
 import { active, dragging, endGesture, setCrop } from "../store";
-import { crop, FREE, ratio, shape, SHAPES, SOCIAL, tall, type Shape } from "./crop-tool";
+import { crop, FREE, idOf, ratioOf, shape, SHAPES, SOCIAL, type Shape } from "./crop-tool";
 import { photoSize } from "./engine-host";
 import AppIcon from "./kit/AppIcon.vue";
 import SliderField from "./kit/SliderField.vue";
 
 const ANGLES = { min: -MAX_ANGLE, max: MAX_ANGLE, step: 0.1 };
 const result = computed(() => photoSize.value && framing(crop.value, photoSize.value));
-const isWhole = computed(() =>
-  (Object.keys(WHOLE) as (keyof Crop)[]).every((key) => crop.value[key] === WHOLE[key]),
+const isWhole = computed(
+  () =>
+    shape.value === FREE &&
+    (Object.keys(WHOLE) as (keyof Crop)[]).every((key) => crop.value[key] === WHOLE[key]),
 );
 
-function fitShape(): void {
-  if (ratio.value && photoSize.value) {
-    setCrop(withRatio(crop.value, ratio.value, photoSize.value));
-  }
+function fit(item: Shape, tall: boolean): void {
+  const wanted = ratioOf(item, tall);
+  setCrop({
+    ...(wanted ? withRatio(crop.value, wanted, photoSize.value!) : crop.value),
+    shape: item === FREE ? undefined : idOf(item),
+    tall: item === FREE ? undefined : tall,
+  });
 }
 
-function choose(next: Shape): void {
+function choose(item: Shape): void {
   const { width, height } = turnedSize(crop.value, photoSize.value!);
-  tall.value = height > width;
-  shape.value = next;
-  fitShape();
-}
-
-function orient(next: boolean): void {
-  tall.value = next;
-  fitShape();
+  fit(item, height > width);
 }
 
 /** Turning to the left is the same as three turns to the right. */
@@ -48,9 +47,12 @@ function turn(times: number): void {
     next = turned(next);
   }
 
-  tall.value = !tall.value;
   // A story stays upright, whichever way the photo is turned.
-  setCrop(shape.value.use ? withRatio(next, ratio.value!, photoSize.value!) : next);
+  setCrop(
+    shape.value.use
+      ? withSize(next, crop.value, photoSize.value!)
+      : { ...next, tall: shape.value === FREE ? undefined : !crop.value.tall },
+  );
 }
 
 function straighten(angle: number): void {
@@ -66,7 +68,6 @@ function outline(wide: number) {
 }
 
 function reset(): void {
-  shape.value = FREE;
   setCrop({ ...WHOLE });
 }
 </script>
@@ -116,8 +117,8 @@ function reset(): void {
         role="group"
         aria-label="Direction"
       >
-        <button type="button" :aria-pressed="!tall" @click="orient(false)">Wide</button>
-        <button type="button" :aria-pressed="tall" @click="orient(true)">Tall</button>
+        <button type="button" :aria-pressed="!crop.tall" @click="fit(shape, false)">Wide</button>
+        <button type="button" :aria-pressed="crop.tall" @click="fit(shape, true)">Tall</button>
       </div>
       <h3 id="social">For social media</h3>
       <div class="social" role="group" aria-labelledby="social">

@@ -1304,7 +1304,7 @@ test("a closing list lets presses through, and keys always show where they are",
 
 test("crops to the shapes of social media, whichever way the photo is turned", async ({ page }) => {
   await openApp(page);
-  await addPhotos(page, "rotated.jpg");
+  await addPhotos(page, "rotated.jpg", "photo.webp");
   await openTab(page, "Crop");
   const social = page.getByRole("group", { name: "For social media" });
   const ratio = async () => {
@@ -1330,54 +1330,118 @@ test("crops to the shapes of social media, whichever way the photo is turned", a
   }
 
   await expect(social.getByRole("button")).toHaveCount(8);
-  const story = social.getByRole("button", { name: "Instagram story" });
-  await story.click();
-  // It cannot lie on its side, so there is no choice of direction, and a turn keeps it upright.
-  await expect(page.getByRole("group", { name: "Direction" })).toBeHidden();
+  const button = (name: string) => social.getByRole("button", { name });
+  const chosen = (name: string) => expect(button(name)).toHaveAttribute("aria-pressed", "true");
+  const isTall = () =>
+    page.locator(".area .frame").evaluate((frame) => {
+      const { width, height } = frame.getBoundingClientRect();
 
-  for (const turn of ["Turn right", "Turn left", "Turn left"]) {
-    await page.getByRole("button", { name: turn }).click();
+      return height > width;
+    });
+  const upright = await isTall();
+  /** The photo lies the other way after a turn, and the story still stands. */
+  const turnsUpright = async (name: string, now: boolean) => {
+    await page.getByRole("button", { name }).click();
+    await expect.poll(isTall).toBe(now);
     await expect.poll(ratio).toBeCloseTo(9 / 16, 1);
-    await expect(story).toHaveAttribute("aria-pressed", "true");
-  }
-
+    await chosen("Instagram story");
+  };
+  await button("Instagram story").click();
+  // It cannot lie on its side, so there is no choice of direction.
+  await expect(page.getByRole("group", { name: "Direction" })).toBeHidden();
+  await turnsUpright("Turn right", !upright);
   await page.keyboard.press("Control+z");
-  await expect(story).toHaveAttribute("aria-pressed", "true");
-  // The others still follow the photo.
-  await page.getByRole("button", { name: "4:3", exact: true }).click();
-  await expect(story).toHaveAttribute("aria-pressed", "false");
+  await expect.poll(isTall).toBe(upright);
+  await chosen("Instagram story");
+
+  // Undo, redo and other photos bring back the shape as well, not only the rectangle.
+  await button("X header").click();
+  await page.keyboard.press("Control+z");
+  await chosen("Instagram story");
+  await turnsUpright("Turn left", !upright);
+  await page.keyboard.press("Control+z");
+  await page.keyboard.press("Control+z");
+  await chosen("X header");
+  await page.keyboard.press("Control+Shift+z");
+  await turnsUpright("Turn right", !upright);
+  await page.getByRole("button", { name: /^Photo 2/ }).click();
+  await expect(page.getByRole("button", { name: "Free" })).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("button", { name: /^Photo 1/ }).click();
+  await chosen("Instagram story");
+  await turnsUpright("Turn right", upright);
+
+  // The same numbers, but this one follows the photo.
+  await button("YouTube").click();
+  await page.getByRole("button", { name: "16:9", exact: true }).click();
   await expect(page.getByRole("group", { name: "Direction" })).toBeVisible();
+  await page.keyboard.press("Control+z");
+  await chosen("YouTube");
+  await page.getByRole("button", { name: "Reset crop" }).click();
+  await expect(page.getByRole("button", { name: "Free" })).toHaveAttribute("aria-pressed", "true");
+});
+
+test("all of a tab can be pressed, also the space around its tile", async ({ page }) => {
+  await openApp(page);
+  const missed = await page.getByRole("group", { name: "Compare" }).evaluate((group) =>
+    [...group.querySelectorAll("button")].flatMap((button, i, { length }) => {
+      const { left, right, top, bottom } = button.getBoundingClientRect();
+
+      return [top + 1, bottom - 1].flatMap((y) =>
+        // The outer corners of the whole group are round.
+        [...(i > 0 ? [left + 1] : []), ...(i < length - 1 ? [right - 1] : [])].filter(
+          (x) => document.elementFromPoint(x, y)?.closest("button") !== button,
+        ),
+      );
+    }),
+  );
+  expect(missed).toEqual([]);
 });
 
 test("the logo moves when the page opens and under the pointer, unless people want less motion", async ({
   page,
 }) => {
-  const running = () =>
-    page
-      .locator(".logo")
-      .evaluate(
-        (logo) =>
-          logo.getAnimations({ subtree: true }).filter(({ playState }) => playState === "running")
-            .length,
-      );
-  const holes = () =>
+  await page.addInitScript(() => {
+    const moves: string[] = [];
+    Object.assign(window, { moves });
+
+    for (const type of ["animationstart", "animationend", "transitionrun", "transitionend"]) {
+      document.addEventListener(type, (event) => {
+        const part = event.target as Element;
+
+        if (part.closest(".logo")) {
+          moves.push(`${type} ${part.getAttribute("class")}`);
+        }
+      });
+    }
+  });
+  const moves = () =>
+    page.evaluate(() => (window as never as { moves: string[] }).moves.toSorted());
+  const both = (type: string) =>
+    ["end", "start"].flatMap((at) =>
+      ["first", "holes", "second"].map((part) => `${type}${at} ${part}`),
+    );
+  const transform = () =>
     page.locator(".logo .holes").evaluate((group) => getComputedStyle(group).transform);
   await openApp(page);
-  // At rest, it is the plain letter again.
-  await expect.poll(running).toBe(0);
-  expect(await holes()).toBe("none");
+  await expect.poll(moves).toEqual(both("animation"));
+  // At rest, it is the plain letter.
+  expect(await transform()).toBe("none");
   await page.getByRole("heading", { level: 1 }).hover();
-  await expect.poll(holes).toBe("matrix(1, 0, 0, 1, 0, -6.5)");
+  await expect
+    .poll(moves)
+    .toEqual([
+      ...both("animation"),
+      ...["end", "run"].flatMap((at) =>
+        ["first", "holes", "second"].map((part) => `transition${at} ${part}`),
+      ),
+    ]);
+  expect(await transform()).toBe("matrix(1, 0, 0, 1, 0, -6.5)");
 
   await page.mouse.move(600, 400);
-  await page.reload();
-  await page.locator(".logo").waitFor();
-  expect(await running()).toBeGreaterThan(0);
-
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await page.reload();
-  await page.locator(".logo").waitFor();
-  expect(await running()).toBe(0);
+  await openApp(page);
   await page.getByRole("heading", { level: 1 }).hover();
-  expect(await holes()).toBe("none");
+  await page.waitForTimeout(300);
+  expect(await moves()).toEqual([]);
+  expect(await transform()).toBe("none");
 });
