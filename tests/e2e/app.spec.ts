@@ -133,6 +133,25 @@ test("counts visits and broken links on the live address, and sends nothing else
         : "{}",
     });
   });
+  // Error reports go out with one of these two. The page stops them here, because a route may miss those of a page that
+  // ends. This build is not the published one, so there must not be any.
+  const reports: string[] = [];
+  await page.exposeFunction("onReport", (url: string) => reports.push(url));
+  await page.addInitScript(() => {
+    const { fetch: send, navigator } = window;
+    const stops = (url: unknown) => {
+      const isReport = String(url).startsWith("https://errors.risanb.com");
+
+      if (isReport) {
+        (window as never as { onReport: (url: string) => void }).onReport(String(url));
+      }
+
+      return isReport;
+    };
+    window.fetch = async (...values) => (stops(values[0]) ? new Response("{}") : send(...values));
+    const beacon = navigator.sendBeacon.bind(navigator);
+    navigator.sendBeacon = (...values) => stops(values[0]) || beacon(...values);
+  });
   const view = page.waitForRequest(`${stats}/api/v1/views`);
   await page.goto(live);
   expect((await view).postDataJSON()).toEqual({ site: "filmlab.risanb.com" });
@@ -143,6 +162,13 @@ test("counts visits and broken links on the live address, and sends nothing else
     );
   expect(await page.evaluate(send, `${stats}/upload`)).toBe("TypeError");
   expect(sent).toEqual(["/script.js", "/api/v1/views"]);
+  // A page that is left sends its reports at once.
+  await page.evaluate(() => {
+    console.error(new Error("Only a test"));
+    dispatchEvent(new PageTransitionEvent("pagehide"));
+  });
+  await page.waitForTimeout(300);
+  expect(reports).toEqual([]);
 
   const missing = page.waitForRequest(`${stats}/api/v1/views`);
   await page.goto(`${live}/old/link`);
