@@ -2,7 +2,16 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import { addExif, readExif } from "../../src/io/exif";
-import { addPhotos, choose, colorAt, difference, fixture, openApp, openTab } from "./app-page";
+import {
+  addPhotos,
+  choose,
+  colorAt,
+  difference,
+  fixture,
+  openApp,
+  openTab,
+  waitForPhoto,
+} from "./app-page";
 
 const slider = (page: Page, name: string) => page.getByRole("slider", { name, exact: true });
 
@@ -81,7 +90,7 @@ test("lets Cloudflare count visits, but sends nothing to other sites", async ({ 
   await page.addScriptTag({ url: count, type: "module" });
   await expect.poll(() => sent).toEqual(["visit"]);
   const send = () => fetch("https://example.com/", { method: "POST", body: "photo" });
-  await expect(page.evaluate(send)).rejects.toThrow("TypeError");
+  await expect(page.evaluate(send)).rejects.toThrow(/TypeError|NetworkError/);
   expect(sent).toEqual(["visit"]);
 });
 
@@ -362,11 +371,17 @@ test("photos can be dropped and pasted, but not behind the save window", async (
       ([kind, file]) => {
         const data = new DataTransfer();
         data.items.add(new File(["x"], file!, { type: "image/jpeg" }));
-        window.dispatchEvent(
+        const event =
           kind === "drop"
             ? new DragEvent("drop", { dataTransfer: data, cancelable: true })
-            : new ClipboardEvent("paste", { clipboardData: data }),
-        );
+            : new ClipboardEvent("paste");
+
+        if (kind === "paste") {
+          // Firefox leaves out the files of a paste that a script makes.
+          Object.defineProperty(event, "clipboardData", { value: data });
+        }
+
+        window.dispatchEvent(event);
       },
       [type, name],
     );
@@ -813,21 +828,22 @@ test("sections open softly, and at once for people who want less motion", async 
   expect(closed).toBeLessThan(60);
   expect(opened).toBeGreaterThan(250);
 
-  // Starts halfway and then hardly moves, so it does not matter how fast this computer draws. Scripts cannot stop this
-  // animation, because browsers do not list it.
-  const usual = await page.evaluate(() => {
-    const { style } = document.documentElement;
-    const value = getComputedStyle(document.documentElement).getPropertyValue("--quick");
-    style.setProperty("--quick", "1000s linear -500s");
-
-    return value;
-  });
-  expect(Number.parseFloat(usual)).toBeGreaterThan(0);
-
   for (const open of [true, false]) {
-    // Both ways once without motion, which also ends an animation that is still going on.
+    // A new page, because Safari finishes an animation that is going on, also when people now want less motion.
+    await page.reload();
+    await waitForPhoto(page);
+    await openTab(page, "Edit");
+    // Starts halfway and then hardly moves, so it does not matter how fast this computer draws. Scripts cannot stop
+    // this animation, because browsers do not list it.
+    const usual = await page.evaluate(() => {
+      const { style } = document.documentElement;
+      const value = getComputedStyle(document.documentElement).getPropertyValue("--quick");
+      style.setProperty("--quick", "1000s linear -500s");
+
+      return value;
+    });
+    expect(Number.parseFloat(usual)).toBeGreaterThan(0);
     await page.emulateMedia({ reducedMotion: "reduce" });
-    expect(await heightAfter(open)).toBe(open ? opened : closed);
     expect(await heightAfter(!open)).toBe(open ? closed : opened);
     await page.emulateMedia({ reducedMotion: "no-preference" });
     const half = await heightAfter(open);
@@ -1304,7 +1320,9 @@ test("a closing list lets presses through, and keys always show where they are",
     await page.keyboard.press("Escape");
     await openTab(page, "Edit");
     await page.locator("#panel input[type=range]:visible").first().focus();
-    await page.keyboard.press("ArrowRight");
+    // Firefox only shows it when a key brought the focus there.
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Shift+Tab");
     expect(await outline("input[type=range]:focus-visible")).toMatch(/^solid [1-9]/);
     await openTab(page, "Darkroom");
   }

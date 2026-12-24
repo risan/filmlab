@@ -129,7 +129,7 @@ test("every kind of photo opens upright and in its own colours", async ({ page }
   }
 
   // Display P3 200 60 50, and the painted colour, both written as sRGB with the CSS Color 4 matrices.
-  expect(distance(seen.collection.colors[0]!, [217, 45, 40])).toBeLessThan(5);
+  expect(distance(seen.collection.colors[0]!, [217, 42, 39])).toBeLessThan(3);
   expect(distance(seen.wide.colors[0]!, WIDE)).toBeLessThan(1.5);
   expect(distance(seen.wideInSafari.colors[0]!, WIDE)).toBeLessThan(1.5);
 });
