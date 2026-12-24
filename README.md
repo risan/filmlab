@@ -9,7 +9,8 @@ numbers that the film makers publish. No photo ever leaves the device.
   Kodachrome 64), black and white (Tri-X 400, HP5 Plus) and cinema (Vision3 500T)
 - Negatives scanned by a photo lab, or printed on one of 9 papers
 - Opens JPEG, HEIC, WebP, PNG, AVIF and RAW (DNG, Apple ProRAW, CR3, NEF, ARW, RAF and more)
-- Compare by slider, side by side, or by holding a button; edit and save many photos at once
+- Compare by slider, side by side, or by holding a button; edit and save many photos at once, or copy the look of
+  one photo to others
 - Tone curves, a colour mixer with a picker, colour grading, clarity, vignette and a histogram
 - Crop, straighten, turn and mirror, for each photo
 - Keeps your photos and edits in the browser, so a reload loses nothing, until you remove them

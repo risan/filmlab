@@ -66,6 +66,112 @@ describe("looks and undo", () => {
   });
 });
 
+describe("copying a look", () => {
+  beforeEach(() => {
+    store.addFiles([new File(["c"], "c.jpg")]);
+    activeId.value = photos.value[0]!.id;
+  });
+
+  const ids = (...indexes: number[]) => new Set(indexes.map((index) => photos.value[index]!.id));
+
+  it("gives chosen photos the look, but not the crop, as one step", () => {
+    const [first, second, third] = photos.value;
+    store.setCrop({ ...WHOLE, turns: 1 });
+    setOwnLook(true);
+    change({ contrast: 20 });
+    store.copyLook(ids(1));
+    expect(second!.own).toMatchObject({ contrast: 20 });
+    expect(second!.crop).toBeUndefined();
+    expect(third!.own).toBeUndefined();
+
+    // From now on, each of them goes its own way.
+    change({ contrast: 50 });
+    expect(second!.own!.contrast).toBe(20);
+    undo();
+    store.copyLook(ids(1, 2));
+    expect(third!.own!.contrast).toBe(20);
+    undo();
+    expect(third!.own).toBeUndefined();
+    expect(second!.own!.contrast).toBe(20);
+    // The photo that changed is shown, because the open one did not.
+    expect(activeId.value).toBe(third!.id);
+    redo();
+    expect(third!.own!.contrast).toBe(20);
+    expect(first!.own!.contrast).toBe(20);
+  });
+
+  it("lets photos follow the shared look again when the open one does", () => {
+    activeId.value = photos.value[1]!.id;
+    setOwnLook(true);
+    change({ contrast: 20 });
+    activeId.value = photos.value[0]!.id;
+    store.copyLook(ids(1));
+    change({ warmth: 5 });
+    expect(store.settingsOf(photos.value[1]!)).toMatchObject({ contrast: 0, warmth: 5 });
+    undo();
+    undo();
+    expect(photos.value[1]!.own!.contrast).toBe(20);
+  });
+
+  it("changes, undoes and redoes several photos together, whatever they had before", () => {
+    const [first, second, third] = photos.value;
+    activeId.value = second!.id;
+    setOwnLook(true);
+    change({ warmth: 5 });
+    store.setCrop({ ...WHOLE, turns: 1 });
+    activeId.value = first!.id;
+    setOwnLook(true);
+    change({ contrast: 20 });
+    store.copyLook(ids(1, 2));
+    const both = () => [second, third].map((photo) => photo!.own);
+    const copied = [
+      { ...DEFAULTS, contrast: 20 },
+      { ...DEFAULTS, contrast: 20 },
+    ];
+    expect(store.message.value).toBe("Copied this look to 2 photos.");
+    expect(both()).toEqual(copied);
+    undo();
+    expect(both()).toEqual([{ ...DEFAULTS, warmth: 5 }, undefined]);
+    redo();
+    expect(both()).toEqual(copied);
+    expect(second!.crop!.turns).toBe(1);
+
+    undo();
+    store.removePhoto(second!.id);
+    redo();
+    expect(third!.own!.contrast).toBe(20);
+    expect(canRedo.value).toBe(false);
+  });
+
+  it("opens the next photo that stays when several are removed", () => {
+    const [first, second, third] = photos.value;
+    activeId.value = second!.id;
+    store.discard([second!, third!]);
+    expect(activeId.value).toBe(first!.id);
+    store.messageAction.value!.run();
+    expect(activeId.value).toBe(second!.id);
+    store.discard([photos.value[0]!, photos.value[1]!]);
+    expect(activeId.value).toBe(third!.id);
+  });
+
+  it("makes no step when nothing changes, and forgets photos that were removed", () => {
+    store.copyLook(ids(1, 2));
+    expect(store.message.value).toBe("Those photos have this look already.");
+    expect(canUndo.value).toBe(false);
+    setOwnLook(true);
+    store.copyLook(ids(1, 2));
+    store.removePhoto(photos.value[1]!.id);
+    undo();
+    expect(photos.value[1]!.own).toBeUndefined();
+    redo();
+    expect(photos.value[1]!.own).toBeDefined();
+    store.removePhoto(photos.value[1]!.id);
+    undo();
+    expect(photos.value[0]!.own).toBeUndefined();
+    expect(canUndo.value).toBe(false);
+  });
+});
+
 describe("redo", () => {
   it("brings back what was undone, for all photos and for one", () => {
     change({ contrast: 20 });

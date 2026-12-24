@@ -515,6 +515,45 @@ test("says what the browser cannot store, delete or read, and goes on", async ({
   expect(watch.problems).toEqual([]);
 });
 
+test("a copied look is kept for all photos or for none", async ({ page }) => {
+  await page.addInitScript(() => {
+    const { put } = IDBObjectStore.prototype;
+    IDBObjectStore.prototype.put = function (value: { order?: number }, key?: IDBValidKey) {
+      const test = window as { failing?: boolean; last?: number };
+      test.last = Math.max(test.last ?? 0, value.order ?? 0);
+
+      if (test.failing && value.order === test.last) {
+        throw new DOMException("Full", "QuotaExceededError");
+      }
+
+      return put.call(this, value, key);
+    };
+  });
+  await openApp(page);
+  await addPhotos(page, "rotated.jpg", "photo.webp", "photo.heic");
+  await button(page, "This photo only").click();
+  await openTab(page, "Edit");
+  await page.getByRole("spinbutton", { name: "Contrast, exact value" }).fill("20");
+  await page.keyboard.press("Enter");
+  /** How many photos have the look. */
+  const looks = async () =>
+    (await stored(page)).looks.filter((look) => (look as unknown[])[0] === 20).length;
+  await expect.poll(looks).toBe(1);
+
+  // The last photo cannot be stored, so neither is the one before it.
+  await page.evaluate(() => Object.assign(window, { failing: true }));
+  await button(page, "Copy this look to other photos").click();
+  await button(page, "Choose all").click();
+  await button(page, "Copy to 2 photos").click();
+  await expect(page.getByText("could not keep your last change")).toBeVisible();
+  expect(await looks()).toBe(1);
+  // The next change stores them all.
+  await page.evaluate(() => Object.assign(window, { failing: false }));
+  await page.getByRole("spinbutton", { name: "Warmth, exact value" }).fill("5");
+  await page.keyboard.press("Enter");
+  await expect.poll(looks).toBe(3);
+});
+
 test("a link that comes while the kept photos are read is for the photo that was open", async ({
   page,
 }) => {

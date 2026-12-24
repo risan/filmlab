@@ -170,7 +170,11 @@ interface Step {
   crop?: ShapedCrop;
   /** Missing when the photo had no look of its own. */
   settings?: Settings;
+  /** Only in steps that changed the looks of several photos at once, and nothing else. */
+  looks?: { photoId: string; settings?: Settings }[];
 }
+
+const ownLook = (photo: PhotoItem): Settings | undefined => photo.own && { ...toRaw(photo.own) };
 
 const past = ref<Step[]>([]);
 /** What was undone, for redo. Any new change makes it meaningless. */
@@ -259,6 +263,27 @@ function travel(from: Step[], to: Step[]): void {
     return;
   }
 
+  if (step.looks) {
+    const byId = new Map(photos.value.map((photo) => [photo.id, photo]));
+    const changed = step.looks.map(({ photoId, settings: own }) => ({
+      photo: byId.get(photoId)!,
+      own,
+    }));
+    to.push({
+      looks: changed.map(({ photo }) => ({ photoId: photo.id, settings: ownLook(photo) })),
+    });
+
+    for (const { photo, own } of changed) {
+      photo.own = own;
+    }
+
+    if (!changed.some(({ photo }) => photo.id === activeId.value)) {
+      activeId.value = changed[0]!.photo.id;
+    }
+
+    return;
+  }
+
   if (!step.photoId) {
     to.push({ settings: { ...toRaw(shared) } });
     Object.assign(shared, step.settings);
@@ -273,7 +298,7 @@ function travel(from: Step[], to: Step[]): void {
       to.push({ photoId: photo.id, crop: { ...toRaw(photo.crop ?? WHOLE) } });
       photo.crop = step.crop;
     } else {
-      to.push({ photoId: photo.id, settings: photo.own && { ...toRaw(photo.own) } });
+      to.push({ photoId: photo.id, settings: ownLook(photo) });
       photo.own = step.settings;
     }
 
@@ -298,8 +323,46 @@ export function setOwnLook(own: boolean): void {
   }
 
   endGesture();
-  remember({ photoId: photo.id, settings: photo.own && { ...toRaw(photo.own) } });
+  remember({ photoId: photo.id, settings: ownLook(photo) });
   photo.own = own ? { ...toRaw(shared) } : undefined;
+}
+
+/**
+ * Gives other photos the look of the open one, as one step for undo. When that photo follows the shared look, they
+ * follow it too.
+ */
+export function copyLook(ids: ReadonlySet<string>): void {
+  const source = active.value;
+
+  if (!source) {
+    return;
+  }
+
+  const look = JSON.stringify(source.own);
+  const targets = photos.value.filter(
+    (photo) => ids.has(photo.id) && JSON.stringify(photo.own) !== look,
+  );
+
+  if (targets.length === 0) {
+    notify(
+      ids.size === 1 ? "That photo has this look already." : "Those photos have this look already.",
+    );
+
+    return;
+  }
+
+  endGesture();
+  remember({ looks: targets.map((photo) => ({ photoId: photo.id, settings: ownLook(photo) })) });
+
+  for (const photo of targets) {
+    photo.own = ownLook(source);
+  }
+
+  notify(
+    targets.length === 1
+      ? "Copied this look to 1 photo."
+      : `Copied this look to ${targets.length} photos.`,
+  );
 }
 
 watch(panelOpen, (open) => writeStorage(PANEL_KEY, open ? "open" : "closed"));
@@ -544,9 +607,7 @@ export function addFiles(files: Iterable<File>, sample = false): void {
 }
 
 function removeSamples(): void {
-  for (const photo of photos.value.filter((item) => item.sample)) {
-    removePhoto(photo.id);
-  }
+  removePhotos(new Set(photos.value.filter((item) => item.sample).map(({ id }) => id)));
 }
 
 /** Puts photos back in their places, from the last visit or after they were removed. */
@@ -578,9 +639,7 @@ export function discard(items: PhotoItem[]): void {
   const opened = activeId.value;
   const own = items.filter((photo) => !photo.sample).map((photo) => ({ ...toRaw(photo) }));
 
-  for (const { id } of items) {
-    removePhoto(id);
-  }
+  removePhotos(new Set(items.map(({ id }) => id)));
 
   if (own.length > 0) {
     notify(own.length === 1 ? `Removed ${own[0]!.file.name}.` : `Removed ${own.length} photos.`, {
@@ -599,21 +658,34 @@ export function discard(items: PhotoItem[]): void {
 
 export const removeAllPhotos = (): void => discard(photos.value.filter((photo) => !photo.sample));
 
-export function removePhoto(id: string): void {
-  const index = photos.value.findIndex((photo) => photo.id === id);
+/** The steps that are left when photos are gone. */
+function withoutPhotos(steps: Step[], ids: ReadonlySet<string>): Step[] {
+  return steps
+    .map((step) =>
+      step.looks?.some(({ photoId }) => ids.has(photoId))
+        ? { looks: step.looks.filter(({ photoId }) => !ids.has(photoId)) }
+        : step,
+    )
+    .filter((step) => !(step.photoId && ids.has(step.photoId)) && step.looks?.length !== 0);
+}
 
-  if (index < 0) {
-    return;
-  }
+/** Opens the next photo that stays, when the open one goes. */
+function removePhotos(ids: ReadonlySet<string>): void {
+  const index = photos.value.findIndex((photo) => photo.id === activeId.value);
+  const stays = (photo: PhotoItem) => !ids.has(photo.id);
+  const next =
+    photos.value.slice(Math.max(0, index)).find(stays) ??
+    photos.value.slice(0, Math.max(0, index)).findLast(stays);
+  photos.value = photos.value.filter(stays);
+  past.value = withoutPhotos(past.value, ids);
+  future.value = withoutPhotos(future.value, ids);
 
-  photos.value.splice(index, 1);
-  past.value = past.value.filter((step) => step.photoId !== id);
-  future.value = future.value.filter((step) => step.photoId !== id);
-
-  if (activeId.value === id) {
-    activeId.value = (photos.value[index] ?? photos.value[index - 1])?.id;
+  if (activeId.value && ids.has(activeId.value)) {
+    activeId.value = next?.id;
   }
 }
+
+export const removePhoto = (id: string): void => removePhotos(new Set([id]));
 
 const SAMPLES = ["desert.jpg", "night.jpg", "flowers.jpg"];
 
