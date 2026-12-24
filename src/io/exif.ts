@@ -55,15 +55,27 @@ function fromJpeg(view: DataView): DataView | undefined {
   return undefined;
 }
 
+/** Some apps write the header that only JPEG needs into PNG and WebP too. */
+function withoutHeader(block: DataView): DataView {
+  return text(block, 0, 6) === "Exif\0\0"
+    ? new DataView(block.buffer, block.byteOffset + 6, block.byteLength - 6)
+    : block;
+}
+
 /** In PNG, with a checksum of 4 bytes behind each chunk. */
 function fromPng(view: DataView): DataView | undefined {
   let offset = 8;
 
   while (offset + 8 <= view.byteLength) {
     const length = view.getUint32(offset);
+    const type = text(view, offset + 4, 4);
 
-    if (text(view, offset + 4, 4) === "eXIf") {
-      return new DataView(view.buffer, view.byteOffset + offset + 8, length);
+    if (type === "eXIf") {
+      return withoutHeader(new DataView(view.buffer, view.byteOffset + offset + 8, length));
+    }
+
+    if (type === "IEND") {
+      return undefined;
     }
 
     offset += 12 + length;
@@ -74,26 +86,20 @@ function fromPng(view: DataView): DataView | undefined {
 
 /** In WebP, where chunks have an even length. */
 function fromWebp(view: DataView): DataView | undefined {
+  const end = Math.min(view.byteLength, 8 + view.getUint32(4, true));
   let offset = 12;
 
-  while (offset + 8 <= view.byteLength) {
+  while (offset + 8 <= end) {
     const length = view.getUint32(offset + 4, true);
 
     if (text(view, offset, 4) === "EXIF") {
-      return new DataView(view.buffer, view.byteOffset + offset + 8, length);
+      return withoutHeader(new DataView(view.buffer, view.byteOffset + offset + 8, length));
     }
 
     offset += 8 + length + (length % 2);
   }
 
   return undefined;
-}
-
-/** Some apps write the header that only JPEG needs into other files too. */
-function withoutHeader(block: DataView): DataView {
-  return text(block, 0, 6) === "Exif\0\0"
-    ? new DataView(block.buffer, block.byteOffset + 6, block.byteLength - 6)
-    : block;
 }
 
 function findBlock(view: DataView): DataView | undefined {
@@ -177,7 +183,7 @@ export function readExif(file: ArrayBuffer): CameraInfo | undefined {
   try {
     const block = findBlock(view);
 
-    return block && readTiff(withoutHeader(block));
+    return block && readTiff(block);
   } catch (error) {
     if (error instanceof RangeError) {
       return undefined;

@@ -2,7 +2,7 @@ import { sourceLink } from "../../vite.config";
 import { readFileSync } from "node:fs";
 import { crc32 } from "node:zlib";
 import { describe, expect, it } from "vitest";
-import { addExif, readExif, type CameraInfo } from "../../src/io/exif";
+import { addExif, dayTaken, readExif, type CameraInfo } from "../../src/io/exif";
 import { Batch, exportName } from "../../src/io/export";
 import { heifColorSpace, p3ToSrgb, UNSUPPORTED_COLORS } from "../../src/io/heif";
 import { ZipWriter } from "../../src/io/zip";
@@ -98,12 +98,19 @@ describe("camera information", () => {
     expect(text).not.toContain("makernote");
   });
 
-  /** The camera information of a photo, as it is inside a PNG or WebP file. */
-  const block = () => {
-    const photo = Buffer.from(readFixture("rotated.jpg"));
-    const start = photo.indexOf("Exif\0\0") + 6;
+  /** Camera information with a day, a later change and a place, as it is inside a PNG or WebP file. */
+  const block = async () => {
+    const bytes = (value: string) => new TextEncoder().encode(value);
+    const info: CameraInfo = {
+      little: false,
+      image: [{ tag: 0x0132, type: 2, count: 20, data: bytes("2026:05:06 07:08:09\0") }],
+      photo: [{ tag: 0x9003, type: 2, count: 20, data: bytes("2025:03:04 05:06:07\0") }],
+      place: [{ tag: 1, type: 2, count: 2, data: bytes("N\0") }],
+    };
+    const photo = Buffer.from(await addExif(JPEG, info, 10, 10).arrayBuffer());
 
-    return photo.subarray(start, start + photo.readUInt16BE(start - 8) - 8);
+    // Between the header and the end of the empty JPEG.
+    return photo.subarray(12, -2);
   };
   const fileOf = (...parts: (Buffer | string)[]) => {
     const file = Buffer.concat(
@@ -135,25 +142,39 @@ describe("camera information", () => {
       Buffer.alloc(data.length % 2),
     ]);
 
-    return fileOf("RIFF", number(0, true), "WEBP", ...body);
+    const size = body.reduce((sum, part) => sum + part.length, 4);
+
+    return fileOf("RIFF", number(size, true), "WEBP", ...body);
   };
   const header = Buffer.from("Exif\0\0");
   const odd = Buffer.alloc(13);
 
-  it.each([
-    ["PNG", () => png(["IHDR", odd], ["IDAT", odd], ["eXIf", block()], ["IEND", Buffer.alloc(0)])],
-    ["PNG with a header", () => png(["IHDR", odd], ["eXIf", Buffer.concat([header, block()])])],
-    ["WebP", () => webp(["VP8X", odd], ["VP8 ", odd], ["EXIF", block()])],
-    ["WebP with a header", () => webp(["EXIF", Buffer.concat([header, block()])])],
-  ])("is found in %s", (_, make) => {
-    const file = make();
-    const expected = readExif(readFixture("rotated.jpg"));
-    expect(expected).toBeDefined();
-    expect(readExif(file)).toEqual(expected);
+  const end = Buffer.alloc(0);
 
-    for (let length = 0; length < file.byteLength; length++) {
-      expect(() => readExif(file.slice(0, length))).not.toThrow();
+  it.each([
+    ["PNG", (exif: Buffer) => png(["IHDR", odd], ["IDAT", odd], ["eXIf", exif], ["IEND", end])],
+    ["WebP", (exif: Buffer) => webp(["VP8X", odd], ["VP8 ", odd], ["EXIF", exif])],
+  ])("is found in %s, also behind a header that does not belong there", async (_, make) => {
+    const exif = await block();
+
+    for (const file of [make(exif), make(Buffer.concat([header, exif]))]) {
+      const info = readExif(file)!;
+      expect(dayTaken(info)).toBe("2025-03-04");
+      expect(info.place).toHaveLength(1);
+
+      for (let length = 0; length < file.byteLength; length++) {
+        expect(() => readExif(file.slice(0, length))).not.toThrow();
+      }
     }
+  });
+
+  it("is not taken from behind the end of a PNG or WebP", async () => {
+    const exif = await block();
+    const whole = webp(["VP8 ", odd], ["EXIF", exif]);
+    const picture = webp(["VP8 ", odd]);
+    new Uint8Array(whole).set(new Uint8Array(picture, 0, 8));
+    expect(readExif(whole)).toBeUndefined();
+    expect(readExif(png(["IHDR", odd], ["IEND", end], ["eXIf", exif]))).toBeUndefined();
   });
 
   it("is never taken from another picture in the same file", () => {
