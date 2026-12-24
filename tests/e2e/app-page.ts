@@ -107,3 +107,52 @@ export async function choose(page: Page, list: string, name: string): Promise<vo
   await page.getByRole("combobox", { name: list, exact: true }).click();
   await page.getByRole("option", { name }).first().click();
 }
+
+/** Adds a photo of 4400 by 3000 pixels with fine lines in its middle, which are gray until somebody looks closely. */
+export async function addLargePhoto(page: Page): Promise<void> {
+  const base64 = await page.evaluate(async () => {
+    const canvas = new OffscreenCanvas(4400, 3000);
+    const context = canvas.getContext("2d")!;
+    context.fillStyle = "rgb(20 20 20)";
+    context.fillRect(0, 0, 4400, 3000);
+    context.fillStyle = "rgb(150 150 150)";
+
+    for (let x = 2000; x < 2400; x += 8) {
+      context.fillRect(x, 1300, 4, 400);
+    }
+
+    const bytes = new Uint8Array(await (await canvas.convertToBlob()).arrayBuffer());
+
+    return btoa(Array.from(bytes, (byte) => String.fromCharCode(byte)).join(""));
+  });
+  await page.getByTestId("photo-files").setInputFiles({
+    name: "lines.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(base64, "base64"),
+  });
+  await expect(page.getByRole("button", { name: /^Photo 1, lines/ })).toBeVisible();
+  await expect(page.getByText("Opening photo…")).toBeHidden();
+}
+
+/** How clearly the lines of that photo are seen in the middle of each compared picture, after it was drawn. */
+export async function linesOf(page: Page, films: number): Promise<number[]> {
+  const pictures = page.locator("dialog[open] .picture");
+  await expect(pictures).toHaveCount(films);
+  // Without a graphics card, all drawings on the way take a while.
+  await expect(page.locator("dialog[open] canvas[aria-busy=true]")).toHaveCount(0, {
+    timeout: 20_000,
+  });
+
+  return pictures.evaluateAll((list) =>
+    list.map((picture) => {
+      const [whole, closeUp] = [...picture.querySelectorAll("canvas")];
+      const canvas = closeUp!.checkVisibility() ? closeUp! : whole!;
+      const [x, y] = [Math.round(canvas.width / 2) - 20, Math.round(canvas.height / 2)];
+      const { data } = canvas.getContext("2d")!.getImageData(x, y, 40, 1);
+      const reds = Array.from({ length: 40 }, (_, i) => data[i * 4]!);
+      const mean = reds.reduce((sum, red) => sum + red) / 40;
+
+      return Math.sqrt(reds.reduce((sum, red) => sum + (red - mean) ** 2, 0) / 40);
+    }),
+  );
+}

@@ -1,5 +1,14 @@
 import { expect, test, type Page } from "@playwright/test";
-import { addPhotos, choose, comparison, fixture, openApp, openTab } from "./app-page";
+import {
+  addLargePhoto,
+  addPhotos,
+  choose,
+  comparison,
+  fixture,
+  linesOf,
+  openApp,
+  openTab,
+} from "./app-page";
 
 const FINGERS = "Only in Chromium, a test can move fingers over the screen";
 
@@ -685,6 +694,46 @@ test("the window to copy a look fits, and its button stays in sight", async ({ p
     expect(await dialog.evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0);
     await dialog.getByRole("button", { name: "Cancel" }).tap();
   }
+});
+
+test("two fingers zoom into both compared pictures, and one finger moves them", async ({
+  page,
+  browserName,
+}) => {
+  test.skip(browserName !== "chromium", FINGERS);
+  await openApp(page);
+  await addLargePhoto(page);
+  await page.getByRole("button", { name: "Compare films" }).tap();
+  const dialog = await comparison(page, 2);
+  const box = (await dialog.locator(".picture").first().boundingBox())!;
+  const middle = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  const touch = await page.context().newCDPSession(page);
+  const fingers = (type: "touchStart" | "touchMove" | "touchEnd", ...places: number[]) =>
+    touch.send("Input.dispatchTouchEvent", {
+      type,
+      touchPoints: places.map((x, id) => ({ x: middle.x + x, y: middle.y, id })),
+    });
+  await fingers("touchStart", -10);
+  await fingers("touchStart", -10, 10);
+
+  for (const gap of [30, 60, 90, 120]) {
+    await fingers("touchMove", -gap, gap);
+  }
+
+  await fingers("touchEnd");
+  await expect(dialog.getByRole("button", { name: "Show the whole photo" })).toBeVisible();
+  await expect.poll(async () => Math.min(...(await linesOf(page, 2)))).toBeGreaterThan(30);
+
+  for (const start of [-100, -100]) {
+    await fingers("touchStart", start);
+    await fingers("touchMove", 0);
+    await fingers("touchMove", 100);
+    await fingers("touchEnd");
+  }
+
+  await expect.poll(async () => Math.max(...(await linesOf(page, 2)))).toBeLessThan(20);
+  await dialog.getByRole("button", { name: "Show the whole photo" }).tap();
+  await comparison(page, 2);
 });
 
 test("two films can be compared on every phone without scrolling", async ({ page }) => {

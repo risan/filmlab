@@ -174,6 +174,10 @@ describe("camera information", () => {
     const picture = webp(["VP8 ", odd]);
     new Uint8Array(whole).set(new Uint8Array(picture, 0, 8));
     expect(readExif(whole)).toBeUndefined();
+    // The picture ends right after the name and length of the block.
+    const cut = webp(["VP8 ", odd], ["EXIF", exif]);
+    new DataView(cut).setUint32(4, picture.byteLength, true);
+    expect(readExif(cut)).toBeUndefined();
     expect(readExif(png(["IHDR", odd], ["IEND", end], ["eXIf", exif]))).toBeUndefined();
   });
 

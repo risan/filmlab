@@ -67,6 +67,15 @@ export interface Layout {
   centerY: number;
 }
 
+/** A part of the picture, for looking at it closely. */
+export interface Place {
+  /** How much larger than the whole picture on the same canvas. */
+  zoom: number;
+  /** Point of the picture in the middle, from 0 to 1. */
+  x: number;
+  y: number;
+}
+
 interface OpenPhoto {
   photo: Photo;
   decoded: Omit<DecodedPhoto, "overview">;
@@ -127,6 +136,8 @@ export class Engine {
   onLook: (look: Look) => void = () => {};
   /** After the graphics card was lost and came back. */
   onRestore: () => void = () => {};
+  /** The photo is there in full size, so what `drawOpen` enlarged can be sharp now. */
+  onFullSize: () => void = () => {};
 
   private renderer: Renderer;
   private preview: Pipeline;
@@ -152,6 +163,7 @@ export class Engine {
   private lastPhoto?: Photo;
   /** Gets 64 counts for red, then green, then blue, each time the picture has changed. */
   onHistogram?: (counts: Uint32Array) => void;
+  private comparing = false;
   private measuring = false;
   private measureAgain = false;
   /** Ends when the engine does. */
@@ -481,13 +493,11 @@ export class Engine {
     }
 
     const visible = photoArea(frame, shareOf(view));
-    const needsDetail =
-      Math.max(view.frameWidth, view.frameHeight) / frame.reach > PREVIEW_SIZE * 1.1 &&
-      Math.max(open.decoded.fullWidth, open.decoded.fullHeight) > PREVIEW_SIZE;
+    const needsDetail = this.needsDetail(open, view, frame);
 
     if (needsDetail) {
       this.loadDetail(open, view, frame);
-    } else {
+    } else if (!this.comparing) {
       this.renderer.releasePhoto(open.detail?.part);
       open.detail = undefined;
       this.dropFull();
@@ -637,6 +647,13 @@ export class Engine {
     return mean as Vec3;
   }
 
+  private needsDetail({ decoded }: OpenPhoto, view: View, frame: Framing): boolean {
+    return (
+      Math.max(view.frameWidth, view.frameHeight) / frame.reach > PREVIEW_SIZE * 1.1 &&
+      Math.max(decoded.fullWidth, decoded.fullHeight) > PREVIEW_SIZE
+    );
+  }
+
   private shot(open: OpenPhoto, photo: PhotoTexture, frame: Framing, part: string): Shot {
     return {
       photo,
@@ -656,7 +673,8 @@ export class Engine {
     if (
       open.detail &&
       covers(open.detail.part, photoArea(frame, shareOf(view))) &&
-      open.detail.scale > Math.min(1, 1 / ratio) * 0.99
+      open.detail.scale > Math.min(1, 1 / ratio) * 0.99 &&
+      (open.detail.smaller || !isMuchSmaller(ratio * open.detail.scale))
     ) {
       return;
     }
@@ -737,6 +755,7 @@ export class Engine {
       if (wanted()) {
         full.pixels = pixels;
         this.invalidate();
+        this.onFullSize();
       } else {
         closePixels(pixels);
       }
@@ -832,9 +851,15 @@ export class Engine {
     return true;
   }
 
+  /** While films are compared, `drawOpen` can need the photo in full size. The viewer must not throw it away. */
+  setComparing(on: boolean): void {
+    this.comparing = on;
+    this.invalidate();
+  }
+
   /**
    * Draws the open photo with other settings on another canvas, to compare films. `size` is the one on
-   * screen, in the shape of the picture. Returns false when it was not drawn, because it was no longer wanted, or
+   * screen, in the shape of the picture. An enlarged `place` can be soft until `onFullSize`. Returns false when it was not drawn, because it was no longer wanted, or
    * because no photo is open, or another one or another crop in the meantime.
    */
   async drawOpen(
@@ -842,6 +867,7 @@ export class Engine {
     look: Settings,
     size: { width: number; height: number },
     wanted: () => boolean,
+    place: Place = { zoom: 1, x: 0.5, y: 0.5 },
   ): Promise<boolean> {
     const { open } = this;
 
@@ -862,13 +888,29 @@ export class Engine {
     }
 
     const { width, height } = Engine.canvasSize(size.width, size.height, window.devicePixelRatio);
-    const view = { frameWidth: width, frameHeight: height, x: 0, y: 0, width, height };
+    const frameWidth = Math.round(width * place.zoom);
+    const frameHeight = Math.round(height * place.zoom);
+    const start = (middle: number, whole: number, part: number) =>
+      Math.min(whole - part, Math.max(0, Math.round(middle * whole - part / 2)));
+    const view = {
+      frameWidth,
+      frameHeight,
+      x: start(place.x, frameWidth, width),
+      y: start(place.y, frameHeight, height),
+      width,
+      height,
+    };
+
+    if (place.zoom > 1 && this.needsDetail(open, view, frame)) {
+      this.loadDetail(open, view, frame);
+    }
+
     const { detail } = open;
     // A small crop is sharper in the part that the viewer has loaded for it.
     const usesDetail =
       detail &&
       covers(detail.part, photoArea(frame, shareOf(view))) &&
-      (detail.smaller || !isMuchSmaller((frame.width / width) * detail.scale));
+      (detail.smaller || !isMuchSmaller((frame.width / frameWidth) * detail.scale));
     const shot = usesDetail
       ? this.shot(open, detail.part, frame, detail.key)
       : this.shot(open, open.overview, frame, "overview");

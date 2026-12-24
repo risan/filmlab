@@ -1397,6 +1397,98 @@ test("a comparison keeps fine patterns, also when the viewer has loaded a larger
   expect(mean).toBeLessThan(170);
 });
 
+test("a close-up in the comparison is the same picture as in the viewer, and stays sharp", async ({
+  page,
+}) => {
+  const result = await page.evaluate(async () => {
+    const { harness } = window;
+    const { engine, canvas } = harness;
+    const { DEFAULTS } = await import("/src/engine/settings.ts" as string);
+    const settings = { ...DEFAULTS, film: "fujifilm_velvia_50", softness: 0, grain: 0 };
+    const lines = Array.from({ length: 100 }, (_, i) => ({
+      x: 2000 + i * 4,
+      y: 1300,
+      width: 2,
+      height: 400,
+      color: "rgb(220 120 60)",
+    }));
+    const file = await harness.paint(4400, 3000, [
+      { x: 0, y: 0, width: 4400, height: 3000, color: "rgb(40 60 90)" },
+      ...lines,
+    ]);
+    const size = { width: 440, height: 300 };
+    [canvas.width, canvas.height] = [size.width, size.height];
+    const fit = { ...engine.stage, compare: "off" as const, original: false };
+    engine.stage = fit;
+    engine.update(settings, false);
+    await engine.show({ id: "close", file, seed: 1 });
+    await harness.lookAtScreen();
+    const target = document.createElement("canvas");
+    const place = { zoom: 10, x: 0.5, y: 0.5 };
+    const read = () =>
+      target.getContext("2d")!.getImageData(0, 0, target.width, target.height).data;
+    const noise = (data: Uint8ClampedArray) => {
+      const reds = Array.from({ length: 80 }, (_, x) => data[(150 * target.width + 180 + x) * 4]!);
+      const mean = reds.reduce((sum, red) => sum + red) / 80;
+
+      return Math.sqrt(reds.reduce((sum, red) => sum + (red - mean) ** 2, 0) / 80);
+    };
+    let times = 0;
+    const isThere = new Promise<void>((resolve) => {
+      engine.onFullSize = () => {
+        times++;
+        resolve();
+      };
+    });
+    const draw = (at = place) => engine.drawOpen(target, settings, size, () => true, at);
+    engine.setComparing(true);
+    await draw();
+    const soft = noise(read());
+    await isThere;
+    // The viewer behind the window shows the whole photo, and needs no details for itself.
+    engine.invalidate();
+    await harness.lookAtScreen();
+    await draw();
+    const close = read();
+    const sharp = noise(close);
+    await draw({ ...place, x: 0.45 });
+    engine.invalidate();
+    await harness.lookAtScreen();
+    await draw();
+    const again = noise(read());
+    engine.setComparing(false);
+    await harness.lookAtScreen();
+    const viewer = engine as unknown as { full?: object; open: { detail?: object } };
+    const isFree = !viewer.full && !viewer.open.detail;
+
+    engine.stage = { ...fit, zoom: 1, centerX: 0.5, centerY: 0.5 };
+    engine.invalidate();
+
+    for (let i = 0; i < 200 && times < 2; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+
+    await harness.lookAtScreen();
+    const seen = harness.measure({ x: 0, y: 0, width: 440, height: 300 }).mean;
+    const mean = [0, 1, 2].map((k) => {
+      let sum = 0;
+
+      for (let i = k; i < close.length; i += 4) {
+        sum += close[i]!;
+      }
+
+      return sum / (close.length / 4);
+    });
+
+    return { soft, sharp, again, isFree, seen, mean };
+  });
+  expect(result.sharp).toBeGreaterThan(40);
+  expect(result.soft).toBeLessThan(result.sharp / 2);
+  expect(result.again).toBeCloseTo(result.sharp, 0);
+  expect(result.isFree, "the full size takes no memory afterwards").toBe(true);
+  result.mean.forEach((value, k) => expect(Math.abs(value - result.seen[k]!)).toBeLessThan(1));
+});
+
 test("a comparison never shows another photo or crop than the one it was asked for", async ({
   page,
 }) => {

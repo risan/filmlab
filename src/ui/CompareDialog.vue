@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, toRaw, useTemplateRef } from "vue";
 import { framing, WHOLE } from "../engine/crop";
+import { Engine } from "../engine/engine";
 import { FILM_CARDS, filmCard, filmsIn, MAKERS } from "../films";
 import { active, change, favourites, settings } from "../store";
 import ComparePicture from "./ComparePicture.vue";
@@ -8,6 +9,7 @@ import { engine, photoSize } from "./engine-host";
 import AppIcon from "./kit/AppIcon.vue";
 import SelectField from "./kit/SelectField.vue";
 import { pictureGrid, type Size } from "./picture-grid";
+import { FIT, moved, zoomedAt } from "./zoom-place";
 
 const GAP = 16;
 /** More pictures would be as small as those on the list. */
@@ -24,6 +26,10 @@ const area = ref<Size>({ width: 0, height: 0 });
 /** Height of a field or button, and how much larger than usual the text of this browser is. */
 const control = ref(0);
 const textScale = ref(1);
+/** What all pictures show, so that the same detail can be compared. */
+const place = ref(FIT);
+/** How far the arrow keys move, as a share of the picture. */
+const STEP = 0.2;
 let nextId = 0;
 
 const choices = MAKERS.flatMap((maker) =>
@@ -43,13 +49,14 @@ const choicesFor = (film: string) =>
 /** Without enough room for the field next to its buttons, they get a line of their own. */
 const isStacked = (width: number) =>
   width < 160 + 80 * textScale.value + (chosen.value.length > 2 ? 60 : 0);
+const shape = computed(() =>
+  photoSize.value ? framing(active.value?.crop ?? WHOLE, photoSize.value) : { width: 3, height: 2 },
+);
 const layout = computed(() =>
   pictureGrid(
     chosen.value.length,
     area.value,
-    photoSize.value
-      ? framing(active.value?.crop ?? WHOLE, photoSize.value)
-      : { width: 3, height: 2 },
+    shape.value,
     GAP,
     (width) => (8 + control.value) * (isStacked(width) ? 2 : 1),
     // Enough to tell Portra 160 from Portra 800.
@@ -60,6 +67,37 @@ const layout = computed(() =>
 const cellWidth = computed(
   () => (area.value.width - GAP * (layout.value.columns - 1)) / layout.value.columns,
 );
+
+/** The zoom at which one pixel of the photo is one pixel of the screen. */
+const fullSize = computed(() => {
+  const { width, height } = layout.value;
+
+  return shape.value.width / Engine.canvasSize(width, height, window.devicePixelRatio).width;
+});
+
+/** Shows the photo in full size, or a small one twice as large as the window can. */
+function toggleZoom(): void {
+  place.value =
+    place.value.zoom > 1 ? FIT : zoomedAt(FIT, fullSize.value > 1.1 ? fullSize.value : 2);
+}
+
+const KEYS: Record<string, () => void> = {
+  z: toggleZoom,
+  arrowleft: () => (place.value = moved(place.value, STEP, 0)),
+  arrowright: () => (place.value = moved(place.value, -STEP, 0)),
+  arrowup: () => (place.value = moved(place.value, 0, STEP)),
+  arrowdown: () => (place.value = moved(place.value, 0, -STEP)),
+};
+
+function shortcut(event: KeyboardEvent): void {
+  const action = KEYS[event.key.toLowerCase()];
+  const isInList = (event.target as Element).closest(".select");
+
+  if (action && !isInList && !event.ctrlKey && !event.metaKey && !event.altKey) {
+    event.preventDefault();
+    action();
+  }
+}
 
 const resizing = new ResizeObserver(([entry]) => {
   if (entry!.contentRect.width > 0) {
@@ -90,7 +128,9 @@ async function open(): Promise<void> {
     add();
   }
 
+  place.value = FIT;
   isOpen.value = true;
+  engine.value?.setComparing(true);
   dialog.value!.showModal();
   await nextTick();
   resizing.observe(grid.value!);
@@ -101,6 +141,7 @@ function closed(): void {
   if (!dialog.value!.open) {
     resizing.disconnect();
     isOpen.value = false;
+    engine.value?.setComparing(false);
   }
 }
 
@@ -129,11 +170,20 @@ defineExpose({ open });
 </script>
 
 <template>
-  <dialog ref="dialog" aria-labelledby="compare-title" @close="closed">
+  <dialog ref="dialog" aria-labelledby="compare-title" @close="closed" @keydown="shortcut">
     <header>
       <h2 id="compare-title">Compare films</h2>
       <button v-if="chosen.length < most" type="button" class="link" @click="add">
         <AppIcon name="add" />Add a film
+      </button>
+      <button
+        type="button"
+        class="icon-button zoom"
+        :aria-label="place.zoom > 1 ? 'Show the whole photo' : 'Zoom in'"
+        :data-tip="place.zoom > 1 ? 'Whole photo' : 'Zoom in'"
+        @click="toggleZoom"
+      >
+        <AppIcon :name="place.zoom > 1 ? 'zoomOut' : 'zoomIn'" />
       </button>
       <button type="button" class="icon-button close" aria-label="Close" @click="dialog!.close()">
         <AppIcon name="close" />
@@ -151,9 +201,11 @@ defineExpose({ open });
         :aria-label="filmCard(item.film).fullName"
       >
         <ComparePicture
+          v-model:place="place"
           :film="item.film"
           :width="layout.width"
           :height="layout.height"
+          :most="Math.max(2, fullSize * 4)"
           @choose="use(item.film)"
         />
         <div class="bar" :class="{ stacked: isStacked(cellWidth) }">
@@ -207,6 +259,10 @@ header {
 }
 
 .close {
+  margin-left: calc(-1 * var(--space-3));
+}
+
+.zoom {
   margin-left: auto;
 }
 
@@ -250,7 +306,10 @@ section {
 /* More room for the pictures, also with large text. */
 @media (max-width: 899px) {
   h2 {
+    overflow: hidden;
     font: var(--type-title);
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 }
 </style>

@@ -3,12 +3,14 @@ import { readFileSync } from "node:fs";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { addExif, readExif } from "../../src/io/exif";
 import {
+  addLargePhoto,
   addPhotos,
   choose,
   colorAt,
   comparison,
   difference,
   fixture,
+  linesOf,
   openApp,
   openTab,
   securityHeaders,
@@ -2210,6 +2212,62 @@ test("compares films on large pictures, and uses the one that is chosen", async 
     document.querySelector<HTMLElement>(".compare")!.click();
   });
   await comparison(page, 3);
+  expect(watch.problems).toEqual([]);
+});
+
+test("zooms into the same detail on all compared films", async ({ page }) => {
+  const watch = await openApp(page);
+  await addLargePhoto(page);
+  await page.getByRole("button", { name: "Compare films" }).click();
+  const dialog = await comparison(page, 2);
+  // Film and grain make the lines weaker, but whole, they are nearly gone.
+  const least = async () => Math.min(...(await linesOf(page, 2)));
+  const most = async () => Math.max(...(await linesOf(page, 2)));
+  expect(await most()).toBeLessThan(20);
+  await dialog.getByRole("button", { name: "Zoom in" }).click();
+  await expect.poll(least).toBeGreaterThan(40);
+
+  // Somebody who looks closely does not choose a film by accident.
+  const picture = dialog.locator(".picture").first();
+  await picture.click();
+  await expect(dialog).toBeVisible();
+  const { x, y, width, height } = (await picture.boundingBox())!;
+  await page.mouse.move(x + width / 2, y + height / 2);
+  await page.mouse.down();
+  await page.mouse.move(x + width / 2 + 280, y + height / 2, { steps: 5 });
+  await page.mouse.up();
+  await expect.poll(most).toBeLessThan(20);
+  // The keys bring the lines back.
+  const steps = Math.round(280 / (width * 0.2));
+  await dialog.getByRole("button", { name: "Show the whole photo" }).focus();
+
+  for (let i = 0; i < steps; i++) {
+    await page.keyboard.press("ArrowRight");
+  }
+
+  await expect.poll(least).toBeGreaterThan(40);
+
+  // Another film shows the same place.
+  await choose(page, "Film 2", "Velvia 50");
+  await expect.poll(least).toBeGreaterThan(40);
+
+  await page.mouse.move(x + width / 2, y + height / 2);
+  await page.mouse.wheel(0, 3000);
+  await expect(dialog.getByRole("button", { name: "Zoom in" })).toBeVisible();
+  await comparison(page, 2);
+  await page.mouse.wheel(0, -1200);
+  await expect(dialog.getByRole("button", { name: "Show the whole photo" })).toBeVisible();
+  await dialog.getByRole("button", { name: "Show the whole photo" }).focus();
+  await page.keyboard.press("z");
+  await comparison(page, 2);
+  // The mouse moved while it was down, so this was no press.
+  await page.mouse.down();
+  await page.mouse.move(x + width / 2 + 40, y + height / 2, { steps: 3 });
+  await page.mouse.up();
+  await expect(dialog).toBeVisible();
+  await dialog.locator(".picture").nth(1).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole("heading", { name: "Fujifilm Velvia 50" })).toBeVisible();
   expect(watch.problems).toEqual([]);
 });
 
