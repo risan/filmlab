@@ -1,19 +1,58 @@
 import { watch } from "vue";
 import { stockUrl } from "./engine/stock-url";
+import { decodersInUse, isRaw } from "./io/decode";
 import { photos, settings } from "./store";
 
-/** Films that somebody looked at before the service worker was there. Later, it sees for itself what is loaded. */
+/** What build/offline.ts writes into the page. */
+interface Version {
+  version: string;
+  start: string[];
+  rest: string[];
+}
+
+/** All films that somebody looked at in this visit. */
 const films = new Set<string>();
-const stopWatching = watch(
+watch(
   () => settings.value.film,
   (film) => films.add(film),
-  { immediate: true },
+  { immediate: true, flush: "sync" },
 );
 
-/** Lets the app open without internet. See src/service-worker.js. */
+/** What it takes to show and save the photos here with their looks. */
+function* neededFiles({ rest }: Version): Generator<string> {
+  yield* [...films].map(stockUrl);
+  const decoders = new Set(decodersInUse);
+
+  for (const { own, file, sample } of photos.value) {
+    if (own) {
+      yield stockUrl(own.film);
+    }
+
+    // A photo from the last visit may not have been opened in this one.
+    if (isRaw(file)) {
+      decoders.add("raw");
+    }
+
+    if (sample) {
+      yield `/samples/${file.name}`;
+    }
+  }
+
+  if (decoders.has("raw")) {
+    yield* rest.filter((path) => /^\/assets\/(raw|libraw|__vite)/.test(path));
+  }
+
+  if (decoders.has("heic")) {
+    yield* rest.filter((path) => path.startsWith("/assets/heic"));
+  }
+}
+
+/** Lets the app open without internet. See public/sw.js. */
 export async function workOffline(): Promise<void> {
-  // There is none in the development server.
-  if (!import.meta.env.PROD || !("serviceWorker" in navigator)) {
+  const list = document.getElementById("files")?.textContent;
+
+  // There is no list in the development server.
+  if (!list) {
     return;
   }
 
@@ -24,35 +63,29 @@ export async function workOffline(): Promise<void> {
     };
     const isInstalled = window.matchMedia("(display-mode: standalone)").matches;
     const isFirstVisit = serviceWorker.controller === null;
-    const registration = await serviceWorker.register("/sw.js");
-    await serviceWorker.ready;
+    // The one from before still works when this fails.
+    serviceWorker.register("/sw.js").catch(() => {});
+    const { active } = await serviceWorker.ready;
+    const version: Version = JSON.parse(list);
+    const told = new Set<string>();
+    // The worker sees most of it by itself, but not what is already in the memory of this page.
+    watch(
+      [() => settings.value.film, photos],
+      () => {
+        const files = [...neededFiles(version)].filter((path) => !told.has(path));
 
-    if (isFirstVisit) {
-      await new Promise((resolve) => {
-        serviceWorker.addEventListener("controllerchange", resolve, { once: true });
-
-        if (serviceWorker.controller) {
-          resolve(undefined);
+        if (files.length > 0) {
+          files.forEach((path) => told.add(path));
+          active!.postMessage({ files });
         }
-      });
-    } else {
-      // Just after an update, the worker that belongs to this page is still new.
-      await registration.update();
-    }
+      },
+      { deep: true, immediate: true },
+    );
 
-    stopWatching();
-    photos.value.forEach(({ own }) => own && films.add(own.film));
-    const loaded = performance
-      .getEntriesByType("resource")
-      .map(({ name }) => new URL(name))
-      .filter(({ origin }) => origin === location.origin)
-      .map(({ pathname }) => pathname);
-    const newest = registration.installing ?? registration.waiting ?? registration.active;
-    newest?.postMessage({
-      used: [...[...films].map(stockUrl), ...loaded],
-      // Whoever comes back gets everything, about 6 MB. A first visit only stores what it loads anyway.
-      wantsAll: (isInstalled || !isFirstVisit) && !connection?.saveData,
-    });
+    // Whoever comes back gets everything, about 6 MB. A first visit only stores what it uses.
+    if ((isInstalled || !isFirstVisit) && !connection?.saveData) {
+      active!.postMessage({ version });
+    }
   } catch {
     // As above.
   }

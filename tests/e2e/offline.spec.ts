@@ -17,22 +17,32 @@ const TYPES: Record<string, string> = {
   ".webmanifest": "application/manifest+json",
 };
 
+const VERSION = /"version":"(\w+)"/.exec(readFileSync("dist/index.html", "utf8"))![1]!;
+/** What has a hash in its name. */
+const HASHED = [...readdirSync("dist/assets"), ...readdirSync("dist/stocks")].filter(
+  (name) => !name.endsWith(".map"),
+);
+
 /** The built site on a server that can go away, slow down and publish a new version. */
 class Site {
   private readonly waiting: (() => void)[] = [];
-  /** A letter in front of the names of files that change with a version. The old names are gone then. */
+  /** A letter in front of all names that have a hash. The names of the version before are gone then. */
   version = "";
-  mode: "up" | "down" = "up";
+  isDown = false;
   /** Requests that get no answer until goOn(), and those that only get the start of one. */
   stuck = /^$/;
   half = /^$/;
-  broken = /^$/;
-  change = (_path: string, text: string) => text;
+  missing = /^$/;
+  /** Another answer for the page itself. */
+  page?: { status: number; html: string };
+  requests: string[] = [];
 
   constructor(private readonly server: Server) {
     server.on("request", (request, response) => {
       const path = new URL(request.url!, "http://site").pathname;
-      if (this.mode === "down") {
+      this.requests.push(path);
+
+      if (this.isDown) {
         request.socket.destroy();
       } else if (this.stuck.test(path)) {
         this.waiting.push(() => this.answer(path, response));
@@ -48,14 +58,22 @@ class Site {
   }
 
   private answer(path: string, response: ServerResponse): void {
-    const stocks = readdirSync("dist/stocks")[0]!;
-    const original = path
-      .replace(`/assets/index-${this.version}`, "/assets/index-")
-      .replace(`/stocks/${this.version}`, "/stocks/");
-    const isGone = this.version && original === path && /index-|stocks/.test(path);
+    if (path === "/" && this.page) {
+      response.writeHead(this.page.status, { "Content-Type": "text/html" }).end(this.page.html);
+
+      return;
+    }
+
+    const [folder, name = ""] = path.slice(1).split("/");
+    const isHashed = folder === "assets" || folder === "stocks";
+    const original =
+      isHashed && name.startsWith(this.version)
+        ? path.replace(`/${this.version}`, "/").replace(/^\/(assets|stocks)(?!\/)/, "/$1/")
+        : path;
+    const isGone = isHashed && !name.startsWith(this.version);
     const file = join("dist", normalize(path === "/" ? "index.html" : original));
 
-    if (isGone || !existsSync(file) || this.broken.test(path)) {
+    if (isGone || !existsSync(file) || this.missing.test(path)) {
       response.writeHead(404).end();
 
       return;
@@ -63,13 +81,14 @@ class Site {
 
     let body = readFileSync(file);
 
-    if (/^\/$|\.js$/.test(path)) {
-      const text = body
-        .toString()
-        .replace("<body>", `<body data-version="${this.version}">`)
-        .replaceAll("assets/index-", `assets/index-${this.version}`)
-        .replaceAll(stocks, this.version + stocks);
-      body = Buffer.from(this.change(path, text));
+    if (path === "/" || (isHashed && /\.(js|css)$/.test(path))) {
+      let text = body.toString().replace("<body>", `<body data-version="${this.version}">`);
+
+      for (const hashed of [...HASHED, VERSION]) {
+        text = text.replaceAll(hashed, this.version + hashed);
+      }
+
+      body = Buffer.from(text);
     }
 
     // Like a real server, so the worker has to give the page on as it was before.
@@ -79,6 +98,7 @@ class Site {
       "Content-Type": TYPES[extname(file)] ?? "application/octet-stream",
       "Content-Encoding": "gzip",
       "Content-Length": packed.length,
+      // So nothing but the service worker can have it.
       "Cache-Control": "no-store",
     });
 
@@ -128,11 +148,13 @@ const storedFiles = (page: Page) =>
     // Safari keeps a file twice when two requests for it overlap.
     return [...new Set((await cache.keys()).map(({ url }) => new URL(url).pathname))];
   });
-const storedFilms = async (page: Page, version = "") =>
-  (await storedFiles(page)).filter((path) =>
-    new RegExp(`/stocks/${version}\\w{12}/.+bin$`).test(path),
-  ).length;
-const ALL_FILMS = 54;
+const storedLike = async (page: Page, pattern: RegExp) =>
+  (await storedFiles(page)).filter((path) => pattern.test(path)).length;
+/** Waits until a version is here as a whole. */
+const everything = (page: Page, version = "") =>
+  expect
+    .poll(() => storedFiles(page), { timeout: 20_000 })
+    .toContain(`/stored-files/${version}${VERSION}`);
 
 /** Opens the app and waits until it could do so without internet. */
 async function visit(page: Page, site: Site): Promise<void> {
@@ -143,9 +165,11 @@ async function visit(page: Page, site: Site): Promise<void> {
     .toBe(true);
 }
 
+/** An error takes the place of the photo, so it is not enough that nothing is loading any more. */
 async function isDrawn(page: Page, photo: string): Promise<void> {
   await page.getByRole("button", { name: photo }).click();
   await expect(page.getByText("Opening photo…")).toBeHidden();
+  await expect(page.getByText("Loading film…")).toBeHidden();
   await expect(page.locator(".frame .handle")).toBeVisible();
   await expect(page.getByRole("alert")).toHaveCount(0);
 }
@@ -166,31 +190,34 @@ async function canBeSaved(page: Page): Promise<void> {
   await expect(page.getByRole("dialog")).toBeHidden();
 }
 
+/** Photos and looks are stored a moment after a change. */
+const settle = (page: Page) => page.waitForTimeout(1000);
 const versionOf = (page: Page) => page.locator("body").getAttribute("data-version");
+const SAMPLE = "Photo 1, desert.jpg";
 
 test("opens without internet after one visit, with the films that were looked at", async ({
   page,
   site,
 }) => {
   await visit(page, site);
-  const first = await storedFiles(page);
   // Nobody has to load 6 MB for a first look.
-  expect(first).not.toContainEqual(expect.stringContaining("libraw"));
-  expect(first).not.toContainEqual(expect.stringContaining("fomapan_100"));
+  expect(await storedLike(page, /raw|heic|fomapan_100/)).toBe(0);
+  await expect.poll(() => storedLike(page, /samples/)).toBe(3);
   await page.getByRole("button", { name: "Black and white" }).click();
   await page.locator(".film", { hasText: "Fomapan 100" }).click();
-  await expect(page.getByText("Loading film…")).toBeHidden();
-  await expect
-    .poll(() => storedFiles(page))
-    .toContainEqual(expect.stringContaining("foma_fomapan_100.bin"));
-  await addPhotos(page, "rotated.jpg");
-  // Kept photos need no internet either.
-  await page.waitForTimeout(1000);
+  await expect.poll(() => storedLike(page, /fomapan_100/)).toBe(1);
 
-  site.mode = "down";
+  site.isDown = true;
   await page.reload();
   await waitForPhoto(page);
   await expect(page.getByRole("heading", { name: "Fomapan 100" })).toBeVisible();
+  await isDrawn(page, SAMPLE);
+  site.isDown = false;
+  await addPhotos(page, "rotated.jpg");
+  await settle(page);
+  site.isDown = true;
+  await page.reload();
+  await waitForPhoto(page);
   await isDrawn(page, "Photo 1, rotated.jpg");
   await canBeSaved(page);
 });
@@ -205,33 +232,42 @@ test("what was used before the worker was ready is there without internet as wel
   await expect(page.getByRole("heading", { name: "Kodak Kodachrome 64" })).toBeVisible();
   await addPhotos(page, "photo.dng");
   await isDrawn(page, "Photo 1, photo.dng");
+  // Its small picture in the list is developed already, so choosing it later asks for nothing.
+  await page.getByRole("button", { name: "Slide", exact: true }).click();
+  const velvia = page.locator(".film", { hasText: "Velvia 50" });
+  await expect(velvia.locator("canvas")).toHaveAttribute("data-shown", /./);
   site.goOn();
-  await expect
-    .poll(async () => (await storedFiles(page)).filter((path) => /kodachrome_64|libraw/.test(path)))
-    .toHaveLength(2);
-  site.mode = "down";
+  await expect.poll(() => storedLike(page, /kodachrome_64|libraw/)).toBe(2);
+  await velvia.click();
+  await expect.poll(() => storedLike(page, /velvia_50/)).toBe(1);
+  // The other decoder is 2 MB that nobody asked for.
+  expect(await storedLike(page, /heic/)).toBe(0);
+  await settle(page);
+
+  site.isDown = true;
   await page.reload();
   await waitForPhoto(page);
+  await expect(page.getByRole("heading", { name: "Velvia 50" })).toBeVisible();
   await isDrawn(page, "Photo 1, photo.dng");
 });
 
-test("the second visit stores all films and decoders, also when one file is missing", async ({
+test("the second visit stores all films and decoders, also when something is missing", async ({
   page,
   site,
 }) => {
   await visit(page, site);
-  site.broken = /latin-ext/;
+  site.missing = /latin-ext/;
+  // The worker from the first visit is enough.
+  site.stuck = /^\/sw\.js$/;
   await page.reload();
   await waitForPhoto(page);
-  await expect.poll(() => storedFilms(page), { timeout: 20_000 }).toBe(ALL_FILMS);
+  await expect.poll(() => storedLike(page, /stocks/), { timeout: 20_000 }).toBe(54);
   // It is tried again.
-  site.broken = /^$/;
+  site.missing = /^$/;
   await page.reload();
-  await expect
-    .poll(() => storedFiles(page))
-    .toContainEqual(expect.stringContaining("archivo-latin-ext"));
+  await everything(page);
 
-  site.mode = "down";
+  site.isDown = true;
   await page.goto(`${site.url}#look=3&film=kodak_kodachrome_64`);
   await page.reload();
   await waitForPhoto(page);
@@ -260,87 +296,108 @@ test("the installed app stores everything at once, and data saver stops that", a
   await visit(page, site);
   await page.reload();
   await waitForPhoto(page);
-  await page.waitForTimeout(1000);
-  expect(await storedFilms(page)).toBeLessThan(20);
+  await addPhotos(page, "photo.dng");
+  await expect.poll(() => storedLike(page, /libraw/)).toBe(1);
+  await settle(page);
+  expect(await storedLike(page, /stocks/)).toBeLessThan(20);
+  expect(site.requests).not.toContainEqual(expect.stringContaining("heic"));
 
+  await page.evaluate(() => localStorage.removeItem("save"));
   await page.evaluate(async () => {
-    localStorage.clear();
     await (await navigator.serviceWorker.ready).unregister();
     await caches.delete("filmlab");
   });
   await visit(page, site);
-  await expect.poll(() => storedFilms(page), { timeout: 20_000 }).toBe(ALL_FILMS);
+  await everything(page);
 });
 
-test("a new version is there at once, and is complete without internet", async ({
+test("a new version is there at once, and takes the place of the old one when it is complete", async ({
   page,
   context,
   site,
 }) => {
   await visit(page, site);
   await page.reload();
-  await expect.poll(() => storedFilms(page), { timeout: 20_000 }).toBe(ALL_FILMS);
+  await everything(page);
+  // Another tab stays open with the old version.
+  const old = await context.newPage();
+  await old.goto(site.url);
+  await waitForPhoto(old);
+
   site.version = "b";
+  site.missing = /tri_x|trix/;
   await page.reload();
   await waitForPhoto(page);
   expect(await versionOf(page)).toBe("b");
-  // Its files wait next to the old ones, until no page of the version before is open.
-  await expect.poll(() => storedFilms(page, "b"), { timeout: 20_000 }).toBe(ALL_FILMS);
-  expect(await storedFilms(page)).toBe(ALL_FILMS);
+  await isDrawn(page, SAMPLE);
+  await expect.poll(() => storedLike(page, /stocks\/b/), { timeout: 20_000 }).toBeGreaterThan(40);
+  await settle(page);
+  // Not all of it is here, so the old one is still the better choice without internet.
+  site.isDown = true;
+  await page.reload();
+  await waitForPhoto(page);
+  expect(await versionOf(page)).toBe("");
+  await isDrawn(page, SAMPLE);
 
-  await page.close();
-  let next = await context.newPage();
-  await expect
-    .poll(
-      async () => {
-        // It takes over between two visits, a moment after the last page was closed.
-        await next.close();
-        next = await context.newPage();
-        await next.goto(site.url);
-        await waitForPhoto(next);
-
-        return storedFilms(next);
-      },
-      { timeout: 30_000 },
-    )
-    .toBe(0);
-  site.mode = "down";
-  await next.reload();
-  await waitForPhoto(next);
-  expect(await versionOf(next)).toBe("b");
-  expect(await storedFilms(next, "b")).toBe(ALL_FILMS);
+  site.isDown = false;
+  site.missing = /^$/;
+  await page.reload();
+  await everything(page, "b");
+  await expect.poll(() => storedLike(page, /\/(assets|stocks)\/(?!b)/)).toBe(0);
+  site.isDown = true;
+  await page.reload();
+  await waitForPhoto(page);
+  expect(await versionOf(page)).toBe("b");
+  await isDrawn(page, SAMPLE);
+  await canBeSaved(page);
 });
 
 for (const [name, change] of [
   ["never answers", { stuck: /./ }],
   ["stops in the middle of the page", { half: /^\/$/ }],
-  ["stops before the start of a new version", { version: "b", stuck: /assets\/index-b/ }],
+  ["stops before the scripts of a new version", { version: "b", stuck: /assets\/bindex/ }],
+  ["stops before the films of a new version", { version: "b", half: /stocks\/b/ }],
+  ["ends in a message of the server", { page: { status: 429, html: "Too many requests" } }],
+  ["ends in the page of a hotel", { page: { status: 200, html: "Please sign in" } }],
 ] as const) {
   test(`a connection that ${name} does not keep anybody from the app`, async ({ page, site }) => {
     await visit(page, site);
+    await expect.poll(() => storedLike(page, /samples/)).toBe(3);
     Object.assign(site, change);
     await page.goto(site.url, { waitUntil: "commit" });
-    await expect(page.getByRole("tab", { name: "Film" })).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole("button", { name: SAMPLE })).toBeVisible({ timeout: 25_000 });
     expect(await versionOf(page)).toBe("");
+    await isDrawn(page, SAMPLE);
   });
 }
 
-test("the site still works when nothing can be stored or read", async ({ page, site }) => {
-  // The first word of each function that uses the storage.
-  site.change = (path, text) =>
-    path === "/sw.js"
-      ? text
-          .replace("async function stored(path) {", "$& return undefined;")
-          .replace(
-            "async function activate() {",
-            "$& caches.open = async () => { throw new Error('Full'); };",
-          )
-      : text;
+test("a message of the server is shown to those who have nothing stored", async ({
+  page,
+  site,
+}) => {
   await visit(page, site);
+  await page.evaluate(() => caches.delete("filmlab"));
+  site.page = { status: 429, html: "Too many requests" };
   await page.reload();
-  await waitForPhoto(page);
-  await page.getByRole("button", { name: "Black and white" }).click();
-  await page.locator(".film", { hasText: "Fomapan 100" }).click();
-  await expect(page.getByText("Loading film…")).toBeHidden();
-  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(page.getByText("Too many requests")).toBeVisible();
 });
+
+for (const name of ["open", "match", "put"] as const) {
+  test(`the site works when the storage fails to ${name}`, async ({ page, context, site }) => {
+    await visit(page, site);
+
+    for (const worker of context.serviceWorkers()) {
+      await worker.evaluate((method) => {
+        const owner: object = method === "open" ? CacheStorage.prototype : Cache.prototype;
+        Object.assign(owner, { [method]: () => Promise.reject(new Error("Full")) });
+      }, name);
+    }
+
+    await page.reload();
+    await waitForPhoto(page);
+    await page.getByRole("button", { name: "Black and white" }).click();
+    await page.locator(".film", { hasText: "Fomapan 100" }).click();
+    await isDrawn(page, SAMPLE);
+    await canBeSaved(page);
+  });
+}

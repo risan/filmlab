@@ -24,14 +24,19 @@ export interface FullPhoto extends DecodedPhoto {
 /** Colour space of pictures after upload to the GPU, see Context.pictureSpace. */
 type PictureSpace = "srgb" | "p3";
 
-const heic = new WorkerClient(
-  () => new Worker(new URL("./heic.worker.ts", import.meta.url), { type: "module" }),
-  DECODER_LIMITS,
-);
-const raw = new WorkerClient(
-  () => new Worker(new URL("./raw.worker.ts", import.meta.url), { type: "module" }),
-  DECODER_LIMITS,
-);
+/** Those that this page needed so far. Many browsers open HEIC by themselves. */
+export const decodersInUse = new Set<"heic" | "raw">();
+
+const heic = new WorkerClient(() => {
+  decodersInUse.add("heic");
+
+  return new Worker(new URL("./heic.worker.ts", import.meta.url), { type: "module" });
+}, DECODER_LIMITS);
+const raw = new WorkerClient(() => {
+  decodersInUse.add("raw");
+
+  return new Worker(new URL("./raw.worker.ts", import.meta.url), { type: "module" });
+}, DECODER_LIMITS);
 
 interface Turn {
   /** Goes before photos that wait for a thumbnail or to be saved. */
