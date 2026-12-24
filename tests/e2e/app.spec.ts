@@ -2057,7 +2057,9 @@ test("a look can be sent as a link, and opened without losing the own one", asyn
       value: { writeText: async (text: string) => void (document.title = text) },
     });
   });
-  await page.getByRole("button", { name: "Copy a link to this look" }).click();
+  const copy = page.getByRole("button", { name: "Copy a link to this look" });
+  await expect(copy).toHaveAttribute("data-pagepulse-click", "Share look");
+  await copy.click();
   await expect(page.getByText("Copied a link to this look.")).toBeVisible();
   const link = await page.title();
   expect(link).toMatch(/^http:\/\/\[::1\]:4198\/#look=3&name=Summer/);
