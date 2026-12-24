@@ -16,11 +16,11 @@ import {
 const CONTROLS = [...FILM, ...[...EDIT, ...DARKROOM].flatMap((group) => group.controls)];
 
 it("shows every film in one group, with a name and a text of its own", () => {
-  const [, ...kinds] = FILM_GROUPS;
+  const [, , ...kinds] = FILM_GROUPS;
   expect(kinds.map((kind) => filmsIn(kind).length)).toEqual([24, 11, 10, 8]);
   expect(
     kinds
-      .flatMap(filmsIn)
+      .flatMap((kind) => filmsIn(kind))
       .map((film) => film.id)
       .toSorted(),
   ).toEqual(FILM_CARDS.map((film) => film.id).toSorted());
@@ -34,6 +34,12 @@ it("shows every film in one group, with a name and a text of its own", () => {
     expect(new Set(listed)).toEqual(new Set(filmsIn(group)));
     expect(listed).toHaveLength(filmsIn(group).length);
   }
+
+  const favourites = ["ilford_hp5_plus", "kodak_gold_200"];
+  expect(filmsByMaker("Favourites", favourites)).toEqual([
+    { films: filmsIn("Favourites", favourites) },
+  ]);
+  expect(filmsIn("Favourites", favourites).map(({ id }) => id)).toEqual(favourites);
 });
 
 it("has one slider for every number", () => {

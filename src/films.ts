@@ -5,6 +5,7 @@ import type { FilmInfo } from "./engine/types";
 
 export const FILM_GROUPS = [
   "Popular",
+  "Favourites",
   "Colour negative",
   "Slide",
   "Black and white",
@@ -33,7 +34,7 @@ export interface FilmCard {
   fullName: string;
   maker: Maker;
   about: string;
-  group: Exclude<FilmGroup, "Popular">;
+  group: Exclude<FilmGroup, "Popular" | "Favourites">;
 }
 
 const ABOUT: Record<string, string> = {
@@ -152,17 +153,22 @@ export function filmCard(id: string): FilmCard {
   return byId.get(id) ?? FILM_CARDS[0]!;
 }
 
-export function filmsIn(group: FilmGroup): FilmCard[] {
-  return group === "Popular"
-    ? POPULAR.map(filmCard)
-    : FILM_CARDS.filter((card) => card.group === group);
+export function filmsIn(group: FilmGroup, favourites: string[] = []): FilmCard[] {
+  if (group === "Popular" || group === "Favourites") {
+    return (group === "Popular" ? POPULAR : favourites).map(filmCard);
+  }
+
+  return FILM_CARDS.filter((card) => card.group === group);
 }
 
-/** The films of a group, maker by maker. The popular ones stay together in their own order. */
-export function filmsByMaker(group: FilmGroup): { maker?: Maker; films: FilmCard[] }[] {
-  const films = filmsIn(group);
+/** The films of a group, maker by maker. The popular ones and favourites stay together in their own order. */
+export function filmsByMaker(
+  group: FilmGroup,
+  favourites: string[] = [],
+): { maker?: Maker; films: FilmCard[] }[] {
+  const films = filmsIn(group, favourites);
 
-  if (group === "Popular") {
+  if (group === "Popular" || group === "Favourites") {
     return [{ films }];
   }
 

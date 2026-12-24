@@ -46,6 +46,7 @@ const PRESETS_KEY = "filmlab.presets3";
 const OLD_PRESETS_KEY = "filmlab.presets";
 const PANEL_KEY = "filmlab.panel";
 const ROLL_KEY = "filmlab.roll";
+const FAVOURITES_KEY = "filmlab.favourites";
 const HISTORY_LIMIT = 100;
 
 function readStorage(key: string): string | null {
@@ -90,10 +91,22 @@ function savedPresets(): Preset[] {
   }
 }
 
+function savedFavourites(): string[] {
+  try {
+    const saved: unknown = JSON.parse(readStorage(FAVOURITES_KEY) ?? "[]");
+
+    return Array.isArray(saved) ? [...new Set(saved)].filter((id) => FILM_IDS.has(id)) : [];
+  } catch {
+    return [];
+  }
+}
+
 export const photos = ref<PhotoItem[]>([]);
 export const activeId = ref<string>();
 export const shared = reactive<Settings>(savedLook());
 export const presets = shallowRef<Preset[]>(savedPresets());
+/** Films to find again quickly, in the order in which they were chosen. */
+export const favourites = shallowRef(savedFavourites());
 /** Something that the user can do about a message. */
 interface MessageAction {
   label: string;
@@ -263,11 +276,25 @@ watch(panelOpen, (open) => writeStorage(PANEL_KEY, open ? "open" : "closed"));
 watch(rollOpen, (open) => writeStorage(ROLL_KEY, open ? "open" : "closed"));
 watch(shared, () => writeStorage(LOOK_KEY, JSON.stringify(shared)));
 
-/** Another tab changed the presets. Writing an older list would throw its changes away. */
+/** Another tab changed the presets or the favourites. Writing an older list would throw its changes away. */
 export function followStorage(event: Pick<StorageEvent, "key">): void {
   // Without a key, everything was removed.
   if (event.key === PRESETS_KEY || event.key === null) {
     presets.value = savedPresets();
+  }
+
+  if (event.key === FAVOURITES_KEY || event.key === null) {
+    favourites.value = savedFavourites();
+  }
+}
+
+export function toggleFavourite(film: string): void {
+  favourites.value = favourites.value.includes(film)
+    ? favourites.value.filter((id) => id !== film)
+    : [...favourites.value, film];
+
+  if (!writeStorage(FAVOURITES_KEY, JSON.stringify(favourites.value))) {
+    notify("Your browser did not store your favourites. They are gone when you close this page.");
   }
 }
 

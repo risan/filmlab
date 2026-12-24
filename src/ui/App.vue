@@ -482,9 +482,18 @@ aside {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: var(--space-4);
+  padding: 0 var(--space-4) var(--space-4);
+  /* The title of an open section covers this part. */
+  scroll-padding-top: calc(var(--control) + var(--space-3));
   scrollbar-color: var(--track) transparent;
   scrollbar-width: thin;
+}
+
+/* Instead of padding, which would keep the titles away from the top. */
+.panel::before {
+  display: block;
+  height: var(--space-4);
+  content: "";
 }
 
 footer {
@@ -596,7 +605,11 @@ footer a:hover {
   }
 
   .panel {
-    padding: var(--space-3) var(--space-4) calc(var(--space-4) + env(safe-area-inset-bottom));
+    padding-bottom: calc(var(--space-4) + env(safe-area-inset-bottom));
+  }
+
+  .panel::before {
+    height: var(--space-3);
   }
 
   /* Help has the same links. */

@@ -1322,10 +1322,10 @@ test("crops to the shapes of social media, whichever way the photo is turned", a
   for (const [name, shape] of [
     ["Instagram post", 4 / 5],
     ["Instagram tall", 3 / 4],
-    ["Instagram story", 9 / 16],
+    ["Instagram and TikTok story", 9 / 16],
     ["Instagram wide", 1.91],
     ["Pinterest pin", 2 / 3],
-    ["YouTube", 16 / 9],
+    ["YouTube thumbnail", 16 / 9],
     ["Facebook cover", 851 / 315],
     ["X header", 3],
   ] as const) {
@@ -1348,20 +1348,20 @@ test("crops to the shapes of social media, whichever way the photo is turned", a
     await page.getByRole("button", { name }).click();
     await expect.poll(isTall).toBe(now);
     await expect.poll(ratio).toBeCloseTo(9 / 16, 1);
-    await chosen("Instagram story");
+    await chosen("Instagram and TikTok story");
   };
-  await button("Instagram story").click();
+  await button("Instagram and TikTok story").click();
   // It cannot lie on its side, so there is no choice of direction.
   await expect(page.getByRole("group", { name: "Direction" })).toBeHidden();
   await turnsUpright("Turn right", !upright);
   await page.keyboard.press("Control+z");
   await expect.poll(isTall).toBe(upright);
-  await chosen("Instagram story");
+  await chosen("Instagram and TikTok story");
 
   // Undo, redo and other photos bring back the shape as well, not only the rectangle.
   await button("X header").click();
   await page.keyboard.press("Control+z");
-  await chosen("Instagram story");
+  await chosen("Instagram and TikTok story");
   await turnsUpright("Turn left", !upright);
   await page.keyboard.press("Control+z");
   await page.keyboard.press("Control+z");
@@ -1371,7 +1371,7 @@ test("crops to the shapes of social media, whichever way the photo is turned", a
   await page.getByRole("button", { name: /^Photo 2/ }).click();
   await expect(page.getByRole("button", { name: "Free" })).toHaveAttribute("aria-pressed", "true");
   await page.getByRole("button", { name: /^Photo 1/ }).click();
-  await chosen("Instagram story");
+  await chosen("Instagram and TikTok story");
   await turnsUpright("Turn right", upright);
 
   // The same numbers, but this one follows the photo.
@@ -1448,4 +1448,101 @@ test("the logo moves when the page opens and under the pointer, unless people wa
   await page.waitForTimeout(300);
   expect(await moves()).toEqual([]);
   expect(await transform()).toBe("none");
+});
+
+test("favourite films stay on this device, also after a reload", async ({ page }) => {
+  const watch = await openApp(page);
+  const kind = (name: string) => page.getByRole("button", { name, exact: true });
+  const heart = kind("Favourite");
+  await kind("Favourites").click();
+  await expect(page.getByText("No favourites yet.")).toBeVisible();
+  await expect(heart).toHaveAttribute("aria-pressed", "false");
+  await heart.click();
+  await expect(heart).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator(".film")).toHaveText(["Portra 400"]);
+
+  // The heart on a picture does not choose that film.
+  await kind("Slide").click();
+  const velvia = page.locator(".card", { hasText: "Velvia 50" });
+  await velvia.hover();
+  await velvia.locator(".heart").click();
+  await expect(page.getByRole("heading", { name: "Kodak Portra 400" })).toBeVisible();
+  await expect(kind("Fujifilm Velvia 50, favourite")).toBeVisible();
+
+  await page.reload();
+  await kind("Favourites").click();
+  await expect(page.locator(".film")).toHaveText(["Portra 400", "Velvia 50"]);
+  // A film that is taken off stays until the list is left, so that can be taken back.
+  await velvia.hover();
+  await velvia.locator(".heart").click();
+  await expect(page.locator(".film")).toHaveCount(2);
+  await expect(kind("Fujifilm Velvia 50")).toBeVisible();
+  await kind("Popular").click();
+  await kind("Favourites").click();
+  await expect(page.locator(".film")).toHaveText(["Portra 400"]);
+
+  // Nothing is sent anywhere, and broken data does no harm.
+  expect(watch.requests.filter((url) => !/^(http:\/\/\[::1\]|blob:|data:)/.test(url))).toEqual([]);
+  await page.evaluate(() =>
+    localStorage.setItem("filmlab.favourites", '["nothing", 7, "kodak_gold_200"]'),
+  );
+  await page.reload();
+  await kind("Favourites").click();
+  await expect(page.locator(".film")).toHaveText(["Gold 200"]);
+  await page.evaluate(() => localStorage.setItem("filmlab.favourites", "{broken"));
+  await page.reload();
+  await kind("Favourites").click();
+  await expect(page.getByText("No favourites yet.")).toBeVisible();
+  expect(watch.problems).toEqual([]);
+});
+
+test("the title of an open section stands out, and stays while its sliders move past", async ({
+  page,
+}) => {
+  await openApp(page);
+  await openTab(page, "Darkroom");
+  const panel = page.locator("#panel");
+  const title = (name: string) => page.locator("summary", { hasText: name });
+  const style = (name: string) =>
+    title(name).evaluate((element) => {
+      const { backgroundColor, fontSize, fontWeight } = getComputedStyle(element);
+
+      return {
+        backgroundColor,
+        fontSize: Number.parseFloat(fontSize),
+        fontWeight: Number(fontWeight),
+      };
+    });
+  const closed = await style("Grain");
+  await title("Scan or print").click();
+  // A print has more sliders than a scan.
+  await choose(page, "Scan or paper", "Kodak Portra Endura");
+  await title("Grain").click();
+  const open = await style("Grain");
+  expect(open.backgroundColor).not.toBe(closed.backgroundColor);
+  const label = await page.getByText("Shadow contrast", { exact: true }).evaluate((element) => {
+    const { fontSize, fontWeight } = getComputedStyle(element);
+
+    return { fontSize: Number.parseFloat(fontSize), fontWeight: Number(fontWeight) };
+  });
+  expect(open.fontSize).toBeGreaterThan(label.fontSize);
+  expect(open.fontWeight).toBeGreaterThanOrEqual(label.fontWeight + 200);
+
+  // Far down in the section, its title is still at the top, and nothing shows through.
+  await page.getByRole("slider", { name: "Yellow filter" }).evaluate((element) => {
+    element.scrollIntoView({ block: "start" });
+  });
+  const top = (await panel.boundingBox())!.y;
+  await expect
+    .poll(async () => Math.round((await title("Scan or print").boundingBox())!.y - top))
+    .toBe(0);
+  const bar = (await title("Scan or print").boundingBox())!;
+  const yellow = (await page.getByText("Yellow filter", { exact: true }).boundingBox())!;
+  expect(yellow.y).toBeGreaterThanOrEqual(bar.y + bar.height - 24);
+  // Closed from there, the title does not jump out of sight.
+  await title("Scan or print").click();
+  await expect(title("Scan or print")).toBeInViewport({ ratio: 1 });
+  await expect
+    .poll(async () => (await title("Scan or print").boundingBox())!.y - top)
+    .toBeGreaterThanOrEqual(0);
 });

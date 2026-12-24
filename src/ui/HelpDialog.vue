@@ -101,8 +101,8 @@ defineExpose({ open: () => dialog.value!.showModal() });
       <li><a href="/licenses.txt" target="_blank">All licences</a></li>
     </ul>
     <p class="small">
-      Film names are trademarks of their owners and only say which film is simulated. Film Lab is
-      not connected to any film maker.
+      The names of films and apps are trademarks of their owners. They only say which film is
+      simulated, and which app a shape is for. Film Lab is not connected to any of them.
     </p>
     <form method="dialog"><button class="button">Close</button></form>
   </dialog>

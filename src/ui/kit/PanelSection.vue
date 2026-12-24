@@ -10,10 +10,17 @@ defineProps<{
   open?: boolean;
 }>();
 defineEmits<{ reset: [] }>();
+
+/** The title of an open section stays in sight. When it is closed there, its real place can be further up. */
+function keepInSight({ newState, target }: ToggleEvent): void {
+  if (newState === "closed") {
+    (target as Element).scrollIntoView({ block: "nearest" });
+  }
+}
 </script>
 
 <template>
-  <details :open="open">
+  <details :open="open" @toggle="keepInSight($event as ToggleEvent)">
     <summary>
       <AppIcon :name="icon" />{{ title }}
       <span v-if="changed" class="changed"><span class="visually-hidden">Changed</span></span>
@@ -30,7 +37,9 @@ defineEmits<{ reset: [] }>();
 </template>
 
 <style scoped>
+/* From edge to edge of the panel. */
 details {
+  margin: 0 calc(-1 * var(--space-4));
   border-top: 1px solid var(--line);
 }
 
@@ -39,7 +48,8 @@ summary {
   align-items: center;
   gap: var(--space-2);
   min-height: calc(var(--control) + var(--space-1));
-  font: var(--type-label);
+  padding: 0 var(--space-4);
+  font: var(--type-title);
   cursor: pointer;
   list-style: none;
 }
@@ -53,8 +63,25 @@ summary .icon {
 }
 
 summary:hover .icon,
-details[open] > summary .icon {
+details[open] > summary .arrow {
   color: var(--ink);
+}
+
+/* The title of an open section is a bar, so it cannot be taken for the name of a slider. It stays while its sliders
+   move past. */
+details[open] > summary {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  background: var(--well);
+}
+
+details[open] > summary .icon:first-child {
+  color: var(--accent);
+}
+
+summary:focus-visible {
+  outline-offset: -2px;
 }
 
 summary .arrow {
@@ -75,14 +102,12 @@ details[open] > summary .arrow {
 }
 
 /*
- * A grid row can grow to a height that nobody has to know. Browsers without this part open the section at once. It
- * reaches into the space at both sides, so the ring around a slider is not cut off.
+ * A grid row can grow to a height that nobody has to know. Browsers without this part open the section at once.
  */
 details::details-content {
   display: grid;
-  margin: 0 calc(-1 * var(--space-2));
   overflow: clip;
-  padding: 0 var(--space-2);
+  padding: 0 var(--space-4);
   grid-template-rows: 0fr;
 }
 
@@ -109,7 +134,7 @@ details[open]::details-content {
 }
 
 .content::after {
-  height: var(--space-1);
+  height: var(--space-2);
 }
 
 .reset {
