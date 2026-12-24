@@ -70,8 +70,42 @@ vec3 originalAt(vec2 pixel) {
 }
 `;
 
+/** Reads a place in a strongly reduced picture, which must have all its smaller sizes. */
+const SOFT = `
+const vec3 LIGHTNESS = vec3(0.2126, 0.7152, 0.0722);
+
+// Plain reading would show the pixels as diamonds.
+vec3 softAt(sampler2D image, vec2 place, float level) {
+  vec2 size = vec2(textureSize(image, int(level)));
+  vec2 p = place * size - 0.5;
+  vec2 f = fract(p);
+  vec2 base = floor(p) + 0.5;
+  vec2 w0 = (1.0 - f) * (1.0 - f) * (1.0 - f) / 6.0;
+  vec2 w1 = 2.0 / 3.0 - 0.5 * f * f * (2.0 - f);
+  vec2 w3 = f * f * f / 6.0;
+  vec2 w2 = 1.0 - w0 - w1 - w3;
+  vec2 low = base - 1.0 + w1 / (w0 + w1);
+  vec2 high = base + 1.0 + w3 / (w2 + w3);
+  vec2 share = w2 + w3;
+
+  return mix(
+    mix(textureLod(image, low / size, level).rgb, textureLod(image, vec2(high.x, low.y) / size, level).rgb, share.x),
+    mix(textureLod(image, vec2(low.x, high.y) / size, level).rgb, textureLod(image, high / size, level).rgb, share.x),
+    share.y
+  );
+}
+
+// The average around a place, over about one of so many parts of the long side.
+vec3 aroundAt(sampler2D image, vec2 place, float parts) {
+  ivec2 size = textureSize(image, 0);
+  float level = max(0.0, log2(float(max(size.x, size.y)) / parts));
+
+  return mix(softAt(image, place, floor(level)), softAt(image, place, floor(level) + 1.0), fract(level));
+}
+`;
+
 /** Photo to exposure of the three film layers. */
-export const EXPOSE = `${HEADER}${PHOTO}
+export const EXPOSE = `${HEADER}${PHOTO}${SOFT}
 uniform sampler2D uExposure;
 uniform vec2 uOrigin;
 uniform mat3 uToXyz;
@@ -79,12 +113,35 @@ uniform vec3 uGain;
 uniform float uFlatten;
 uniform float uLights;
 uniform float uClip; // value at which the camera lost all detail
+uniform float uLamps; // extra light of lamps, in stops. Above zero, uPhoto has to be the whole photo
 out vec4 color;
+
+float lightAround(vec2 place, float parts) {
+  vec3 around = aroundAt(uPhoto, place, parts);
+
+  return dot(uLinear ? cameraCurve(around) : around, LIGHTNESS);
+}
+
+// A phone writes a lamp and a white flower as the same white, but the lamp can be a hundred times brighter. Lost
+// detail in a dark place is a lamp. Everything else is no brighter than a white thing in the sun.
+vec3 withLamps(vec3 light, float clipped) {
+  vec2 place = (uPhotoMap * vec3(gl_FragCoord.xy + uOrigin, 1.0)).xy;
+  float lamp = clipped *
+    (1.0 - smoothstep(0.25, 0.5, lightAround(place, 40.0))) *
+    (1.0 - smoothstep(0.1, 0.2, lightAround(place, 8.0)));
+
+  return light * min(1.0, 1.0 / max(light.r, max(light.g, light.b))) * exp2(uLamps * lamp);
+}
 
 void main() {
   vec3 value = widen(photoAt(gl_FragCoord.xy + uOrigin));
   float clipped = smoothstep(0.85, 1.0, max(value.r, max(value.g, value.b)) / uClip);
   vec3 light = uLinear ? value : mix(value, undoCameraCurve(value), uFlatten);
+
+  if (uLamps > 0.0) {
+    light = withLamps(light, clipped);
+  }
+
   vec3 xyz = max(uToXyz * (light * exp2(uLights * clipped)), 0.0);
   float sum = xyz.x + xyz.y + xyz.z;
   vec2 xy = xyz.xy / max(sum, 1e-10);
@@ -267,33 +324,9 @@ vec3 fromOklab(vec3 lab) {
   return encode(gray + away * min(1.0, min(room.r, min(room.g, room.b))));
 }
 
-// Smooth reading of a strongly reduced picture. Plain reading would show its pixels as diamonds.
-vec3 softAt(vec2 place, float level) {
-  vec2 size = vec2(textureSize(uOverview, int(level)));
-  vec2 p = place * size - 0.5;
-  vec2 f = fract(p);
-  vec2 base = floor(p) + 0.5;
-  vec2 w0 = (1.0 - f) * (1.0 - f) * (1.0 - f) / 6.0;
-  vec2 w1 = 2.0 / 3.0 - 0.5 * f * f * (2.0 - f);
-  vec2 w3 = f * f * f / 6.0;
-  vec2 w2 = 1.0 - w0 - w1 - w3;
-  vec2 low = base - 1.0 + w1 / (w0 + w1);
-  vec2 high = base + 1.0 + w3 / (w2 + w3);
-  vec2 share = w2 + w3;
-
-  return mix(
-    mix(textureLod(uOverview, low / size, level).rgb, textureLod(uOverview, vec2(high.x, low.y) / size, level).rgb, share.x),
-    mix(textureLod(uOverview, vec2(low.x, high.y) / size, level).rgb, textureLod(uOverview, high / size, level).rgb, share.x),
-    share.y
-  );
-}
-
 // Compares each place with its surroundings, about one twentieth of the photo wide.
 vec3 clarify(vec3 result, vec2 pixel) {
-  vec2 place = (uOverviewMap * vec3(pixel, 1.0)).xy;
-  ivec2 size = textureSize(uOverview, 0);
-  float level = max(0.0, log2(float(max(size.x, size.y)) / 24.0));
-  vec3 around = mix(softAt(place, floor(level)), softAt(place, floor(level) + 1.0), fract(level));
+  vec3 around = aroundAt(uOverview, (uOverviewMap * vec3(pixel, 1.0)).xy, 24.0);
   float detail = log2((dot(widen(photoAt(pixel)), LIGHTNESS) + 0.002) / (dot(widen(around), LIGHTNESS) + 0.002));
   float light = dot(result, LIGHTNESS);
 
@@ -363,8 +396,7 @@ vec3 edit(vec3 result, vec2 pixel) {
 `;
 
 /** Develops the film, adds grain, looks up the printed and scanned colour, and edits the result. */
-export const FINISH = `${HEADER}${PHOTO}${CURVES}${SCALED}
-const vec3 LIGHTNESS = vec3(0.2126, 0.7152, 0.0722);
+export const FINISH = `${HEADER}${PHOTO}${CURVES}${SCALED}${SOFT}
 ${EDIT}
 uniform sampler2D uLogExposure;
 uniform sampler2D uInhibition;

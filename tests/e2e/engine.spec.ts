@@ -51,9 +51,7 @@ test("the graphics card gives the same colours as spektrafilm", async ({ page })
           16,
           list.map((color, i) => ({ x: i * 16, y: 0, width: 16, height: 16, color })),
         );
-        // Takes back the extra light that lamps get on CineStill. The reference has none.
-        const lights = id === "cinestill_800t" ? -2 : 0;
-        const plain = { ...harness.FLAT, levels: 0, flatten: 0, lights };
+        const plain = { ...harness.FLAT, levels: 0, flatten: 0 };
         await harness.develop(file, { ...plain, film: id, paper: paper ?? "auto" });
 
         return list.map(
@@ -183,17 +181,18 @@ test("film without a backing layer glows in a red ring", async ({ page }) => {
       { x: 0, y: 0, width: 2048, height: 400, color: "rgb(40 40 40)" },
       { x: 1020, y: 196, width: 8, height: 8, color: "white" },
     ]);
-    const measure = async (film: string) => {
-      await harness.develop(file, { film, paper: "lab_scan", grain: 0, halation: 300, lights: 2 });
+    // So strong or weak that no place gets as bright as it can be.
+    const measure = async (film: string, change: { halation: number; lights?: number }) => {
+      await harness.develop(file, { film, paper: "lab_scan", grain: 0, ...change });
       const at = (x: number) => harness.measure({ x: 1024 + x, y: 198, width: 2, height: 4 }).mean;
 
       return { near: at(7), ring: at(13), far: at(45) };
     };
 
     return {
-      cinestill800: await measure("cinestill_800t"),
-      cinestill400: await measure("cinestill_400d"),
-      backed: await measure("kodak_vision3_500t"),
+      cinestill800: await measure("cinestill_800t", { halation: 20 }),
+      cinestill400: await measure("cinestill_400d", { halation: 20 }),
+      backed: await measure("kodak_vision3_500t", { halation: 300, lights: 2 }),
     };
   });
 
@@ -204,6 +203,44 @@ test("film without a backing layer glows in a red ring", async ({ page }) => {
   }
 
   expect(result.backed.near[0]).toBeGreaterThan(result.backed.ring[0]);
+});
+
+test("film without a backing layer glows around lamps, but not around white things", async ({
+  page,
+}) => {
+  const result = await page.evaluate(async () => {
+    const { harness } = window;
+    // One pixel is 40 micrometres on the film.
+    const measure = async (size: number, around: string, film = "cinestill_800t") => {
+      const file = await harness.paint(900, 600, [
+        { x: 0, y: 0, width: 900, height: 600, color: around },
+        { x: 450 - size / 2, y: 300 - size / 2, width: size, height: size, color: "white" },
+      ]);
+      await harness.develop(file, { film, grain: 0 });
+      const red = (x: number) => harness.measure({ x, y: 299, width: 1, height: 2 }).mean[0];
+
+      // How much the red changes 0.3 mm away from the edge.
+      return red(450 + size / 2 + 7) - red(850);
+    };
+    const [night, day] = ["rgb(18 18 22)", "rgb(110 110 110)"];
+
+    return {
+      lamps: [
+        await measure(6, night),
+        await measure(30, night),
+        await measure(6, night, "cinestill_400d"),
+      ],
+      things: [await measure(200, night), await measure(76, day), await measure(6, day)],
+    };
+  });
+
+  for (const glow of result.lamps) {
+    expect(glow).toBeGreaterThan(100);
+  }
+
+  for (const glow of result.things) {
+    expect(glow).toBeLessThan(20);
+  }
 });
 
 test("black and white film stays gray at every strength", async ({ page }) => {
@@ -801,8 +838,14 @@ test("the photo before is gone as soon as another one is opened", async ({ page 
       return harness.measure({ x: 20, y: 20, width: 20, height: 20 }).mean;
     };
     await engine.show({ id: "red", file: red!, seed: 1 });
-    await new Promise((resolve) => setTimeout(resolve, 500));
-    const before = await look();
+    let before = await look();
+
+    // The film can still be on its way.
+    for (let i = 0; i < 50 && Math.max(...before) === 0; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      before = await look();
+    }
+
     // Decoding of the next one never ends.
     const open = window.createImageBitmap;
     window.createImageBitmap = () => new Promise(() => {});

@@ -174,9 +174,10 @@ export class Renderer {
     photo: PhotoTexture,
     textures: TableTextures,
     settings: Settings,
+    /** Extra light of lamps, in stops. Only works with a `photo` that is all of the shot. */
+    lamps = 0,
   ): void {
     const { look } = shot;
-    const film = filmInfo(settings.film);
     const gain = layerExposure(settings, textures.tables.grayOffsetEv).map((ev) => 2 ** ev);
     this.context.attach([target]);
     this.context.gl.viewport(0, 0, view.width, view.height);
@@ -188,7 +189,8 @@ export class Renderer {
       .matrix("uToXyz", sceneMatrix(look.space === "srgb" ? "p3" : look.space, settings))
       .float("uGain", ...gain)
       .float("uFlatten", settings.flatten / 100)
-      .float("uLights", settings.lights + filmTraits(film).lights)
+      .float("uLights", settings.lights)
+      .float("uLamps", lamps)
       .float("uClip", look.clip)
       .draw();
   }
@@ -654,7 +656,7 @@ export class Pipeline {
     exposureKey: string,
   ): Target {
     const frame = Math.max(frameWidth, frameHeight);
-    const { halation } = filmTraits(film);
+    const { halation, lamps } = filmTraits(film);
     // Sigmas as a share of the picture's long side.
     const filmWidth = FORMATS[settings.format]!.width * 1000 * shot.framing.reach;
     const scale = settings.halationSize / 100 / filmWidth;
@@ -685,7 +687,7 @@ export class Pipeline {
       Target,
     ];
     const whole = { x: 0, y: 0, frameWidth: double.width, frameHeight: double.height, ...double };
-    this.renderer.expose(large, whole, shot, shot.overview, textures, settings);
+    this.renderer.expose(large, whole, shot, shot.overview, textures, settings, lamps);
     context.attach([small]);
     context.gl.viewport(0, 0, size.width, size.height);
     const start = { x: 0, y: 0 };
