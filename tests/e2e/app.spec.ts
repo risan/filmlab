@@ -151,10 +151,13 @@ test("counts visits and broken links on the live address, and sends nothing else
     missing: "",
   });
 
+  // The browser names a request before the list has it.
+  const all = ["/script.js", "/api/v1/views", "/script.js", "/api/v1/views"];
+  await expect.poll(() => sent).toEqual(all);
+
   // A copy on another address sends nothing, also from its 404 page.
-  const before = sent.length;
   await page.goto("/404.html", { waitUntil: "networkidle" });
-  expect(sent).toHaveLength(before);
+  expect(sent).toEqual(all);
 });
 
 test("finds films by kind, and follows the film when it changes", async ({ page }) => {
@@ -1583,8 +1586,12 @@ test("the logo moves when the page opens and under the pointer, unless people wa
   await expect.poll(moves).toEqual(both("animation"));
   // At rest, it is the plain letter.
   expect(await transform()).toBe("none");
-  await page.getByRole("heading", { level: 1 }).hover();
-  // A slow browser can take the pointer off the logo and back on while it still arranges the page.
+  // Firefox can lose the pointer while it still arranges the page, so it may have to come back.
+  await expect(async () => {
+    await page.mouse.move(600, 400);
+    await page.getByRole("heading", { level: 1 }).hover();
+    await expect.poll(transform, { timeout: 1000 }).toBe("matrix(1, 0, 0, 1, 0, -6.5)");
+  }).toPass();
   await expect
     .poll(async () => {
       const all = await moves();
@@ -1597,7 +1604,6 @@ test("the logo moves when the page opens and under the pointer, unless people wa
         ["first", "holes", "second"].map((part) => `transition${at} ${part}`),
       ),
     ]);
-  expect(await transform()).toBe("matrix(1, 0, 0, 1, 0, -6.5)");
 
   await page.mouse.move(600, 400);
   await page.emulateMedia({ reducedMotion: "reduce" });
