@@ -459,7 +459,7 @@ let nextSeed = 1;
 let lastOrder = 0;
 
 function createItem(file: File, sample: boolean): PhotoItem {
-  // The time, so photos of two tabs mix well. Those that are added together still differ.
+  // The time, so new photos come after those of an earlier visit. Those that are added together still differ.
   lastOrder = Math.max(lastOrder + 1, Date.now());
 
   return {
