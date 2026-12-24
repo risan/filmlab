@@ -647,7 +647,36 @@ test("broken files are named with the reason and do not stop the others", async 
   );
 });
 
+/** Stands in for the script of Pagepulse, and gives the names that were counted. */
+async function countedNames(page: Page): Promise<() => Promise<string[]>> {
+  await page.addInitScript(() => {
+    const names: string[] = [];
+    window.cfAnalytics = { click: (name) => void names.push(name) };
+    (window as never as { countedNames: string[] }).countedNames = names;
+  });
+
+  return () => page.evaluate(() => (window as never as { countedNames: string[] }).countedNames);
+}
+
+test("counts photos of the visitor and saves, but no samples and no other files", async ({
+  page,
+}) => {
+  const counted = await countedNames(page);
+  await openApp(page);
+  await page
+    .getByTestId("photo-files")
+    .setInputFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("x") });
+  await expect(page.getByText("notes.txt is not a photo.")).toBeVisible();
+  expect(await counted()).toEqual([]);
+  await addPhotos(page, "photo.webp");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  expect(await counted()).toEqual(["Add photos"]);
+  await save(page, "Save photo");
+  expect(await counted()).toEqual(["Add photos", "Save photo"]);
+});
+
 test("photos can be dropped and pasted, but not behind the save window", async ({ page }) => {
+  const counted = await countedNames(page);
   await openApp(page);
   const send = (type: "drop" | "paste", name: string) =>
     page.evaluate(
@@ -676,6 +705,7 @@ test("photos can be dropped and pasted, but not behind the save window", async (
   await send("drop", "late.jpg");
   await send("paste", "late.jpg");
   await expect(page.getByRole("button", { name: /^Photo \d/ })).toHaveCount(2);
+  expect(await counted()).toEqual(["Add photos", "Add photos"]);
 });
 
 test("presets are saved, exported, imported and kept after a reload", async ({ page }) => {

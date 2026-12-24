@@ -104,7 +104,7 @@ async function pick(event: Event): Promise<void> {
     <button type="submit" class="button" :disabled="!name.trim()">Save preset</button>
   </form>
 
-  <button type="button" class="button share" @click="shareLook">
+  <button type="button" class="button share" data-pagepulse-click="Share look" @click="shareLook">
     <AppIcon name="link" />{{
       sharesByTouch ? "Share a link to this look" : "Copy a link to this look"
     }}
