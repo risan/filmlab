@@ -150,6 +150,11 @@ test("counts visits and broken links on the live address, and sends nothing else
     auto: "false",
     missing: "",
   });
+
+  // A copy on another address sends nothing, also from its 404 page.
+  const before = sent.length;
+  await page.goto("/404.html", { waitUntil: "networkidle" });
+  expect(sent).toHaveLength(before);
 });
 
 test("finds films by kind, and follows the film when it changes", async ({ page }) => {
