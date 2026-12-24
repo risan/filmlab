@@ -131,17 +131,17 @@ function update(record: PhotoRecord, edits: string): void {
     return;
   }
 
-  const returns = stored.get(record.id) === REMOVED ? 1 : 0;
+  const isBack = stored.get(record.id) === REMOVED;
   stored.set(record.id, edits);
-  onTheirWay += returns;
+  onTheirWay += Number(isBack);
   updateRecord(record)
     .catch(() => {
-      // Unlike anything that a photo can have, so it is stored again.
-      stored.set(record.id, "");
+      // Unlike anything that a photo can have, so it is stored again. One that is still marked as removed goes first.
+      stored.set(record.id, isBack ? REMOVED : "");
       notify("This browser could not keep your last change. Save your work before you leave.");
     })
     .finally(() => {
-      onTheirWay -= returns;
+      onTheirWay -= Number(isBack);
     });
 }
 
