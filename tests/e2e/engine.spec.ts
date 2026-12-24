@@ -210,36 +210,124 @@ test("film without a backing layer glows around lamps, but not around white thin
 }) => {
   const result = await page.evaluate(async () => {
     const { harness } = window;
-    // One pixel is 40 micrometres on the film.
-    const measure = async (size: number, around: string, film = "cinestill_800t") => {
-      const file = await harness.paint(900, 600, [
-        { x: 0, y: 0, width: 900, height: 600, color: around },
-        { x: 450 - size / 2, y: 300 - size / 2, width: size, height: size, color: "white" },
+    const [width, height] = [900, 600];
+    // How much red is added at 0.1, 0.2 mm and so on from the edge. One pixel is 40 micrometres on the film.
+    const measure = async (
+      size: number,
+      around: string,
+      {
+        film = "cinestill_800t",
+        color = "white",
+        longSide = width,
+        others = [] as Parameters<typeof harness.paint>[2],
+      } = {},
+    ) => {
+      const file = await harness.paint(width, height, [
+        { x: 0, y: 0, width, height, color: around },
+        ...others,
+        { x: (width - size) / 2, y: (height - size) / 2, width: size, height: size, color },
       ]);
-      await harness.develop(file, { film, grain: 0 });
-      const red = (x: number) => harness.measure({ x, y: 299, width: 1, height: 2 }).mean[0];
+      await harness.develop(file, { film, grain: 0 }, { longSide });
+      const scale = longSide / width;
+      const red = (x: number) =>
+        harness.measure({ x: Math.round(x * scale), y: (height * scale) / 2, width: 1, height: 1 })
+          .mean[0];
+      const edge = (width + size) / 2;
+      const far = red(edge + 100);
 
-      // How much the red changes 0.3 mm away from the edge.
-      return red(450 + size / 2 + 7) - red(850);
+      return Array.from({ length: 12 }, (_, i) => red(edge + (i + 1) * 2.5) - far);
     };
-    const [night, day] = ["rgb(18 18 22)", "rgb(110 110 110)"];
+    const [night, shade, day] = ["rgb(18 18 22)", "rgb(80 80 80)", "rgb(110 110 110)"];
+    const sky = [{ x: 0, y: 0, width, height: 150, color: "rgb(235 235 235)" }];
 
     return {
       lamps: [
         await measure(6, night),
-        await measure(30, night),
-        await measure(6, night, "cinestill_400d"),
+        await measure(12, night),
+        await measure(6, night, { film: "cinestill_400d" }),
       ],
-      things: [await measure(200, night), await measure(76, day), await measure(6, day)],
+      small: await measure(6, night, { longSide: 300 }),
+      large: await measure(60, night),
+      things: [
+        await measure(200, night),
+        await measure(76, day),
+        await measure(6, day),
+        await measure(20, shade, { color: "rgb(250 250 250)", others: sky }),
+        await measure(20, shade, { others: sky }),
+      ],
     };
   });
+  /** Where the glow has half of its brightness, in millimetres. */
+  const reach = (glow: number[]) => (glow.findIndex((red) => red < glow[0]! / 2) + 1) / 10;
 
   for (const glow of result.lamps) {
-    expect(glow).toBeGreaterThan(100);
+    expect(glow[0]).toBeGreaterThan(150);
+    expect(reach(glow)).toBeGreaterThanOrEqual(0.4);
+    expect(reach(glow)).toBeLessThanOrEqual(0.9);
   }
 
+  expect(Math.abs(result.small[2]! - result.lamps[0]![2]!), "in a small picture").toBeLessThan(30);
+  expect(reach(result.large), "a larger lamp has a thin edge").toBeLessThan(0.4);
+
   for (const glow of result.things) {
-    expect(glow).toBeLessThan(20);
+    expect(Math.max(...glow.slice(1))).toBeLessThan(20);
+  }
+});
+
+test("a lamp in a RAW photo glows like the same one in a JPEG", async ({ page }) => {
+  const glows = await page.evaluate(async () => {
+    const { harness } = window;
+    const { Pipeline } = await import("/src/engine/gl/renderer.ts" as string);
+    const { wholePhoto } = await import("/src/engine/gl/photo.ts" as string);
+    const { DEFAULTS } = await import("/src/engine/settings.ts" as string);
+    const settings = { ...DEFAULTS, film: "cinestill_800t", grain: 0 };
+    const { renderer, buildTables } = harness.engine as unknown as {
+      renderer: {
+        upload: (tables: unknown) => unknown;
+        uploadPhoto: (make: (context: unknown) => unknown) => unknown;
+        context: { gl: WebGL2RenderingContext };
+      };
+      buildTables: (settings: object, size: number) => Promise<unknown>;
+    };
+    const textures = renderer.upload(await buildTables.call(harness.engine, settings, 17));
+    const { gl } = renderer.context;
+    const [width, height, lamp] = [900, 600, 12];
+
+    // The sensor is full at this many times white.
+    return [1, 8, 64].map((clip) => {
+      const half = new DataView(new ArrayBuffer(2));
+      const toHalf = (value: number) => {
+        half.setFloat16(0, value);
+
+        return half.getUint16(0);
+      };
+      const data = new Uint16Array(width * height * 3).fill(toHalf(0.01));
+
+      for (let y = (height - lamp) / 2; y < (height + lamp) / 2; y++) {
+        const start = (y * width + (width - lamp) / 2) * 3;
+        data.fill(toHalf(clip), start, start + lamp * 3);
+      }
+
+      const photo = renderer.uploadPhoto((context) =>
+        wholePhoto(context, { kind: "raw", data, width, height }),
+      );
+      const pipeline = new Pipeline(renderer, "half");
+      const framing = { toPhoto: [1, 0, 0, 0, 1, 0, 0, 0, 1], reach: 1 };
+      const look = { linear: true, space: "rec2020", clip };
+      const shot = { photo, overview: photo, look, framing, id: `raw/${clip}`, seed: 1 };
+      const frame = { frameWidth: width, frameHeight: height, x: 0, y: 0, width, height };
+      pipeline.render(shot, textures, settings, frame);
+      const pixels = new Float32Array(4);
+      // 0.3 mm from its edge.
+      gl.readPixels((width + lamp) / 2 + 7, height / 2, 1, 1, gl.RGBA, gl.FLOAT, pixels);
+      pipeline.dispose();
+
+      return pixels[0]! * 255;
+    });
+  });
+
+  for (const glow of glows) {
+    expect(glow).toBeGreaterThan(150);
   }
 });
 

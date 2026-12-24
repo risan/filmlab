@@ -663,7 +663,8 @@ export class Pipeline {
     const long = Math.round(
       Math.min(
         HALATION_MAP_LIMIT,
-        frame,
+        // A small lamp must not get lost in a small picture.
+        lamps > 0 ? Infinity : frame,
         Math.max(64, HALATION_DETAIL / (halation.narrow * scale)),
       ),
     );
