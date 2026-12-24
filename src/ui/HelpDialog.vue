@@ -69,6 +69,10 @@ defineExpose({ open: () => dialog.value!.showModal() });
       after a reload, until you remove them. Your browser can also delete them when space gets low,
       so save the pictures that matter.
     </p>
+    <p>
+      On an Android phone, install Film Lab from the menu of Chrome. Then you can share photos from
+      your gallery straight to Film Lab.
+    </p>
     <button
       type="button"
       class="button remove"

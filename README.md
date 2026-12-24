@@ -17,6 +17,7 @@ numbers that the film makers publish. No photo ever leaves the device.
 - Keeps your photos and edits in the browser, so a reload loses nothing, until you remove them
 - Simple sliders, a darkroom with every step of the process, and presets that can be shared as files or as a link
 - Works without internet after the first visit, and can be installed as an app
+- Takes photos from the share menu of Android, once it is installed
 - Adds a white border, the edge of the film with its name, or a date in the corner, as old cameras did
 - Saves JPEG (keeps date and camera, and the GPS location only if you want), PNG and 16-bit TIFF
 
@@ -114,6 +115,12 @@ A service worker, `public/sw.js`, stores what the app needs. The first visit sto
 that somebody looks at. The second visit, or the installed app, stores the rest: about 6 MB, unless the browser is set to
 save data. `build/offline.ts` writes the names of all files into the page, so the worker is the same for every version.
 With internet, the page always comes from the server, so a new version is there at once.
+
+## Photos from other apps
+
+`share_target` in `public/manifest.webmanifest` puts the installed app into the share menu of Android. Safari does not
+support this. The phone sends the photos to `/share-photos`, but they never leave it: the service worker answers, stores
+them, and opens the app, where `src/shared-photos.ts` takes them out again.
 
 ## A page about each film
 

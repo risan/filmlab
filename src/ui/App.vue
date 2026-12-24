@@ -15,6 +15,7 @@ import { ACCEPT } from "../io/decode";
 import { keepPhotos } from "../kept-photos";
 import { readLook } from "../look-link";
 import { workOffline } from "../offline";
+import { openShared } from "../shared-photos";
 import {
   active,
   addFiles,
@@ -232,10 +233,12 @@ onMounted(async () => {
   const restored = keepPhotos();
   void workOffline(restored);
   const hasPhotos = await restored;
+  // After those of the last visit, so that they are the ones on screen.
+  const hasShared = await openShared();
   hasStarted = true;
   followLink();
 
-  if (!hasPhotos) {
+  if (!hasPhotos && !hasShared) {
     await addSamples();
   }
 });

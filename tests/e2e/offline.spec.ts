@@ -630,6 +630,61 @@ test("a version that is complete too late leaves the newer one whole", async ({ 
   await canBeSaved(page);
 });
 
+/** What Android does after somebody chose Film Lab in the share menu: like a form on a page of somebody else. */
+async function shareTo(page: Page, share: ShareTarget, site: Site, names: string[]) {
+  const buffer = readFileSync("tests/fixtures/photo.webp");
+  await page.goto("about:blank");
+  await page.setContent(`
+    <form action="${new URL(share.action, site.url)}" method="${share.method}" enctype="${share.enctype}">
+      <input type="file" name="${share.params.files[0]!.name}" multiple />
+      <button>Share</button>
+    </form>`);
+  await page
+    .locator("input")
+    .setInputFiles(names.map((name) => ({ name, mimeType: "image/webp", buffer })));
+  await page.getByRole("button", { name: "Share" }).click();
+}
+
+interface ShareTarget {
+  action: string;
+  method: string;
+  enctype: string;
+  params: { files: { name: string; accept: string[] }[] };
+}
+
+test("photos from the share menu of the phone open next to those that are here, only once", async ({
+  page,
+  site,
+  browserName,
+}) => {
+  test.skip(browserName !== "chromium", "Other browsers have no share menu for web apps");
+  await visit(page, site);
+  await addPhotos(page, "photo.webp");
+  await settle(page);
+  const share: ShareTarget = await page.evaluate(
+    async () => (await (await fetch("/manifest.webmanifest")).json()).share_target,
+  );
+  const picker = page.getByTestId("photo-files");
+  await expect(picker).toHaveAttribute("accept", share.params.files[0]!.accept.join(","));
+  site.goDown();
+  await shareTo(page, share, site, ["Straße 1.webp", "second.webp"]);
+  await isDrawn(page, "Photo 2, Straße 1.webp");
+  await isDrawn(page, "Photo 3, second.webp");
+  expect(page.url()).toBe(site.url);
+  expect(site.requests).not.toContain("/share-photos");
+  await settle(page);
+  await page.reload();
+  await expect(page.getByText("Your 3 photos are still here.")).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Photo \d/ })).toHaveCount(3);
+});
+
+test("says when shared photos did not arrive", async ({ page, site }) => {
+  await page.goto(`${site.url}?shared=failed`);
+  await expect(page.getByText("Not all shared photos arrived.")).toBeVisible();
+  await waitForPhoto(page);
+  expect(page.url()).toBe(site.url);
+});
+
 test("a message of the server is shown to those who have nothing stored", async ({
   page,
   site,
