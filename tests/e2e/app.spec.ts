@@ -1571,8 +1571,9 @@ test("the logo moves when the page opens and under the pointer, unless people wa
       });
     }
   });
+  // A slow browser can take the pointer off the logo and back on while the page is still being laid out.
   const moves = () =>
-    page.evaluate(() => (window as never as { moves: string[] }).moves.toSorted());
+    page.evaluate(() => [...new Set((window as never as { moves: string[] }).moves)].toSorted());
   const both = (type: string) =>
     ["end", "start"].flatMap((at) =>
       ["first", "holes", "second"].map((part) => `${type}${at} ${part}`),

@@ -37,7 +37,13 @@ const button = (page: Page, name: string) => page.getByRole("button", { name, ex
 const stored = (page: Page) =>
   page.evaluate(
     () =>
-      new Promise<{ photos: number; files: number; bytes: number; looks: unknown[] }>((resolve) => {
+      new Promise<{
+        photos: number;
+        files: number;
+        bytes: number;
+        looks: unknown[];
+        removed: number;
+      }>((resolve) => {
         const open = indexedDB.open("filmlab");
         open.addEventListener("success", () => {
           const transaction = open.result.transaction(["photos", "files"]);
@@ -49,6 +55,7 @@ const stored = (page: Page) =>
               photos: photos.result.length,
               files: files.result.length,
               bytes: files.result.reduce((sum: number, file: File) => sum + file.size, 0),
+              removed: photos.result.filter((photo) => photo.removed).length,
               looks: photos.result.map((photo) => [photo.own?.contrast, photo.crop?.turns]),
             });
           });
@@ -123,13 +130,31 @@ test("removed photos are deleted from the browser, and can be brought back at on
   await waitForPhoto(page);
   await button(page, "Remove all").first().click();
   await expect(page.getByText("Drop photos here")).toBeVisible();
-  await button(page, "Bring back").click();
-  await waitForPhoto(page);
-  await expect(frames(page)).toHaveCount(3);
-  await expect.poll(() => stored(page)).toMatchObject({ photos: 3, files: 3 });
+  await expect.poll(() => stored(page)).toMatchObject({ photos: 3, files: 3, removed: 3 });
+  // Edits wait for a moment, but this must not: a page that ends before would delete the photos.
+  const storedAtOnce = await button(page, "Bring back").evaluate(async (back: HTMLElement) => {
+    const { put } = IDBObjectStore.prototype;
+    let count = 0;
+    IDBObjectStore.prototype.put = function (...values) {
+      count++;
+
+      return put.apply(this, values);
+    };
+    back.click();
+    await new Promise((resolve) => {
+      setTimeout(resolve, 20);
+    });
+
+    return count;
+  });
+  expect(storedAtOnce).toBe(3);
+  await expect.poll(() => stored(page)).toMatchObject({ photos: 3, files: 3, removed: 0 });
   await page.reload();
   await waitForPhoto(page);
-  await expect(frames(page)).toHaveCount(3);
+  // Not only three frames, because there are three sample photos as well.
+  await expect
+    .poll(() => names(page))
+    .toEqual(["Photo 1, rotated.jpg", "Photo 2, photo.webp", "Photo 3, photo.heic"]);
   await expect(page.getByRole("alert")).toHaveCount(0);
 
   await button(page, "Help").click();

@@ -39,10 +39,12 @@ const stored = new Map<string, string>();
 const refused = new Set<string>();
 /** Those that somebody knows about already. */
 const told = new Set<string>();
-/** New photos whose files are on their way into the storage. */
+/** Photos that would be lost when the page ended now: they are on their way into the storage. */
 let onTheirWay = 0;
 /** The storage does not answer any more. Only another page can try it again. */
 let isBroken = false;
+/** What `stored` holds for a removed photo that can still be brought back. */
+const REMOVED = "removed";
 /** Edits are stored at most this often, in milliseconds. */
 const PAUSE = 300;
 const RETRY = 5000;
@@ -79,9 +81,15 @@ let timer: ReturnType<typeof setTimeout> | undefined;
 /** Runs after a failed deletion, until the next try. */
 let retryTimer: ReturnType<typeof setTimeout> | undefined;
 
-/** New and removed photos cannot wait. Edits come in quick rows, for example while a slider moves. */
+/** A page that ends while this is not stored yet would lose the photo, or keep one that nobody wants. */
+const cannotWait = () =>
+  removed().length > 0 ||
+  restorable.value.length > 0 ||
+  photos.value.some((photo) => isNew(photo) || stored.get(photo.id) === REMOVED);
+
+/** New, removed and returned photos cannot wait. Edits come in quick rows, for example while a slider moves. */
 function saveSoon(): void {
-  if (removed().length > 0 || restorable.value.length > 0 || photos.value.some(isNew)) {
+  if (cannotWait()) {
     save();
   } else {
     timer ??= setTimeout(save, PAUSE);
@@ -103,7 +111,7 @@ function save(): void {
   remove(removed());
 
   for (const photo of restorable.value) {
-    update({ ...toRecord(photo), removed: true }, "removed");
+    update({ ...toRecord(photo), removed: true }, REMOVED);
   }
 
   for (const photo of photos.value) {
@@ -123,12 +131,18 @@ function update(record: PhotoRecord, edits: string): void {
     return;
   }
 
+  const returns = stored.get(record.id) === REMOVED ? 1 : 0;
   stored.set(record.id, edits);
-  updateRecord(record).catch(() => {
-    // Unlike anything that a photo can have, so it is stored again.
-    stored.set(record.id, "");
-    notify("This browser could not keep your last change. Save your work before you leave.");
-  });
+  onTheirWay += returns;
+  updateRecord(record)
+    .catch(() => {
+      // Unlike anything that a photo can have, so it is stored again.
+      stored.set(record.id, "");
+      notify("This browser could not keep your last change. Save your work before you leave.");
+    })
+    .finally(() => {
+      onTheirWay -= returns;
+    });
 }
 
 async function add(record: PhotoRecord, edits: string, file: File): Promise<void> {
