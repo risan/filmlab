@@ -3,29 +3,49 @@ import { turnedSize, WHOLE } from "../engine/crop";
 import { active, activeId } from "../store";
 import { photoSize } from "./engine-host";
 
-/** Shapes to crop to, as width by height of the wide version. */
-export const SHAPES = [
-  { name: "Free" },
-  { name: "Original" },
+export interface Shape {
+  name: string;
+  /** Width by height. Missing when the shape follows from the photo. */
+  ratio?: number;
+  /** For one use, which only takes it this way up. The others can lie or stand. */
+  use?: string;
+}
+
+export const [FREE, ORIGINAL]: [Shape, Shape] = [{ name: "Free" }, { name: "Original" }];
+export const SHAPES: Shape[] = [
+  FREE,
+  ORIGINAL,
   { name: "1:1", ratio: 1 },
   { name: "5:4", ratio: 5 / 4 },
   { name: "4:3", ratio: 4 / 3 },
   { name: "3:2", ratio: 3 / 2 },
   { name: "16:9", ratio: 16 / 9 },
-] as const;
-export type Shape = (typeof SHAPES)[number];
+];
+/** What the apps show without cutting anything off, checked in December 2026. A square fits almost all of them. */
+export const SOCIAL: Shape[] = [
+  { use: "Instagram post", name: "4:5", ratio: 4 / 5 },
+  { use: "Instagram tall", name: "3:4", ratio: 3 / 4 },
+  { use: "Instagram story", name: "9:16, Reel, TikTok", ratio: 9 / 16 },
+  { use: "Instagram wide", name: "1.91:1", ratio: 1.91 },
+  { use: "Pinterest pin", name: "2:3", ratio: 2 / 3 },
+  { use: "YouTube", name: "16:9, thumbnail", ratio: 16 / 9 },
+  { use: "Facebook cover", name: "2.7:1", ratio: 851 / 315 },
+  { use: "X header", name: "3:1", ratio: 3 },
+];
 
-export const shape = shallowRef<Shape>(SHAPES[0]);
+export const shape = shallowRef<Shape>(FREE);
 export const tall = ref(false);
 export const crop = computed(() => active.value?.crop ?? WHOLE);
 
 /** Width by height in pixels that the crop has to keep, if any. */
 export const ratio = computed(() => {
-  if ("ratio" in shape.value) {
-    return tall.value ? 1 / shape.value.ratio : shape.value.ratio;
+  const { ratio: wide, use } = shape.value;
+
+  if (wide) {
+    return tall.value && !use ? 1 / wide : wide;
   }
 
-  if (shape.value.name === "Original" && photoSize.value) {
+  if (shape.value === ORIGINAL && photoSize.value) {
     const { width, height } = turnedSize(crop.value, photoSize.value);
 
     return width / height;
@@ -52,12 +72,12 @@ watch(crop, () => {
     tall.value = !tall.value;
 
     if (!fits()) {
-      shape.value = SHAPES[0];
+      shape.value = FREE;
     }
   }
 });
 
 // Another photo has a crop of its own, which may have any shape.
 watch(activeId, () => {
-  shape.value = SHAPES[0];
+  shape.value = FREE;
 });

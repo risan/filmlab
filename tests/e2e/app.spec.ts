@@ -555,21 +555,21 @@ test("a crop belongs to one photo, on screen, in the roll and in the file", asyn
   const [width, height] = (await size()) as [number, number];
   await page.getByRole("button", { name: "Turn right" }).click();
   await expect.poll(size).toEqual([height, width]);
-  await page.getByRole("button", { name: "1:1" }).click();
+  await page.getByRole("button", { name: "1:1", exact: true }).click();
   const square = Math.min(width, height);
   await expect.poll(size).toEqual([square, square]);
   // Undo also lets go of the shape, or the next drag would bring it back.
   const pressed = page.getByRole("group", { name: "Shape" }).locator("[aria-pressed=true]");
   await page.keyboard.press("Control+z");
   await expect(pressed).toHaveText("Free");
-  await page.getByRole("button", { name: "16:9" }).click();
+  await page.getByRole("button", { name: "16:9", exact: true }).click();
   await page.getByRole("button", { name: "Turn left" }).click();
   const direction = page.getByRole("group", { name: "Direction" }).locator("[aria-pressed=true]");
   const [turned] = await direction.allTextContents();
   await page.keyboard.press("Control+z");
   await expect(direction).not.toHaveText(turned!);
   await expect(pressed).toHaveText("16:9");
-  await page.getByRole("button", { name: "1:1" }).click();
+  await page.getByRole("button", { name: "1:1", exact: true }).click();
   await expect.poll(size).toEqual([square, square]);
 
   // Dragging a corner keeps the shape, and is one step for undo.
@@ -847,7 +847,7 @@ test("shapes wait for the photo that is opening", async ({ page }) => {
   await openApp(page);
   await addPhotos(page, "rotated.jpg", "photo.dng");
   await openTab(page, "Crop");
-  await expect(page.getByRole("button", { name: "1:1" })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "1:1", exact: true })).toBeEnabled();
   // The answer of the decoder is held back.
   await page.evaluate(() => {
     const real = createImageBitmap;
@@ -860,9 +860,9 @@ test("shapes wait for the photo that is opening", async ({ page }) => {
     });
   });
   await page.getByTestId("photo-files").setInputFiles(fixture("photo.webp"));
-  await expect(page.getByRole("button", { name: "1:1" })).toBeDisabled();
-  await expect(page.getByRole("button", { name: "1:1" })).toBeEnabled();
-  await page.getByRole("button", { name: "1:1" }).click();
+  await expect(page.getByRole("button", { name: "1:1", exact: true })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "1:1", exact: true })).toBeEnabled();
+  await page.getByRole("button", { name: "1:1", exact: true }).click();
   const [width, height] = (await page.getByText(/^\d+ × \d+ pixels$/).textContent())!.match(
     /\d+/g,
   )!;
@@ -1300,4 +1300,84 @@ test("a closing list lets presses through, and keys always show where they are",
     expect(await outline("input[type=range]:focus-visible")).toMatch(/^solid [1-9]/);
     await openTab(page, "Darkroom");
   }
+});
+
+test("crops to the shapes of social media, whichever way the photo is turned", async ({ page }) => {
+  await openApp(page);
+  await addPhotos(page, "rotated.jpg");
+  await openTab(page, "Crop");
+  const social = page.getByRole("group", { name: "For social media" });
+  const ratio = async () => {
+    const [width, height] = (await page.getByText(/^\d+ × \d+ pixels$/).textContent())!
+      .match(/\d+/g)!
+      .map(Number) as [number, number];
+
+    return width / height;
+  };
+
+  for (const [name, shape] of [
+    ["Instagram post", 4 / 5],
+    ["Instagram tall", 3 / 4],
+    ["Instagram story", 9 / 16],
+    ["Instagram wide", 1.91],
+    ["Pinterest pin", 2 / 3],
+    ["YouTube", 16 / 9],
+    ["Facebook cover", 851 / 315],
+    ["X header", 3],
+  ] as const) {
+    await social.getByRole("button", { name }).click();
+    await expect.poll(ratio, name).toBeCloseTo(shape, 1);
+  }
+
+  await expect(social.getByRole("button")).toHaveCount(8);
+  const story = social.getByRole("button", { name: "Instagram story" });
+  await story.click();
+  // It cannot lie on its side, so there is no choice of direction, and a turn keeps it upright.
+  await expect(page.getByRole("group", { name: "Direction" })).toBeHidden();
+
+  for (const turn of ["Turn right", "Turn left", "Turn left"]) {
+    await page.getByRole("button", { name: turn }).click();
+    await expect.poll(ratio).toBeCloseTo(9 / 16, 1);
+    await expect(story).toHaveAttribute("aria-pressed", "true");
+  }
+
+  await page.keyboard.press("Control+z");
+  await expect(story).toHaveAttribute("aria-pressed", "true");
+  // The others still follow the photo.
+  await page.getByRole("button", { name: "4:3", exact: true }).click();
+  await expect(story).toHaveAttribute("aria-pressed", "false");
+  await expect(page.getByRole("group", { name: "Direction" })).toBeVisible();
+});
+
+test("the logo moves when the page opens and under the pointer, unless people want less motion", async ({
+  page,
+}) => {
+  const running = () =>
+    page
+      .locator(".logo")
+      .evaluate(
+        (logo) =>
+          logo.getAnimations({ subtree: true }).filter(({ playState }) => playState === "running")
+            .length,
+      );
+  const holes = () =>
+    page.locator(".logo .holes").evaluate((group) => getComputedStyle(group).transform);
+  await openApp(page);
+  // At rest, it is the plain letter again.
+  await expect.poll(running).toBe(0);
+  expect(await holes()).toBe("none");
+  await page.getByRole("heading", { level: 1 }).hover();
+  await expect.poll(holes).toBe("matrix(1, 0, 0, 1, 0, -6.5)");
+
+  await page.mouse.move(600, 400);
+  await page.reload();
+  await page.locator(".logo").waitFor();
+  expect(await running()).toBeGreaterThan(0);
+
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.reload();
+  await page.locator(".logo").waitFor();
+  expect(await running()).toBe(0);
+  await page.getByRole("heading", { level: 1 }).hover();
+  expect(await holes()).toBe("none");
 });

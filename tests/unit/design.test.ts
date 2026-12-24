@@ -42,6 +42,7 @@ describe.each(Object.entries(themes))("the %s theme", (_, theme) => {
 
     expect(between("--ink", "--hover")).toBeGreaterThanOrEqual(4.5);
     expect(between("--muted", "--canvas")).toBeGreaterThanOrEqual(4.5);
+    expect(between("--ink", "--tile")).toBeGreaterThanOrEqual(4.5);
     expect(between("--muted", "--well")).toBeGreaterThanOrEqual(4.5);
     expect(between("--muted", "--hover")).toBeGreaterThanOrEqual(4.5);
     expect(between("--accent-ink", "--accent")).toBeGreaterThanOrEqual(4.5);
@@ -61,6 +62,7 @@ describe.each(Object.entries(themes))("the %s theme", (_, theme) => {
       "--raised",
       "--hover",
       "--well",
+      "--tile",
       "--line",
       "--strip",
     ]) {
