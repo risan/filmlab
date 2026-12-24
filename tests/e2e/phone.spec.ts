@@ -54,6 +54,32 @@ test("fits every phone screen, and every control can be reached", async ({ page 
   await expect(page.getByRole("slider", { name: "Contrast" })).toBeVisible();
 });
 
+test("the photo has room on every phone, also between the bars of a browser", async ({ page }) => {
+  await openApp(page);
+
+  for (const [width, height, least] of [
+    [320, 480, 80],
+    [375, 500, 90],
+    [375, 553, 120],
+    [320, 568, 120],
+    [390, 664, 160],
+    [412, 839, 240],
+    [568, 320, 120],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    const size = `${width} by ${height}`;
+    const room = async (part: string) => (await page.locator(part).boundingBox())!.height;
+    expect(await room(".area"), size).toBeGreaterThanOrEqual(least);
+    // The controls and the roll can still be used.
+    expect(await room("#panel"), size).toBeGreaterThanOrEqual(140);
+    expect(await room(".roll .frame"), size).toBeGreaterThanOrEqual(44);
+  }
+
+  await expect(page.getByText("Yours will never leave your device")).toBeHidden();
+  await page.setViewportSize({ width: 390, height: 664 });
+  await expect(page.getByText("Yours will never leave your device")).toBeVisible();
+});
+
 test("a deleted preset with a long name can be brought back", async ({ page }) => {
   await openApp(page);
   await page.setViewportSize({ width: 360, height: 640 });

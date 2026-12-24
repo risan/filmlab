@@ -198,4 +198,11 @@ li.active .remove,
     gap: var(--space-2);
   }
 }
+
+/* The photo needs the room more, and also shows the name of its film. */
+@media (max-width: 899px) and (max-height: 700px) {
+  .print {
+    display: none;
+  }
+}
 </style>
