@@ -6,10 +6,6 @@ const PARAMETER = "shared";
 
 /** Adds them with the oldest first, and in the order in which the other app sent them. Returns how many there were. */
 async function takePhotos(): Promise<number> {
-  if (!(await caches.has(CACHE))) {
-    return 0;
-  }
-
   const cache = await caches.open(CACHE);
   const requests = [...(await cache.keys())].toSorted((a, b) => (a.url < b.url ? -1 : 1));
   const files: File[] = [];
@@ -55,8 +51,9 @@ export async function openShared(): Promise<boolean> {
   }
 
   try {
-    // Two tabs must not open the same ones.
-    count = await navigator.locks.request(CACHE, takePhotos);
+    // First, because Firefox reports what fails inside a lock as an error of the page. Two tabs must not open the same
+    // ones.
+    count = (await caches.has(CACHE)) ? await navigator.locks.request(CACHE, takePhotos) : 0;
   } catch {
     // Some private windows refuse this. Nothing can be shared with those.
   }
