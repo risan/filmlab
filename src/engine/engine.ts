@@ -71,8 +71,11 @@ interface OpenPhoto {
   photo: Photo;
   decoded: Omit<DecodedPhoto, "overview">;
   overview: PhotoTexture;
-  /** `scale` is the size of the texture compared with the same part of the photo. */
-  detail?: { part: PhotoTexture; key: string; scale: number };
+  /**
+   * `scale` is the size of the texture compared with the same part of the photo. Only with `smaller` can it be drawn
+   * much smaller than that.
+   */
+  detail?: { part: PhotoTexture; key: string; scale: number; smaller: boolean };
 }
 
 /** The photo in full size, for looking at details. It has no pixels while it is being decoded. */
@@ -104,6 +107,8 @@ const MAX_CANVAS_PIXELS = 4_000_000;
 /** Largest part of a photo that is put on the graphics card for looking at details. */
 const MAX_DETAIL_PIXELS = 16_000_000;
 const THUMBNAIL_CACHE = 64;
+/** As many films as can be compared at once. */
+const LARGE_CACHE = 4;
 
 const nextTick = () => new Promise<void>((resolve) => setTimeout(resolve, 4));
 
@@ -132,6 +137,7 @@ export class Engine {
     () => new Worker(new URL("./tables.worker.ts", import.meta.url), { type: "module" }),
   );
   private readonly smallTables = new Map<string, Promise<Tables>>();
+  private readonly largeTables = new Map<string, Promise<Tables>>();
   /** The last picture that was used for a thumbnail. The film list draws the same one on every film. */
   private smallPhoto?: { source: Thumbnail; photo: PhotoTexture; id: string };
   private nextSmallId = 0;
@@ -399,6 +405,29 @@ export class Engine {
     }
 
     return this.tableWorker.request<Tables>({ settings, size });
+  }
+
+  /** Keeps the newest tables, up to `limit`. */
+  private cachedTables(
+    cache: Map<string, Promise<Tables>>,
+    limit: number,
+    settings: Settings,
+    size: number,
+  ): Promise<Tables> {
+    const key = tablesKey(settings, size);
+    let promise = cache.get(key);
+
+    if (!promise) {
+      promise = this.buildTables(settings, size);
+      promise.catch(() => cache.delete(key));
+      cache.set(key, promise);
+
+      if (cache.size > limit) {
+        cache.delete(cache.keys().next().value!);
+      }
+    }
+
+    return promise;
   }
 
   invalidate(): void {
@@ -678,11 +707,17 @@ export class Engine {
     }
 
     try {
+      const smaller = isMuchSmaller(ratio * scale);
       const part = this.renderer.uploadPhoto((context) =>
-        photoPart(context, pixels, area, ratio * scale > 1.33, scale),
+        photoPart(context, pixels, area, smaller, scale),
       );
       this.renderer.releasePhoto(open.detail?.part);
-      open.detail = { part, scale, key: `${part.left},${part.top},${part.width},${scale}` };
+      open.detail = {
+        part,
+        scale,
+        smaller,
+        key: `${part.left},${part.top},${part.width},${scale}`,
+      };
     } catch (error) {
       // The overview still works. Without pixels, this photo is not tried again on every move.
       console.error(error);
@@ -726,20 +761,7 @@ export class Engine {
     crop: Crop = WHOLE,
   ): Promise<boolean> {
     const settings = usedSettings(look);
-    const key = tablesKey(settings, DRAFT_SIZE);
-    let promise = this.smallTables.get(key);
-
-    if (!promise) {
-      promise = this.buildTables(settings, DRAFT_SIZE);
-      promise.catch(() => this.smallTables.delete(key));
-      this.smallTables.set(key, promise);
-
-      if (this.smallTables.size > THUMBNAIL_CACHE) {
-        this.smallTables.delete(this.smallTables.keys().next().value!);
-      }
-    }
-
-    const tables = await promise;
+    const tables = await this.cachedTables(this.smallTables, THUMBNAIL_CACHE, settings, DRAFT_SIZE);
 
     if (!wanted()) {
       return false;
@@ -801,6 +823,73 @@ export class Engine {
       throw error;
     } finally {
       renderer.release(textures);
+    }
+
+    target.width = width;
+    target.height = height;
+    target.getContext("2d")!.putImageData(image, 0, 0);
+
+    return true;
+  }
+
+  /**
+   * Draws the open photo with other settings on another canvas, to compare films. `size` is the one on
+   * screen, in the shape of the picture. Returns false when it was not drawn, because it was no longer wanted, or
+   * because no photo is open, or another one or another crop in the meantime.
+   */
+  async drawOpen(
+    target: HTMLCanvasElement,
+    look: Settings,
+    size: { width: number; height: number },
+    wanted: () => boolean,
+  ): Promise<boolean> {
+    const { open } = this;
+
+    if (!open) {
+      return false;
+    }
+
+    // Every change of the crop makes a new one.
+    const { photo } = open;
+    const isCurrent = () => wanted() && this.open === open && open.photo === photo;
+    const frame = this.framing(open);
+    const settings = usedSettings(look);
+    const tables = await this.cachedTables(this.largeTables, LARGE_CACHE, settings, FINAL_SIZE);
+    const { renderer } = this;
+
+    if (!isCurrent() || renderer.context.gl.isContextLost()) {
+      return false;
+    }
+
+    const { width, height } = Engine.canvasSize(size.width, size.height, window.devicePixelRatio);
+    const view = { frameWidth: width, frameHeight: height, x: 0, y: 0, width, height };
+    const { detail } = open;
+    // A small crop is sharper in the part that the viewer has loaded for it.
+    const usesDetail =
+      detail &&
+      covers(detail.part, photoArea(frame, shareOf(view))) &&
+      (detail.smaller || !isMuchSmaller((frame.width / width) * detail.scale));
+    const shot = usesDetail
+      ? this.shot(open, detail.part, frame, detail.key)
+      : this.shot(open, open.overview, frame, "overview");
+    const image = new ImageData(width, height);
+    // Its memory is needed for a moment only, and several films would need it at the same time.
+    const pipeline = new Pipeline(renderer);
+    const textures = renderer.upload(tables);
+    let reading: Promise<void>;
+
+    try {
+      pipeline.render(shot, textures, settings, view);
+      reading = this.readBack({ x: 0, y: 0, width, height }, image.data);
+    } finally {
+      pipeline.dispose();
+      renderer.release(textures);
+    }
+
+    await reading;
+
+    if (!isCurrent()) {
+      return false;
     }
 
     target.width = width;
@@ -899,7 +988,9 @@ export class Engine {
             width: used.width * pixels.width,
             height: used.height * pixels.height,
           };
-          const part = renderer.uploadPhoto(() => photoPart(context, pixels, source, step > 1.33));
+          const part = renderer.uploadPhoto(() =>
+            photoPart(context, pixels, source, isMuchSmaller(step)),
+          );
           const shot: Shot = {
             photo: part,
             overview,
@@ -976,6 +1067,9 @@ export class Engine {
     }
   }
 }
+
+/** Whether so many pixels of a photo for each pixel of the picture need a texture that is made for it. */
+const isMuchSmaller = (pixels: number) => pixels > 1.33;
 
 /** The visible part of the picture, from 0 to 1. */
 function shareOf({ x, y, width, height, frameWidth, frameHeight }: View): Rect {

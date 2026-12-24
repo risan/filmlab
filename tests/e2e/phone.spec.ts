@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { choose, fixture, openApp, openTab } from "./app-page";
+import { choose, comparison, fixture, openApp, openTab } from "./app-page";
 
 const FINGERS = "Only in Chromium, a test can move fingers over the screen";
 
@@ -504,5 +504,83 @@ test("the window to copy a look fits, and its button stays in sight", async ({ p
     expect(found).toEqual(["BUTTON"]);
     expect(await dialog.evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0);
     await dialog.getByRole("button", { name: "Cancel" }).tap();
+  }
+});
+
+test("two films can be compared on every phone without scrolling", async ({ page }) => {
+  await openApp(page);
+
+  // The last one is wider than its screen with such large text, and the browser stays zoomed out after it.
+  for (const [width, height, text] of [
+    [412, 839, 16],
+    [320, 568, 16],
+    [320, 568, 24],
+    [568, 320, 16],
+    [568, 320, 24],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await page.evaluate((size) => {
+      document.documentElement.style.fontSize = `${size}px`;
+    }, text);
+
+    for (const photo of [/^Photo 1/, /^Photo 2/]) {
+      const screen = `${width} by ${height}, text ${text}, ${photo}`;
+      await page.getByRole("button", { name: photo }).tap();
+      await expect(page.getByText("Opening photo…")).toBeHidden();
+      await page.getByRole("button", { name: "Compare films" }).tap();
+      const dialog = await comparison(page, 2);
+      await expect(dialog.getByRole("button", { name: "Add a film" })).toBeHidden();
+      const film = dialog.getByRole("combobox", { name: "Film 2" });
+
+      // It stays for the next time. Its name begins like the one of the first film.
+      if (!(await film.textContent())!.includes("Portra 800")) {
+        await choose(page, "Film 2", "Portra 800");
+        await comparison(page, 2);
+      }
+
+      const sizes = await dialog.evaluate((element) => [
+        element.scrollWidth - element.clientWidth,
+        element.scrollHeight - element.clientHeight,
+      ]);
+      expect(sizes, screen).toEqual([0, 0]);
+      const cut = await dialog
+        .locator(".field .name")
+        .evaluateAll((names) => names.map((name) => name.scrollWidth - name.clientWidth));
+      expect(cut, screen).toEqual([0, 0]);
+
+      for (const name of [/^Keep/, /^Use/]) {
+        await expect(dialog.getByRole("button", { name })).toBeInViewport({ ratio: 1 });
+      }
+
+      await dialog.getByRole("button", { name: "Close" }).tap();
+    }
+  }
+});
+
+test("a long film name leaves room for the buttons next to it", async ({ page }) => {
+  await openApp(page);
+  await page.locator(".film", { hasText: "Kodachrome" }).tap();
+  const heading = page.getByRole("heading", { name: "Kodak Kodachrome 64" });
+
+  for (const [width, height, text] of [
+    [412, 839, 16],
+    [320, 568, 16],
+    [568, 320, 16],
+    [568, 320, 24],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await page.evaluate((size) => {
+      document.documentElement.style.fontSize = `${size}px`;
+    }, text);
+    const screen = `${width} by ${height}, text ${text}`;
+    expect(await heading.evaluate((e) => e.scrollWidth - e.clientWidth), screen).toBe(0);
+    const name = (await heading.boundingBox())!;
+    const compare = (await page.getByRole("button", { name: "Compare films" }).boundingBox())!;
+    const heart = (await page
+      .getByRole("button", { name: "Favourite", exact: true })
+      .boundingBox())!;
+    expect(name.x + name.width, screen).toBeLessThanOrEqual(compare.x);
+    expect(compare.x + compare.width, screen).toBeLessThanOrEqual(heart.x);
+    expect(compare.width, screen).toBeGreaterThanOrEqual(40);
   }
 });

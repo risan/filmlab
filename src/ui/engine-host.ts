@@ -44,6 +44,19 @@ export function clearSmall(canvas: HTMLCanvasElement): void {
   canvas.height = 2;
 }
 
+/**
+ * Draws the open photo with other settings, for a size on screen in the shape of the picture. Says whether it did,
+ * and passes errors on.
+ */
+export async function drawLarge(
+  canvas: HTMLCanvasElement,
+  settings: Settings,
+  size: { width: number; height: number },
+  wanted: () => boolean,
+): Promise<boolean> {
+  return (await ready()).drawOpen(canvas, settings, size, wanted);
+}
+
 /** Draws a thumbnail, if it is still `wanted` then. Says whether it did: a missing one needs no message. */
 export async function drawSmall(
   canvas: HTMLCanvasElement,

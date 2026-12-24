@@ -20,6 +20,8 @@ const { label, choices, neutral } = defineProps<{
   searchable?: boolean;
   /** A button goes back to this value. */
   neutral?: Value;
+  /** Only screen readers get the label, where the place already explains the field. */
+  hideLabel?: boolean;
 }>();
 const model = defineModel<Value>({ required: true });
 
@@ -209,7 +211,7 @@ onBeforeUnmount(() => listen("removeEventListener"));
 
 <template>
   <div class="select" @focusout="focusLeft">
-    <span :id="`${id}-label`" @click="trigger!.focus()">{{ label }}</span>
+    <span v-show="!hideLabel" :id="`${id}-label`" @click="trigger!.focus()">{{ label }}</span>
     <div class="box">
       <button
         ref="trigger"
@@ -323,6 +325,8 @@ onBeforeUnmount(() => listen("removeEventListener"));
 <style scoped>
 .select {
   display: grid;
+  /* A long name is cut off, and does not make the field wider than its place. */
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-1);
 }
 
