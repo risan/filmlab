@@ -72,10 +72,13 @@ uniform vec3 uGain;
 uniform float uFlatten;
 uniform float uLights;
 uniform float uClip; // value at which the camera lost all detail
+uniform mat3 uToWide; // from sRGB to P3
 out vec4 color;
 
 void main() {
-  vec3 value = photoAt(gl_FragCoord.xy + uOrigin);
+  // The next steps work on each channel, so they need the same space in every browser. Pure sRGB red is at the
+  // limit in sRGB, and would become far too bright there, but it is not in P3. Rounding can go below zero.
+  vec3 value = max(uToWide * photoAt(gl_FragCoord.xy + uOrigin), 0.0);
   float clipped = smoothstep(0.85, 1.0, max(value.r, max(value.g, value.b)) / uClip);
   vec3 light = uLinear ? value : mix(value, undoCameraCurve(value), uFlatten);
   vec3 xyz = max(uToXyz * (light * exp2(uLights * clipped)), 0.0);

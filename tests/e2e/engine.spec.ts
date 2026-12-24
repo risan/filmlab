@@ -1443,3 +1443,38 @@ test("a comparison never shows another photo or crop than the one it was asked f
     photo: false,
   });
 });
+
+test("fully bright colours are the same in browsers without wide colours", async ({ page }) => {
+  const { usual, basic } = await page.evaluate(async () => {
+    const { harness } = window;
+    const colors = ["red", "lime", "blue", "rgb(255 60 50)", "rgb(255 220 150)", "white"];
+    const file = await harness.paint(
+      240,
+      40,
+      colors.map((color, i) => ({ x: i * 40, y: 0, width: 40, height: 40, color })),
+    );
+    const read = async () => {
+      await harness.develop(file, { film: "fujifilm_velvia_50", grain: 0, halation: 0 });
+
+      return colors.map(
+        (_, i) => harness.measure({ x: i * 40 + 15, y: 15, width: 10, height: 10 }).mean,
+      );
+    };
+    const usual = await read();
+    const gl = harness.canvas.getContext("webgl2")!;
+
+    if ("unpackColorSpace" in gl) {
+      gl.unpackColorSpace = "srgb";
+    }
+
+    return { usual, basic: await read() };
+  });
+
+  usual.forEach((color, i) => {
+    expect(distance(color, basic[i]!), `colour ${i}`).toBeLessThan(6);
+  });
+  // Each one is still itself, neither pale nor black.
+  expect(distance(basic[0]!, [210, 90, 75])).toBeLessThan(8);
+  expect(distance(basic[1]!, [68, 162, 84])).toBeLessThan(8);
+  expect(distance(basic[2]!, [126, 86, 188])).toBeLessThan(8);
+});

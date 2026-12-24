@@ -3,6 +3,39 @@ import { choose, comparison, fixture, openApp, openTab } from "./app-page";
 
 const FINGERS = "Only in Chromium, a test can move fingers over the screen";
 
+test("the top bar fits every screen with every size of text", async ({ page }) => {
+  await openApp(page);
+
+  for (const text of [16, 20, 24, 32]) {
+    // People can ask their browser for larger text.
+    await page.evaluate((size) => {
+      document.documentElement.style.fontSize = `${size}px`;
+    }, text);
+
+    for (const width of [320, 360, 390, 412, 450, 480, 500, 568, 600, 667, 700, 844, 900, 1280]) {
+      await page.setViewportSize({ width, height: 390 });
+      const { right, words, name } = await page.evaluate(() => {
+        const header = document.querySelector("header")!;
+        const parts = [...header.children].map((part) => part.getBoundingClientRect().right);
+
+        return {
+          right: Math.max(...parts),
+          words: header.querySelector<HTMLElement>(".word")!.offsetWidth > 0,
+          name: getComputedStyle(header.querySelector("h1")!).fontSize !== "0px",
+        };
+      });
+      const where = `at ${width}, text ${text}`;
+      expect(right, where).toBeLessThanOrEqual(width);
+
+      // Nothing goes away before it has to.
+      if (text === 16) {
+        expect(words, where).toBe(width >= 360);
+        expect(name, where).toBe(width >= 450);
+      }
+    }
+  }
+});
+
 test("fits every phone screen, and every control can be reached", async ({ page }) => {
   await openApp(page);
 

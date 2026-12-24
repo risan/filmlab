@@ -433,6 +433,7 @@ onBeforeUnmount(() => {
 <style scoped>
 .app {
   display: grid;
+  container: app / inline-size;
   height: 100dvh;
   grid-template: "header header" auto "main aside" minmax(0, 1fr) / minmax(0, 1fr) auto;
 }
@@ -741,21 +742,28 @@ footer a:hover {
   }
 }
 
-@media (max-width: 479px) {
+/*
+ * What the top bar has room for depends on the size of the text as well: the buttons and gaps have a fixed size, the
+ * words do not.
+ */
+@container app (width < calc(360px + 11.5rem)) {
   .wide-only {
     display: none;
   }
 }
 
-/* The smallest phones have no room for the name next to all buttons. The logo stays. */
-@media (max-width: 449px) {
+/*
+ * The smallest phones have no room for the name next to all buttons. The logo stays. From 560 pixels, there can be one
+ * more button.
+ */
+@container app ((width < calc(312px + 8.5rem)) or ((width >= 560px) and (width < calc(360px + 8.5rem)))) {
   h1 {
     gap: 0;
     font-size: 0;
   }
 }
 
-@media (max-width: 359px) {
+@container app (width < calc(296px + 3.9rem)) {
   header .button {
     padding: 0 var(--space-3);
   }

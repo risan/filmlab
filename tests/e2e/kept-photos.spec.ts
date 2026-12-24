@@ -217,14 +217,16 @@ test("a single edit is stored at once, and a moving slider only now and then", a
   await expect(button(page, "Bring back")).toBeVisible();
   await expect.poll(async () => (await stored(page)).removed).toBe(1);
   await page.waitForTimeout(400);
-  const whileMoving = await page
+  const { whileMoving, time } = await page
     .getByRole("slider", { name: "Straighten" })
     .evaluate(async (slider: HTMLInputElement) => {
       const { counter } = window as never as { counter: { puts: number } };
       counter.puts = 0;
       const start = performance.now();
+      const elapsed = () => performance.now() - start;
 
-      for (let i = 1; performance.now() - start < 800; i++) {
+      // A slow computer needs longer for the same number of movements.
+      for (let i = 1; elapsed() < 800 || (counter.puts < 2 && elapsed() < 10_000); i++) {
         slider.value = String((i % 20) / 2 + 1);
         slider.dispatchEvent(new Event("input", { bubbles: true }));
         await new Promise((resolve) => {
@@ -232,10 +234,11 @@ test("a single edit is stored at once, and a moving slider only now and then", a
         });
       }
 
-      return counter.puts;
+      return { whileMoving: counter.puts, time: elapsed() };
     });
   expect(whileMoving).toBeGreaterThan(1);
-  expect(whileMoving).toBeLessThan(6);
+  // One in 300 milliseconds, the first at once, and a few more for the photo that was removed.
+  expect(whileMoving).toBeLessThan(time / 300 + 3.4);
 });
 
 test("removed photos are deleted from the browser, and can be brought back at once", async ({
@@ -268,10 +271,14 @@ test("removed photos are deleted from the browser, and can be brought back at on
   // Until it is done, the browser asks before it leaves.
   const storedAtOnce = await button(page, "Bring back").evaluate(async (back: HTMLElement) => {
     const { put } = IDBObjectStore.prototype;
-    let count = 0;
+    // Not a count: a photo may be stored again when it gets its small picture.
+    const ids = new Set<string>();
     IDBObjectStore.prototype.put = function (...values) {
       const asks = !dispatchEvent(new Event("beforeunload", { cancelable: true }));
-      count += asks ? 1 : 0;
+
+      if (asks) {
+        ids.add(values[0].id);
+      }
 
       return put.apply(this, values);
     };
@@ -280,7 +287,7 @@ test("removed photos are deleted from the browser, and can be brought back at on
       setTimeout(resolve, 20);
     });
 
-    return count;
+    return ids.size;
   });
   expect(storedAtOnce).toBe(3);
   await expect.poll(() => stored(page)).toMatchObject({ photos: 3, files: 3, removed: 0 });
