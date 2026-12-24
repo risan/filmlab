@@ -13,6 +13,7 @@ import { DEFAULTS, type Settings } from "../engine/settings";
 import { isChanged } from "../controls";
 import { ACCEPT } from "../io/decode";
 import { keepPhotos } from "../kept-photos";
+import { readLook } from "../look-link";
 import {
   active,
   addFiles,
@@ -26,6 +27,7 @@ import {
   keepsPhotos,
   message,
   messageAction,
+  openLook,
   panelOpen,
   photos,
   redo,
@@ -190,6 +192,17 @@ function answer(run: () => void): void {
   run();
 }
 
+/** Somebody came with a link to a look, or put one into the address of this page. */
+function followLink(): void {
+  const look = readLook(location.hash);
+
+  if (look) {
+    // A reload must not bring the look back over later changes.
+    history.replaceState(history.state, "", location.pathname + location.search);
+    openLook(look);
+  }
+}
+
 const EVENTS: [keyof WindowEventMap, (event: never) => void][] = [
   ["dragover", dragOver],
   ["dragleave", dragLeave],
@@ -198,12 +211,17 @@ const EVENTS: [keyof WindowEventMap, (event: never) => void][] = [
   ["keydown", shortcut],
   ["keyup", keyUp],
   ["storage", followStorage],
+  ["hashchange", followLink],
 ];
 
 onMounted(async () => {
   EVENTS.forEach(([name, listener]) => window.addEventListener(name, listener as EventListener));
 
-  if (!(await keepPhotos())) {
+  const hasPhotos = await keepPhotos();
+  // Not earlier: it belongs to the open photo when that has a look of its own.
+  followLink();
+
+  if (!hasPhotos) {
     await addSamples();
   }
 });

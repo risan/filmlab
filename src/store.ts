@@ -2,6 +2,7 @@ import { computed, reactive, ref, shallowRef, toRaw, watch } from "vue";
 import { WHOLE, type Crop } from "./engine/crop";
 import { DEFAULTS, fromFirstVersion, sanitizeSettings, type Settings } from "./engine/settings";
 import { FILM_IDS, PAPER_IDS } from "./engine/stocks";
+import type { LinkedLook } from "./look-link";
 import { decodeThumbnail, isPhoto, type Thumbnail } from "./io/decode";
 import {
   MAX_PRESETS,
@@ -196,12 +197,12 @@ function remember(step: Step): void {
   }
 }
 
-/** Changes the look. Changes with the same `gesture` count as one step for undo. */
-export function change(values: Partial<Settings>, gesture?: string): void {
+/** Changes the look. Changes with the same `gesture` count as one step for undo. Returns false when nothing changes. */
+export function change(values: Partial<Settings>, gesture?: string): boolean {
   const current = settings.value;
 
   if ((Object.keys(values) as (keyof Settings)[]).every((key) => values[key] === current[key])) {
-    return;
+    return false;
   }
 
   const photoId = active.value?.own ? active.value.id : undefined;
@@ -211,6 +212,8 @@ export function change(values: Partial<Settings>, gesture?: string): void {
   }
 
   Object.assign(current, values);
+
+  return true;
 }
 
 /** The same crop, calculated in another way, can differ by far less than a pixel. */
@@ -402,6 +405,21 @@ export function savePreset(name: string): void {
   setPresets(
     mergePresets(presets.value, [{ name, settings: { ...toRaw(settings.value) } }]),
     replaces ? `Updated “${name}”.` : `Saved “${name}”.`,
+  );
+}
+
+/** Takes over the look of a link, for everything that the controls change right now. */
+export function openLook(look: LinkedLook | "unreadable"): void {
+  if (look === "unreadable") {
+    notify("Film Lab cannot read the look in this link. It may be damaged, or not complete.");
+
+    return;
+  }
+
+  const isNew = change({ ...look.settings });
+  notify(
+    look.name ? `This is the look “${look.name}”.` : "This is the look from the link.",
+    isNew ? { label: "Back to mine", run: undo } : undefined,
   );
 }
 

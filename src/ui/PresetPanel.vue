@@ -1,15 +1,27 @@
 <script setup lang="ts">
-import { ref, useTemplateRef } from "vue";
+import { ref, toRaw, useTemplateRef } from "vue";
 import { DEFAULTS, type Settings } from "../engine/settings";
 import { filmCard } from "../films";
 import { download } from "../io/export";
+import { lookHash } from "../look-link";
 import { BUILT_IN, serializePresets, type Preset } from "../presets";
-import { change, deletePreset, importPresets, presets, savePreset, settings } from "../store";
+import {
+  change,
+  deletePreset,
+  importPresets,
+  notify,
+  presets,
+  savePreset,
+  settings,
+} from "../store";
 import AppIcon from "./kit/AppIcon.vue";
 import MakerBadge from "./kit/MakerBadge.vue";
 
 const name = ref("");
 const picker = useTemplateRef<HTMLInputElement>("picker");
+
+const sharesByTouch =
+  window.matchMedia("(pointer: coarse)").matches && typeof navigator.share === "function";
 
 const isActive = (preset: Preset) =>
   (Object.keys(DEFAULTS) as (keyof Settings)[]).every(
@@ -22,6 +34,27 @@ function save(): void {
   if (text) {
     savePreset(text);
     name.value = "";
+  }
+}
+
+/** Phones have a list of apps and people to send a link to. Everybody else pastes it somewhere. */
+async function shareLook(): Promise<void> {
+  const known = [...presets.value, ...BUILT_IN].find(isActive)?.name;
+  const hash = lookHash(toRaw(settings.value), known ?? name.value.trim());
+  const url = `${location.origin}/${hash}`;
+
+  try {
+    if (sharesByTouch) {
+      await navigator.share({ title: known ? `${known}: Film Lab` : "Film Lab", url });
+    } else {
+      await navigator.clipboard.writeText(url);
+      notify("Copied a link to this look. Your photos are not in it.");
+    }
+  } catch (error) {
+    if (!(error instanceof DOMException && error.name === "AbortError")) {
+      history.replaceState(history.state, "", hash);
+      notify("The link to this look is in the address bar now. Copy it from there.");
+    }
   }
 }
 
@@ -59,6 +92,12 @@ async function pick(event: Event): Promise<void> {
     />
     <button type="submit" class="button" :disabled="!name.trim()">Save preset</button>
   </form>
+
+  <button type="button" class="button share" @click="shareLook">
+    <AppIcon name="link" />{{
+      sharesByTouch ? "Share a link to this look" : "Copy a link to this look"
+    }}
+  </button>
 
   <section>
     <h3>Your presets</h3>
@@ -134,6 +173,11 @@ async function pick(event: Event): Promise<void> {
 
 .save {
   margin-top: var(--space-4);
+}
+
+.share {
+  width: 100%;
+  margin-top: var(--space-2);
 }
 
 section {

@@ -45,7 +45,7 @@ export const MAX_PRESETS = 1000;
 /** In bytes. A thousand presets with the longest names and all curves need less than 4 MB. */
 export const PRESET_FILE_LIMIT = 5_000_000;
 
-function cleanName(name: unknown): string {
+export function cleanName(name: unknown): string {
   return typeof name === "string" ? name.trim().slice(0, MAX_NAME) : "";
 }
 
