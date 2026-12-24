@@ -406,6 +406,8 @@ const colors = (page: Page, picture: Buffer, places: [x: number, y: number][]) =
     [picture.toString("base64"), places] as const,
   );
 
+const PNG = Buffer.from("89504e470d0a1a0a", "hex");
+
 /** How many pixels of a part of a saved picture are orange, like the date and the letters of a film. */
 const orange = (page: Page, picture: Buffer, part: [number, number, number, number]) =>
   page.evaluate(
@@ -445,12 +447,29 @@ test("saves a photo with a border and its date", async ({ page }) => {
   const [x, y] = [Math.floor(unit), Math.floor(5.5 * unit)];
   expect((await look(page, strip.data)).size).toEqual([width + 2 * x, height + 2 * y]);
   const middle: [number, number] = [width / 2 + x, height / 2 + y];
-  // The base between two holes in the middle, a hole next to it, and the photo as it was.
-  const hole: [number, number] = [middle[0] + 2.4 * unit, 3 * unit];
-  const [base, light, same] = await colors(page, strip.data, [[middle[0], hole[1]], hole, middle]);
-  expect(Math.max(...base!)).toBeLessThan(20);
-  expect(light).toEqual([255, 255, 255]);
-  expect([same]).toEqual(await colors(page, without.data, [[width / 2, height / 2]]));
+
+  // Above and below: the base between two holes in the middle, and a hole next to it.
+  for (const row of [3 * unit, height + 2 * y - 3 * unit]) {
+    const [base, light] = await colors(page, strip.data, [
+      [middle[0], row],
+      [middle[0] + 2.4 * unit, row],
+    ]);
+    expect(Math.max(...base!)).toBeLessThan(20);
+    expect(light).toEqual([255, 255, 255]);
+  }
+
+  // All of the photo is as it was, up to its edges.
+  const grid = Array.from({ length: 2000 }, (_, i): [number, number] => [
+    (i * 397) % width,
+    Math.round((i * (height - 1)) / 1999),
+  ]);
+  expect(
+    await colors(
+      page,
+      strip.data,
+      grid.map(([left, top]) => [left + x, top + y]),
+    ),
+  ).toEqual(await colors(page, without.data, grid));
   expect(await orange(page, strip.data, [0, 0, width / 2, 2 * unit])).toBeGreaterThan(200);
 
   // The date is in the corner of the photo, and nowhere else.
@@ -472,7 +491,14 @@ test("saves a photo with a border and its date", async ({ page }) => {
   // With a size, the border is part of it.
   await choose(page, "Border", "White");
   await choose(page, "Size", "1080 pixels");
-  const small = (await look(page, (await save(page, "Save photo")).data)).size;
+  const white = await save(page, "Save photo");
+  const small = (await look(page, white.data)).size as [number, number];
+  const edges: [number, number][] = [
+    [2, 2],
+    [small[0] - 3, small[1] / 2],
+    [small[0] / 2, small[1] - 3],
+  ];
+  expect(await colors(page, white.data, edges)).toEqual(edges.map(() => [255, 255, 255]));
   expect(Math.max(...small)).toBeLessThanOrEqual(1080);
   expect(Math.max(...small)).toBeGreaterThan(1077);
 
@@ -481,18 +507,30 @@ test("saves a photo with a border and its date", async ({ page }) => {
   await page.getByTestId("photo-files").setInputFiles(fixture("photo.webp"));
   await page.getByRole("button", { name: /^Photo 2/ }).click();
   await page.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(page.getByText("does not say when it was taken, so there is no date")).toBeVisible();
+  await expect(page.getByText("found no date in the file of the open photo")).toBeVisible();
   const [download] = await Promise.all([
     page.waitForEvent("download"),
     page.getByRole("button", { name: "Save 2 photos" }).click(),
   ]);
   expect(download.suggestedFilename()).toBe("filmlab.zip");
   await expect(page.getByText("One has no date on it")).toBeVisible();
+  // The files in the ZIP are not compressed.
+  const zip = readFileSync(await download.path());
+  const second = zip.indexOf(PNG, zip.indexOf(PNG) + 1);
+  const [first, last] = [zip.subarray(zip.indexOf(PNG), second), zip.subarray(second)];
+  const dates = async (picture: Buffer) => {
+    const [across, down] = (await look(page, picture)).size as [number, number];
+
+    return orange(page, picture, [across * 0.6, down * 0.8, across * 0.35, down * 0.15]);
+  };
+  const [dated, undated] = [await dates(first), await dates(last)];
+  expect(dated).toBeGreaterThan(undated + 50);
   await choose(page, "Date in the corner", "Another day");
-  await expect(page.getByText("does not say when it was taken")).toBeHidden();
+  await expect(page.getByText("found no date in the file")).toBeHidden();
   await page.getByLabel("Day", { exact: true }).fill("1998-07-05");
   await page.getByRole("button", { name: "This photo", exact: true }).click();
-  await save(page, "Save photo");
+  const chosen = await save(page, "Save photo");
+  expect(await dates(chosen.data)).toBeGreaterThan(undated + 50);
   await expect(page.getByText("Saved to your downloads.", { exact: true })).toBeVisible();
   expect(watch.problems).toEqual([]);
 });

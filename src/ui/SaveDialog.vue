@@ -137,11 +137,17 @@ watch(
       return;
     }
 
-    const day = await dayOf(toRaw(active.value.file)).catch(() => undefined);
+    shownDay.value = undefined;
 
-    if (isCurrent) {
-      shownDay.value = day;
-      isUndated.value = !day;
+    try {
+      const day = await dayOf(toRaw(active.value.file));
+
+      if (isCurrent) {
+        shownDay.value = day;
+        isUndated.value = !day;
+      }
+    } catch {
+      // The file cannot be read. Saving says so.
     }
   },
   { flush: "sync" },
@@ -231,8 +237,8 @@ async function save(): Promise<void> {
       );
 
       if (!run.stopped) {
-        undated += Number(added.stamp === "taken" && !day);
         files.push({ name: jobs.length > 1 ? await batch.add(name, blob) : name, blob });
+        undated += Number(added.stamp === "taken" && !day);
       }
     } catch (error) {
       if (!run.stopped) {
@@ -289,12 +295,12 @@ function describeDownload(count: number, { name }: NamedBlob): string {
 /** The own day is one choice away. */
 function describeUndated(count: number, all: number): string {
   if (all === 1) {
-    return "It has no date on it, because its file does not say when it was taken.";
+    return "It has no date on it, because Film Lab found none in its file.";
   }
 
   return count === 1
-    ? "One has no date on it, because its file does not say when it was taken."
-    : `${count} have no date on them, because their files do not say when they were taken.`;
+    ? "One has no date on it, because Film Lab found none in its file."
+    : `${count} have no date on them, because Film Lab found none in their files.`;
 }
 
 async function share(): Promise<void> {
@@ -340,8 +346,7 @@ defineExpose({ open });
           />
         </label>
         <p v-if="isUndated" class="hint">
-          The file of the open photo does not say when it was taken, so there is no date on it. You
-          can choose another day.
+          Film Lab found no date in the file of the open photo. You can choose another day.
         </p>
         <div class="pair">
           <SelectField v-model="options.format" label="File type" :choices="FILE_TYPES" />

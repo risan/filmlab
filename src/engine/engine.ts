@@ -843,9 +843,23 @@ export class Engine {
       textures = renderer.upload(tables);
       overview = renderer.uploadPhoto(() => wholePhoto(context, decoded.overview));
       closePixels(decoded.overview);
-      const scale = Math.min(1, longSide / longest(frame.width, frame.height));
-      const frameWidth = Math.max(1, Math.round(frame.width * scale));
-      const frameHeight = Math.max(1, Math.round(frame.height * scale));
+      const sizeFor = (side: number) => {
+        const share = Math.min(1, side / longest(frame.width, frame.height));
+
+        return {
+          scale: share,
+          frameWidth: Math.max(1, Math.round(frame.width * share)),
+          frameHeight: Math.max(1, Math.round(frame.height * share)),
+        };
+      };
+      // What is around the picture is rounded by itself, so the first size that fits can be a little off.
+      let side = longSide + 2;
+
+      while (side > 1 && longest(sizeFor(side).frameWidth, sizeFor(side).frameHeight) > longSide) {
+        side -= 0.5;
+      }
+
+      const { scale, frameWidth, frameHeight } = sizeFor(side);
       /** Pixels of the photo for each pixel of the picture. */
       const step = pixels.width / fullWidth / scale;
       const margin = tileMargin(settings, { frameWidth, frameHeight }, frame.reach);

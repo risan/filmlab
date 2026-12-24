@@ -164,15 +164,21 @@ function drawInBands(
   take: (band: OffscreenCanvas, context: OffscreenCanvasRenderingContext2D, top: number) => void,
 ): void {
   const canvas = new OffscreenCanvas(width, BAND);
-  const context = canvas.getContext("2d", { willReadFrequently: true })!;
 
-  for (let top = 0; top < height; top += BAND) {
-    context.clearRect(0, 0, width, BAND);
-    context.save();
-    context.translate(0, -top);
-    draw(context);
-    context.restore();
-    take(canvas, context, top);
+  try {
+    const context = canvas.getContext("2d", { willReadFrequently: true })!;
+
+    for (let top = 0; top < height; top += BAND) {
+      context.clearRect(0, 0, width, BAND);
+      context.save();
+      context.translate(0, -top);
+      draw(context);
+      context.restore();
+      take(canvas, context, top);
+    }
+  } finally {
+    canvas.width = 1;
+    canvas.height = 1;
   }
 }
 

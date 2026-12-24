@@ -145,9 +145,10 @@ export function dayTaken({ photo, image }: CameraInfo): string | undefined {
     const [, year, month, day] =
       /^(\d{4}):(\d\d):(\d\d)/.exec(new TextDecoder("latin1").decode(entry?.data)) ?? [];
     const date = `${year}-${month}-${day}`;
+    const time = Date.parse(date);
 
-    // Cameras without a clock write zeros.
-    if (year && Number(year) > 0 && !Number.isNaN(Date.parse(date))) {
+    // Cameras without a clock write zeros. A day that does not exist, such as 31 April, becomes another one.
+    if (year && Number(year) > 0 && time && new Date(time).toISOString().startsWith(date)) {
       return date;
     }
   }

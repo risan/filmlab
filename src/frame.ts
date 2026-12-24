@@ -34,6 +34,9 @@ const WITH_HOLES = new Set(["35mm", "half"]);
 /** The letters are in the middle of the strip outside of the holes. */
 const LETTERS = { size: 1.55, middle: 1.05, margin: 3 };
 
+/** A square photo is rarely square to the pixel. The strip must not turn around because of one of them. */
+const isLying = (width: number, height: number) => width >= height * 0.98;
+
 const BASE = "#0c0c0c";
 const LIGHT = "#ffffff";
 const EDGE_PRINT = { color: "#ff9d3c", mono: "#e4e4e4" };
@@ -182,7 +185,7 @@ export function makeFrame(choice: FrameChoice): Frame | undefined {
     const [along, across] = [Math.floor(edge.along * unit), Math.floor(edge.across * unit)];
 
     // The strip runs along the long side of the picture.
-    return width >= height ? { x: along, y: across } : { x: across, y: along };
+    return isLying(width, height) ? { x: along, y: across } : { x: across, y: along };
   };
 
   return {
@@ -201,7 +204,9 @@ export function makeFrame(choice: FrameChoice): Frame | undefined {
         context.fill("evenodd");
 
         if (border === "film") {
-          if (width < height) {
+          const lies = isLying(width, height);
+
+          if (!lies) {
             // Read from below, like a camera that was turned to the left.
             context.translate(0, fullHeight);
             context.rotate(-Math.PI / 2);
@@ -209,8 +214,8 @@ export function makeFrame(choice: FrameChoice): Frame | undefined {
 
           drawFilmEdge(
             context,
-            Math.max(fullWidth, fullHeight),
-            Math.min(fullWidth, fullHeight),
+            lies ? fullWidth : fullHeight,
+            lies ? fullHeight : fullWidth,
             unit,
             choice,
           );
