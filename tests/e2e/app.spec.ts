@@ -99,7 +99,7 @@ test("lets Cloudflare count visits, but sends nothing to other sites", async ({ 
   expect(sent).toEqual(["visit"]);
 });
 
-test("counts visits on the live address, and sends nothing else there", async ({
+test("counts visits and broken links on the live address, and sends nothing else there", async ({
   page,
   baseURL,
 }) => {
@@ -109,7 +109,11 @@ test("counts visits on the live address, and sends nothing else there", async ({
   // The live address, served by this computer. No request may reach the real servers.
   await page.route("https://*.risanb.com/**", (route) => route.abort());
   await page.route(`${live}/**`, async (route) => {
-    const response = await route.fetch({ url: route.request().url().replace(live, baseURL!) });
+    const path = route.request().url().slice(live.length);
+    // The preview server has no 404 page.
+    const response = await route.fetch({
+      url: baseURL + (path === "/old/link" ? "/404.html" : path),
+    });
     await route.fulfill({ response, headers: { ...response.headers(), ...securityHeaders } });
   });
   await page.route(`${stats}/**`, (route) => {
@@ -122,13 +126,13 @@ test("counts visits on the live address, and sends nothing else there", async ({
       headers: { "access-control-allow-origin": "*" },
       // Stands in for the script of Pagepulse.
       body: isScript
-        ? `fetch("${stats}/api/v1/views", { method: "POST", body: document.currentScript.dataset.site });`
+        ? `fetch("${stats}/api/v1/views", { method: "POST", body: JSON.stringify(document.currentScript.dataset) });`
         : "{}",
     });
   });
   const view = page.waitForRequest(`${stats}/api/v1/views`);
   await page.goto(live);
-  expect((await view).postData()).toBe("filmlab.risanb.com");
+  expect((await view).postDataJSON()).toEqual({ site: "filmlab.risanb.com" });
   const send = (url: string) =>
     fetch(url, { method: "POST", body: "photo" }).then(
       () => "sent",
@@ -136,6 +140,14 @@ test("counts visits on the live address, and sends nothing else there", async ({
     );
   expect(await page.evaluate(send, `${stats}/upload`)).toBe("TypeError");
   expect(sent).toEqual(["/script.js", "/api/v1/views"]);
+
+  const missing = page.waitForRequest(`${stats}/api/v1/views`);
+  await page.goto(`${live}/old/link`);
+  expect((await missing).postDataJSON()).toEqual({
+    site: "filmlab.risanb.com",
+    auto: "false",
+    missing: "",
+  });
 });
 
 test("finds films by kind, and follows the film when it changes", async ({ page }) => {

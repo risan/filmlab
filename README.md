@@ -50,9 +50,9 @@ the page shows that link. The build also writes `licenses.txt` with the licences
 ## Visits
 
 [Pagepulse](https://github.com/risan/pagepulse), the site owner's own analytics at `stats.risanb.com`, counts the
-visits of `filmlab.risanb.com` without cookies. It gets the page address without the part after `?`, where the visitor
-came from, the time on the page, how far they scrolled, and clicks on links to other sites. It never gets a photo. A
-copy of the site on another address sends nothing. `src/visits.ts` starts it.
+visits of `filmlab.risanb.com` without cookies. It gets the page address, the page before it, campaign tags such as
+`utm_source`, the time on the page, how far they scrolled, and clicks on links to other sites. It never gets a photo. A
+copy of the site on another address sends nothing. `src/visits.ts` starts it, and `public/missing.js` on the 404 page.
 
 ## Error reports
 

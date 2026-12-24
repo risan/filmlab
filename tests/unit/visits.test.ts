@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { afterEach, expect, it, vi } from "vitest";
 import { ORIGIN } from "../../src/errors";
 import { countVisits } from "../../src/visits";
@@ -27,4 +28,9 @@ it("counts the visits of the live site", () => {
   expect(added(ORIGIN)).toEqual([
     { src: "https://stats.risanb.com/script.js", dataset: { site: "filmlab.risanb.com" } },
   ]);
+});
+
+it("tells Pagepulse which site sends the time on the page", () => {
+  // With no-referrer, Firefox and Safari leave the site out of a beacon, and Pagepulse refuses it.
+  expect(readFileSync("public/_headers", "utf8")).toMatch(/^ {2}Referrer-Policy: strict-origin$/m);
 });
