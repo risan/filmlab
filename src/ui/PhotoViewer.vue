@@ -826,7 +826,11 @@ canvas {
 }
 
 /* The smallest phones, and small ones held sideways. */
-@container viewer (max-width: 359px) {
+@container viewer (max-width: 399px) {
+  .bar {
+    gap: var(--space-1);
+  }
+
   .segments button,
   .hold {
     padding: 0 var(--space-2);
