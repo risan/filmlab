@@ -43,6 +43,7 @@ const stored = (page: Page) =>
         bytes: number;
         looks: unknown[];
         removed: number;
+        thumbnails: number;
       }>((resolve) => {
         const open = indexedDB.open("filmlab");
         open.addEventListener("success", () => {
@@ -56,6 +57,7 @@ const stored = (page: Page) =>
               files: files.result.length,
               bytes: files.result.reduce((sum: number, file: File) => sum + file.size, 0),
               removed: photos.result.filter((photo) => photo.removed).length,
+              thumbnails: photos.result.filter((photo) => photo.thumbnail).length,
               looks: photos.result.map((photo) => [photo.own?.contrast, photo.crop?.turns]),
             });
           });
@@ -103,6 +105,27 @@ test("photos, their own looks and crops are still there after a reload", async (
   ]);
   expect(download.suggestedFilename()).toMatch(/\.zip$/);
   expect(watch.problems).toEqual([]);
+});
+
+test("photos that come and go quickly after a reload are stored", async ({ page }) => {
+  await openApp(page);
+  await addPhotos(page, "rotated.jpg", "photo.webp", "photo.heic");
+  // With their small pictures. Safari can fail to store one again right after the stored one was replaced.
+  await expect.poll(async () => (await stored(page)).thumbnails).toBe(3);
+
+  for (let i = 0; i < 3; i++) {
+    await page.reload();
+    await waitForPhoto(page);
+
+    for (let j = 0; j < 4; j++) {
+      await button(page, "Remove all").first().click();
+      await button(page, "Bring back").click();
+      await waitForPhoto(page);
+    }
+
+    await expect.poll(() => stored(page)).toMatchObject({ photos: 3, removed: 0 });
+    await expect(page.getByText("could not keep")).toHaveCount(0);
+  }
 });
 
 test("removed photos are deleted from the browser, and can be brought back at once", async ({

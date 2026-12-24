@@ -12,6 +12,7 @@ import {
   updateRecord,
   type PhotoRecord,
 } from "./io/photo-db";
+import type { Thumbnail } from "./io/decode";
 import { isHeld, release, setLeaving, watchOpening } from "./opening";
 import {
   becomeKeeper,
@@ -216,6 +217,16 @@ function readCrop(saved: unknown): Crop | undefined {
     : undefined;
 }
 
+/**
+ * Safari cannot store a picture again that came out of the storage, once the stored one was replaced. So this is a copy.
+ * Without it, the picture is made again.
+ */
+async function copyThumbnail(saved: Thumbnail | undefined): Promise<Thumbnail | undefined> {
+  const bytes = await saved?.picture.arrayBuffer().catch(() => undefined);
+
+  return bytes && { ...saved!, picture: new Blob([bytes], { type: saved!.picture.type }) };
+}
+
 /** Brings the photos of the last visit back. Returns how many, and how many could not be read. */
 async function load(): Promise<{ found: number; lost: number }> {
   const all = await readRecords();
@@ -239,7 +250,7 @@ async function load(): Promise<{ found: number; lost: number }> {
       seed,
       own: own === undefined ? undefined : sanitizeSettings(own, FILM_IDS, PAPER_IDS),
       crop: readCrop(crop),
-      thumbnail,
+      thumbnail: await copyThumbnail(thumbnail),
       held: isHeld(id),
       sample: false,
       failed: false,
