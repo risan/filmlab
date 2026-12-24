@@ -119,8 +119,9 @@ With internet, the page always comes from the server, so a new version is there 
 ## Photos from other apps
 
 `share_target` in `public/manifest.webmanifest` puts the installed app into the share menu of Android. Safari does not
-support this. The phone sends the photos to `/share-photos`, but they never leave it: the service worker answers, stores
-them, and opens the app, where `src/shared-photos.ts` takes them out again.
+support this. The phone sends the photos to `/share-photos`, where the service worker answers, stores them, and opens the
+app. `src/shared-photos.ts` takes them out again. This only stays on the phone while the worker is there. If the browser
+lost it but still has the app, the photos go to the server, which refuses them with status 405 and stores nothing.
 
 ## A page about each film
 
