@@ -806,7 +806,7 @@ canvas {
 }
 
 /* Too narrow for words next to the icons. */
-@container viewer (max-width: 639px) {
+@container viewer (max-width: 719px) {
   .bar {
     justify-content: space-between;
     gap: var(--space-2);

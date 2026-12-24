@@ -1,5 +1,5 @@
 <script setup lang="ts" generic="Value extends string | number">
-import { computed, nextTick, onBeforeUnmount, ref, useId, useTemplateRef } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, useId, useTemplateRef, watch } from "vue";
 import type { Maker } from "../../films";
 import AppIcon from "./AppIcon.vue";
 import MakerBadge from "./MakerBadge.vue";
@@ -31,6 +31,8 @@ const search = useTemplateRef<HTMLInputElement>("search");
 const open = ref(false);
 const query = ref("");
 const current = ref(0);
+/** Whether the mark was moved with keys. Then it has to be seen more clearly. */
+const byKeys = ref(false);
 const place = ref<Record<string, string>>({});
 /** Letters that were typed shortly after each other, to find a choice in a list without a search field. */
 let typed = "";
@@ -47,41 +49,71 @@ const found = computed(() => {
   });
 });
 
-/** Below the button, or above it when there is more room. */
+/** Neighbours of the same group, each choice with its place on the whole list. */
+const groups = computed(() => {
+  const result: { name?: string; items: { choice: Choice<Value>; index: number }[] }[] = [];
+
+  found.value.forEach((choice, index) => {
+    if (index === 0 || choice.group !== result.at(-1)!.name) {
+      result.push({ name: choice.group, items: [] });
+    }
+
+    result.at(-1)!.items.push({ choice, index });
+  });
+
+  return result;
+});
+
+// Another search has other choices, so the mark goes back to the first one.
+watch(query, () => goTo(0), { flush: "sync" });
+
+/** Below the button, or above it when there is more room. The keyboard of a phone can cover a part of the page. */
 function findPlace(): void {
   const { left, top, bottom, width } = trigger.value!.getBoundingClientRect();
-  const [above, below] = [top - 2 * GAP, window.innerHeight - bottom - 2 * GAP];
-  const isBelow = below >= Math.min(above, 320);
+  const { offsetTop, height } = window.visualViewport!;
+  const [first, last] = [offsetTop + GAP, offsetTop + height - GAP];
+  const [end, start] = [Math.min(top - GAP, last), Math.max(bottom + GAP, first)];
+  const isBelow = last - start >= Math.min(end - first, 320);
 
   place.value = {
     left: `${left}px`,
     width: `${width}px`,
-    maxHeight: `${Math.min(isBelow ? below : above, 480)}px`,
-    ...(isBelow ? { top: `${bottom + GAP}px` } : { bottom: `${window.innerHeight - top + GAP}px` }),
+    maxHeight: `${Math.min(isBelow ? last - start : end - first, 480)}px`,
+    ...(isBelow ? { top: `${start}px` } : { bottom: `${window.innerHeight - end}px` }),
   };
 }
 
+/** Runs before the list is drawn, so that the very next key already belongs to it. */
 function prepare(event: ToggleEvent): void {
-  if (event.newState === "open") {
+  open.value = event.newState === "open";
+
+  if (open.value) {
     query.value = "";
+    byKeys.value = false;
+    current.value = Math.max(
+      0,
+      choices.findIndex(({ value }) => value === model.value),
+    );
     findPlace();
   }
 }
 
-async function toggled(event: ToggleEvent): Promise<void> {
-  open.value = event.newState === "open";
-  const change = open.value ? "addEventListener" : "removeEventListener";
-  window[change]("resize", close);
-  window[change]("scroll", closeOnScroll, true);
+function listen(change: "addEventListener" | "removeEventListener"): void {
+  window[change]("resize", findPlace);
+  window[change]("scroll", scrolled, true);
+  window.visualViewport![change]("resize", findPlace);
+  window.visualViewport![change]("scroll", findPlace);
+}
 
-  if (open.value) {
-    search.value?.focus();
-    await goTo(
-      Math.max(
-        0,
-        choices.findIndex(({ value }) => value === model.value),
-      ),
-    );
+async function toggled(event: ToggleEvent): Promise<void> {
+  const isOpen = event.newState === "open";
+  listen(isOpen ? "addEventListener" : "removeEventListener");
+
+  if (isOpen) {
+    // Safari does not focus a button that is clicked. With a finger, the keyboard only comes when it is asked for.
+    const hasKeys = !window.matchMedia("(pointer: coarse)").matches;
+    (hasKeys && search.value ? search.value : trigger.value!).focus();
+    await goTo(current.value);
   }
 }
 
@@ -89,9 +121,17 @@ function close(): void {
   popup.value?.hidePopover();
 }
 
-/** The list would stay where it is while its button moves away. */
-function closeOnScroll(event: Event): void {
-  if (!popup.value?.contains(event.target as Node)) {
+/** When the panel scrolls, the button moves away from its list. */
+function scrolled({ target }: Event): void {
+  if (target instanceof Element && target.contains(trigger.value)) {
+    close();
+  } else if (!(target instanceof Element)) {
+    findPlace();
+  }
+}
+
+function focusLeft({ relatedTarget, currentTarget }: FocusEvent): void {
+  if (relatedTarget && !(currentTarget as Element).contains(relatedTarget as Node)) {
     close();
   }
 }
@@ -115,12 +155,14 @@ function find(letter: string): void {
   const index = choices.findIndex(({ name }) => name.toLowerCase().startsWith(typed));
 
   if (index >= 0) {
+    byKeys.value = true;
     void goTo(index);
   }
 }
 
 function press(event: KeyboardEvent): void {
-  if (event.ctrlKey || event.metaKey || event.altKey) {
+  // Some languages are typed with keys that first choose between characters.
+  if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) {
     return;
   }
 
@@ -146,6 +188,7 @@ function press(event: KeyboardEvent): void {
 
   if (key in steps) {
     event.preventDefault();
+    byKeys.value = true;
     void goTo(steps[key]!);
   } else if (key === "Enter" || (key === " " && !isSearch)) {
     event.preventDefault();
@@ -161,14 +204,11 @@ function press(event: KeyboardEvent): void {
   }
 }
 
-onBeforeUnmount(() => {
-  window.removeEventListener("resize", close);
-  window.removeEventListener("scroll", closeOnScroll, true);
-});
+onBeforeUnmount(() => listen("removeEventListener"));
 </script>
 
 <template>
-  <div class="select">
+  <div class="select" @focusout="focusLeft">
     <span :id="`${id}-label`" @click="trigger!.focus()">{{ label }}</span>
     <div class="box">
       <button
@@ -180,7 +220,7 @@ onBeforeUnmount(() => {
         :aria-expanded="open"
         :aria-controls="`${id}-list`"
         :aria-labelledby="`${id}-label`"
-        :aria-activedescendant="open && !searchable ? `${id}-${current}` : undefined"
+        :aria-activedescendant="open && found.length > 0 ? `${id}-${current}` : undefined"
         :popovertarget="`${id}-popup`"
         @keydown="press"
       >
@@ -222,7 +262,6 @@ onBeforeUnmount(() => {
           :aria-label="`Search ${label.toLowerCase()}`"
           :aria-controls="`${id}-list`"
           :aria-activedescendant="found.length > 0 ? `${id}-${current}` : undefined"
-          @input="goTo(0)"
           @keydown="press"
         />
         <button
@@ -237,22 +276,34 @@ onBeforeUnmount(() => {
           <AppIcon name="close" />
         </button>
       </div>
-      <ul :id="`${id}-list`" role="listbox" :aria-labelledby="`${id}-label`">
-        <template v-for="(choice, index) in found" :key="choice.value">
-          <li
-            v-if="choice.group && choice.group !== found[index - 1]?.group"
-            class="group"
-            role="presentation"
-          >
-            {{ choice.group }}
-          </li>
-          <li
+      <!-- A press between the choices must not take the focus away from the keys. -->
+      <div
+        :id="`${id}-list`"
+        class="list"
+        role="listbox"
+        :aria-labelledby="`${id}-label`"
+        @mousedown.prevent
+      >
+        <div
+          v-for="(group, number) in groups"
+          :key="group.name ?? number"
+          class="group"
+          role="group"
+          :aria-labelledby="group.name && `${id}-group-${number}`"
+        >
+          <p v-if="group.name" :id="`${id}-group-${number}`" class="hint">{{ group.name }}</p>
+          <div
+            v-for="{ choice, index } in group.items"
             :id="`${id}-${index}`"
+            :key="choice.value"
             class="choice"
-            :class="{ current: index === current }"
+            :class="{ current: index === current, marked: byKeys && index === current }"
             role="option"
             :aria-selected="choice.value === model"
-            @pointermove="current = index"
+            @pointermove="
+              current = index;
+              byKeys = false;
+            "
             @click="choose(choice.value)"
           >
             <MakerBadge v-if="choice.maker" :maker="choice.maker" />
@@ -261,9 +312,9 @@ onBeforeUnmount(() => {
               <span v-if="choice.detail" class="hint">{{ choice.detail }}</span>
             </span>
             <AppIcon v-if="choice.value === model" name="check" />
-          </li>
-        </template>
-      </ul>
+          </div>
+        </div>
+      </div>
       <p v-if="found.length === 0" class="none" role="status">Nothing found.</p>
     </div>
   </div>
@@ -328,6 +379,11 @@ onBeforeUnmount(() => {
   color: var(--ink);
 }
 
+/* While it fades away, a press belongs to what is below. */
+.popup:not(:popover-open) {
+  pointer-events: none;
+}
+
 .popup:popover-open {
   display: flex;
   flex-direction: column;
@@ -353,26 +409,27 @@ onBeforeUnmount(() => {
   font: var(--type-field);
 }
 
-ul {
+.search:focus-within {
+  border-color: var(--accent);
+}
+
+.list {
   overflow-y: auto;
-  margin: 0;
-  padding: var(--space-1);
   overscroll-behavior: contain;
-  list-style: none;
   scrollbar-color: var(--track) transparent;
   scrollbar-width: thin;
 }
 
 .group {
-  padding: var(--space-2) var(--space-2) var(--space-1);
-  color: var(--muted);
-  font: var(--type-caption);
+  padding: var(--space-1);
 }
 
-.choice ~ .group {
-  margin: var(--space-1) calc(-1 * var(--space-1)) 0;
-  padding: var(--space-3) var(--space-3) var(--space-1);
+.group + .group {
   border-top: 1px solid var(--line);
+}
+
+.group > .hint {
+  padding: var(--space-2) var(--space-2) var(--space-1);
 }
 
 .choice {
@@ -391,6 +448,11 @@ ul {
 
 .choice.current {
   background: var(--hover);
+}
+
+.choice.marked {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 .choice.current .hint {

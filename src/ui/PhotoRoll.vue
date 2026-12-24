@@ -7,11 +7,15 @@ import RollFrame from "./RollFrame.vue";
 
 const roll = useTemplateRef<HTMLElement>("roll");
 
-/** Keys and undo can open a photo that is outside of the visible part. */
-watch(activeId, async () => {
-  await nextTick();
-  roll.value?.querySelector(".active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
-});
+/** Keys and undo can open a photo that is outside of the visible part, also while the roll is hidden. */
+watch(
+  activeId,
+  async () => {
+    await nextTick();
+    roll.value?.querySelector(".active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  },
+  { immediate: true },
+);
 </script>
 
 <template>
@@ -21,7 +25,10 @@ watch(activeId, async () => {
         <pattern id="holes" width="15" height="100%" patternUnits="userSpaceOnUse">
           <rect x="4.5" y="4" width="6" height="8" rx="1.5" />
         </pattern>
-        <rect width="100%" height="100%" fill="url(#holes)" />
+        <pattern id="small-holes" width="10" height="100%" patternUnits="userSpaceOnUse">
+          <rect x="3" y="3" width="4" height="6" rx="1" />
+        </pattern>
+        <rect class="row" width="100%" height="100%" />
       </svg>
       <ol>
         <li
@@ -53,7 +60,7 @@ watch(activeId, async () => {
         </li>
       </ol>
       <svg class="holes" aria-hidden="true">
-        <rect width="100%" height="100%" fill="url(#holes)" />
+        <rect class="row" width="100%" height="100%" />
       </svg>
     </div>
   </nav>
@@ -61,8 +68,8 @@ watch(activeId, async () => {
 
 <style scoped>
 /*
- * A strip of 35mm film, three pixels for each millimetre: 36 by 24 for the picture, and eight holes for each frame.
- * Only the row with the names is added.
+ * A strip of 35mm film, three pixels for each millimetre, or two on a phone: 36 by 24 for the picture, and eight holes
+ * for each frame with its gap. Only the row with the names is added.
  */
 .roll {
   --frame-width: 108px;
@@ -83,6 +90,10 @@ watch(activeId, async () => {
   width: 100%;
   height: var(--space-4);
   fill: var(--strip-hole);
+}
+
+.row {
+  fill: url("#holes");
 }
 
 ol {
@@ -170,12 +181,21 @@ li.active .remove,
 
 @media (max-width: 899px) {
   .roll {
-    --frame-width: 78px;
-    --frame-height: 52px;
+    --frame-width: 72px;
+    --frame-height: 48px;
   }
 
   .holes {
     height: var(--space-3);
+  }
+
+  .row {
+    fill: url("#small-holes");
+  }
+
+  ol {
+    padding: 0 var(--space-2);
+    gap: var(--space-2);
   }
 }
 </style>

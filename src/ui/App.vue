@@ -42,7 +42,7 @@ import HelpDialog from "./HelpDialog.vue";
 import AppIcon from "./kit/AppIcon.vue";
 import AppLogo from "./kit/AppLogo.vue";
 import type { IconName } from "./kit/icons";
-import { AUTHOR_URL, SOURCE_URL } from "./links";
+import { AUTHOR_URL, isOnGitHub, SOURCE_URL } from "./links";
 import PhotoRoll from "./PhotoRoll.vue";
 import PhotoViewer from "./PhotoViewer.vue";
 import PresetPanel from "./PresetPanel.vue";
@@ -358,7 +358,7 @@ onBeforeUnmount(() => {
       <footer>
         <a :href="AUTHOR_URL" target="_blank" rel="noopener">Made by Risan</a>
         <a :href="SOURCE_URL" target="_blank" rel="noopener">
-          <AppIcon name="github" />Source code
+          <AppIcon v-if="isOnGitHub" name="github" />Source code
         </a>
       </footer>
     </aside>

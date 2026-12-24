@@ -187,10 +187,6 @@ function type(event: Event): void {
   --ring: 4px;
 }
 
-.range:focus-visible {
-  outline: 0;
-}
-
 @media (hover: hover) {
   .range:hover {
     --ring: 4px;

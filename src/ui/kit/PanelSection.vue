@@ -93,8 +93,14 @@ details[open]::details-content {
 .content {
   display: grid;
   min-height: 0;
+  grid-template-columns: minmax(0, 1fr);
   align-content: start;
   gap: var(--space-3);
+}
+
+/* Next to the photo on a small phone, not all choices fit in one row. */
+.content :deep(.segments) {
+  flex-wrap: wrap;
 }
 
 .content::before,

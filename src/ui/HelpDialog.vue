@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useTemplateRef } from "vue";
 import AppIcon from "./kit/AppIcon.vue";
-import { AUTHOR_URL, SOURCE_URL } from "./links";
+import { AUTHOR_URL, isOnGitHub, SOURCE_URL } from "./links";
 
 const dialog = useTemplateRef<HTMLDialogElement>("dialog");
 const KEYS: [keys: string, does: string][] = [
@@ -65,7 +65,7 @@ defineExpose({ open: () => dialog.value!.showModal() });
       software, and everybody can read and improve it.
     </p>
     <a class="button source" :href="SOURCE_URL" target="_blank" rel="noopener">
-      <AppIcon name="github" />Source code on GitHub
+      <AppIcon v-if="isOnGitHub" name="github" />Source code
     </a>
     <h3>Credits and licences</h3>
     <ul>

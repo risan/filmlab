@@ -201,3 +201,35 @@ test("the smallest crop can still be moved and enlarged with a finger", async ({
   expect(larger.width).toBeGreaterThan(small.width + 60);
   expect(larger.height).toBeGreaterThan(small.height + 40);
 });
+
+test("a long list stays above the keyboard of a phone", async ({ page }) => {
+  await openApp(page);
+  await page.getByRole("tab", { name: "Darkroom" }).tap();
+  await page.getByText("Scan or print", { exact: true }).tap();
+  const paper = page.getByRole("combobox", { name: "Scan or paper", exact: true });
+  await paper.scrollIntoViewIfNeeded();
+  await paper.tap();
+  const search = page.getByRole("combobox", { name: "Search scan or paper" });
+  await expect(search).toBeVisible();
+  // No keyboard until somebody wants to search.
+  await expect(search).not.toBeFocused();
+  await search.tap();
+  // Some browsers cover the lower part of the page, without telling the page itself.
+  await page.evaluate(() => {
+    const view = window.visualViewport!;
+    Object.defineProperty(view, "height", { value: 400 });
+    view.dispatchEvent(new Event("resize"));
+  });
+  await search.fill("2383");
+  const choice = page.getByRole("option", { name: "Kodak Vision 2383" });
+  await expect
+    .poll(async () => {
+      const box = (await choice.boundingBox())!;
+
+      return box.y + box.height;
+    })
+    .toBeLessThanOrEqual(400);
+  expect((await search.boundingBox())!.y).toBeGreaterThanOrEqual(0);
+  await choice.tap();
+  await expect(paper).toHaveText("Kodak Vision 2383");
+});
