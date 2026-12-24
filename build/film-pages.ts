@@ -49,20 +49,28 @@ export function filmPages(finish: (html: string) => string): Plugin {
       server.middlewares.use(async (request, response, next) => {
         const path = request.url?.split("?")[0] ?? "";
 
-        if (!path.startsWith("/films")) {
+        if (!path.startsWith("/films") && path !== "/sitemap.xml") {
           next();
 
           return;
         }
 
-        const { pages } = await build(`/${STYLES}?direct`);
-        const found = pages.find((page) => page.path === path);
+        try {
+          const { pages, sitemap } = await build(`/${STYLES}?direct`);
+          const found = pages.find((page) => page.path === path);
 
-        if (found) {
-          response.setHeader("Content-Type", "text/html");
-          response.end(finish(found.html));
-        } else {
-          next();
+          if (found) {
+            response.setHeader("Content-Type", "text/html");
+            response.end(finish(found.html));
+          } else if (path === "/sitemap.xml") {
+            response.setHeader("Content-Type", "application/xml");
+            response.end(sitemap);
+          } else {
+            next();
+          }
+        } catch (error) {
+          // Without this, a typing mistake in a page stops the whole server.
+          next(error);
         }
       });
     },

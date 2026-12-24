@@ -20,7 +20,11 @@ const { films } = JSON.parse(readFileSync("src/engine/data/manifest.json", "utf8
 const ids = wanted.length > 0 ? wanted : films.map((film) => film.id);
 mkdirSync(OUT, { recursive: true });
 
-const server = await createServer({ server: { host: "::1", port: 5298 }, logLevel: "error" });
+const server = await createServer({
+  // Another copy of this project could be on the next free port.
+  server: { host: "::1", port: 5298, strictPort: true },
+  logLevel: "error",
+});
 await server.listen();
 // Software rendering, so the pictures do not depend on the computer.
 const browser = await chromium.launch({

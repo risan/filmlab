@@ -35,6 +35,44 @@ it("has every picture that the pages show, and no other", () => {
   expect(readdirSync("public/pictures")).toHaveLength(used.size);
 });
 
+it("compares every film with the phone photos", () => {
+  for (const film of FILM_CARDS) {
+    const { html } = pages.find(({ path }) => path === filmPath(film))!;
+    const pairs = html.split('<div class="pair">').slice(1);
+    expect(
+      pairs.map((pair) =>
+        [...pair.matchAll(/src="\/pictures\/([^"]+)\.webp"/g)].map(([, name]) => name).slice(0, 2),
+      ),
+      film.id,
+    ).toEqual(SAMPLES.map(({ id }) => [`${film.id}-${id}`, `phone-${id}`]));
+  }
+});
+
+it("shows the real speed of every film", () => {
+  const speeds = new Map(
+    FILM_CARDS.map((film) => {
+      const { html } = pages.find(({ path }) => path === filmPath(film))!;
+
+      return [film.name, Number(/<dt>Speed<\/dt><dd>ISO (\d+)/.exec(html)![1])];
+    }),
+  );
+  const usual = [25, 50, 64, 100, 125, 160, 200, 250, 400, 500, 800, 1000, 1600];
+  expect([...speeds].filter(([, speed]) => !usual.includes(speed))).toEqual([]);
+  // The names with another number in them.
+  expect([...speeds].filter(([name]) => /vision3|double|fp4|hp5|delta/i.test(name))).toEqual(
+    expect.arrayContaining([
+      [expect.stringContaining("50D"), 50],
+      [expect.stringContaining("200T"), 200],
+      [expect.stringContaining("250D"), 250],
+      [expect.stringContaining("500T"), 500],
+      [expect.stringContaining("Double-X"), 250],
+      [expect.stringContaining("FP4"), 125],
+      [expect.stringContaining("HP5"), 400],
+      [expect.stringContaining("Delta"), 1000],
+    ]),
+  );
+});
+
 it("links to pages that exist, and opens the right film in the app", () => {
   const known = new Set(["/", "/film-data-license.txt", ...pages.map(({ path }) => path)]);
 

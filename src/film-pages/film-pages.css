@@ -70,9 +70,6 @@ figcaption,
 
 .try .button {
   padding: 0 var(--space-5);
-  background: var(--accent);
-  box-shadow: none;
-  color: var(--accent-ink);
   text-decoration: none;
 }
 

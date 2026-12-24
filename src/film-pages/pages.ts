@@ -38,10 +38,11 @@ const KINDS: Record<FilmCard["group"], { name: string; about: string }> = {
     about: "It is made for film cameras, and printed on another film for the projector.",
   },
 };
-/** The speed is part of nearly every name. These have none, or another number in it. */
+/** The speed is part of nearly every name, as its first number with more than one digit. Not of these. */
 const SPEEDS: Record<string, string> = {
   ilford_hp5_plus: "ISO 400",
   ilford_fp4_plus: "ISO 125",
+  ilford_delta_3200: "ISO 1000, made to be used at 3200",
   kodak_doublex: "ISO 250 in daylight, 200 in artificial light",
   kodak_portra_800_push1: "ISO 800, developed for 1600",
   kodak_portra_800_push2: "ISO 800, developed for 3200",
@@ -172,7 +173,7 @@ function filmPage(film: FilmCard, data: FilmData, styles: string): Page {
   const name = escape(film.fullName);
   const kind = KINDS[film.group];
   const isSlide = data.info.type === "positive";
-  const speed = SPEEDS[film.id] ?? `ISO ${/\d+/.exec(film.name)![0]}`;
+  const speed = SPEEDS[film.id] ?? `ISO ${/\d{2,}/.exec(film.name)![0]}`;
   const facts = [
     ["Maker", film.maker],
     ["Kind", kind.name],
@@ -214,7 +215,7 @@ function filmPage(film: FilmCard, data: FilmData, styles: string): Page {
     `      <h1>${name}</h1>
       <p class="about">${escape(film.about)}</p>
       <p class="try">
-        <a class="button" href="${escape(tryLink(film))}">Try it on your photos</a>
+        <a class="button primary" href="${escape(tryLink(film))}">Try it on your photos</a>
         <span>Free, in your browser. No photo is uploaded.</span>
       </p>
       ${pairs.join("\n      ")}
