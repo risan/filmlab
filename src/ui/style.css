@@ -40,6 +40,7 @@
   --panel: #f6f6f6;
   --raised: #ffffff;
   --hover: #e8e8e8;
+  --well: #e6e6e6;
   --line: #d2d2d2;
   --track: #8c8c8c;
   --ink: #1a1a1a;
@@ -53,11 +54,20 @@
   --brand-light: #ffb35c;
   --strip: #111111;
   --strip-hole: #3d3d3d;
+  --strip-edge: #000000;
   --on-photo: #ffffff;
   --photo-shade: rgb(0 0 0 / 0.65);
   --crop-line: rgb(255 255 255 / 0.4);
   --photo-shadow: 0 0 4px rgb(0 0 0 / 0.5);
   --backdrop: rgb(0 0 0 / 0.55);
+  --lift: 0 1px 2px rgb(0 0 0 / 0.15);
+  --float: 0 8px 24px rgb(0 0 0 / 0.25);
+
+  /* Around the knob of a slider. */
+  --halo: color-mix(in srgb, var(--ink) 35%, transparent);
+
+  /* How long small movements take. */
+  --quick: 0.18s ease-out;
 
   /* Behind sliders that change a colour, from left to right. */
   --track-warmth: #4a7fd6, #8f8f8f, #e8962e;
@@ -87,6 +97,7 @@
     --panel: #1f1f1f;
     --raised: #2b2b2b;
     --hover: #383838;
+    --well: #121212;
     --line: #3a3a3a;
     --track: #6e6e6e;
     --ink: #f0f0f0;
@@ -145,8 +156,7 @@ h3 {
 }
 
 button,
-input,
-select {
+input {
   font: inherit;
   color: inherit;
 }
@@ -231,7 +241,7 @@ a {
   gap: var(--space-half);
   padding: var(--space-half);
   border-radius: var(--radius);
-  background: var(--raised);
+  background: var(--well);
   box-shadow: inset 0 0 0 1px var(--line);
 }
 
@@ -249,8 +259,11 @@ a {
 }
 
 .segments button[aria-pressed="true"] {
-  background: var(--ink);
-  color: var(--panel);
+  background: var(--raised);
+  box-shadow:
+    inset 0 0 0 1px var(--line),
+    var(--lift);
+  color: var(--ink);
 }
 
 /* One of several choices that need more than one row. */
@@ -263,9 +276,9 @@ a {
 }
 
 .chip[aria-pressed="true"] {
-  background: var(--ink);
-  box-shadow: none;
-  color: var(--panel);
+  background: var(--raised);
+  box-shadow: inset 0 0 0 1px var(--ink);
+  color: var(--ink);
 }
 
 .field {
@@ -276,15 +289,6 @@ a {
   border-radius: var(--radius);
   background: var(--raised);
   font: var(--type-field);
-}
-
-select.field {
-  padding-right: var(--space-8);
-  background:
-    linear-gradient(45deg, #0000 50%, var(--muted) 0) right 17px center / 5px 5px no-repeat,
-    linear-gradient(-45deg, #0000 50%, var(--muted) 0) right 12px center / 5px 5px no-repeat,
-    var(--raised);
-  appearance: none;
 }
 
 .hint {

@@ -27,6 +27,7 @@ import {
   panelOpen,
   photos,
   redo,
+  rollOpen,
   setOwnLook,
   settings,
   showNext,
@@ -41,6 +42,7 @@ import HelpDialog from "./HelpDialog.vue";
 import AppIcon from "./kit/AppIcon.vue";
 import AppLogo from "./kit/AppLogo.vue";
 import type { IconName } from "./kit/icons";
+import { AUTHOR_URL, SOURCE_URL } from "./links";
 import PhotoRoll from "./PhotoRoll.vue";
 import PhotoViewer from "./PhotoViewer.vue";
 import PresetPanel from "./PresetPanel.vue";
@@ -134,6 +136,9 @@ const KEYS: Record<string, () => void> = {
   h: () => {
     panelOpen.value = !panelOpen.value;
   },
+  p: () => {
+    rollOpen.value = !rollOpen.value;
+  },
   c: () => openTab(TABS.find(({ id }) => id === "crop")!),
   z: () => viewer.value!.toggleZoom(),
   escape: () => {
@@ -159,10 +164,8 @@ function shortcut(event: KeyboardEvent): void {
   const target = event.target as HTMLElement;
   const key = event.key.toLowerCase();
   const command = event.ctrlKey || event.metaKey;
-  // Letters choose from a list, but have no meaning there together with Ctrl.
-  const choosing = target instanceof HTMLSelectElement && !command;
 
-  if (isTyping(target) || choosing || event.altKey || isBlocked()) {
+  if (isTyping(target) || event.altKey || isBlocked()) {
     return;
   }
 
@@ -286,7 +289,7 @@ onBeforeUnmount(() => {
         @done="openTab(TABS[1]!)"
       />
       <p v-if="onlySamples" class="sample">Sample photos. Yours will never leave your device.</p>
-      <PhotoRoll v-if="photos.length > 0" />
+      <PhotoRoll v-if="photos.length > 0 && rollOpen" />
     </main>
 
     <aside id="controls" aria-label="Controls">
@@ -352,6 +355,12 @@ onBeforeUnmount(() => {
           <AppIcon name="reset" />Reset all sliders
         </button>
       </div>
+      <footer>
+        <a :href="AUTHOR_URL" target="_blank" rel="noopener">Made by Risan</a>
+        <a :href="SOURCE_URL" target="_blank" rel="noopener">
+          <AppIcon name="github" />Source code
+        </a>
+      </footer>
     </aside>
 
     <div v-if="message" class="message">
@@ -478,6 +487,29 @@ aside {
   scrollbar-width: thin;
 }
 
+footer {
+  --icon: 16px;
+  display: flex;
+  flex: none;
+  justify-content: space-between;
+  padding: var(--space-2) var(--space-4);
+  border-top: 1px solid var(--line);
+  font: var(--type-caption);
+}
+
+footer a {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--muted);
+  text-decoration: none;
+}
+
+footer a:hover {
+  color: var(--ink);
+  text-decoration: underline;
+}
+
 .scope {
   margin-bottom: var(--space-4);
 }
@@ -567,7 +599,9 @@ aside {
     padding: var(--space-3) var(--space-4) calc(var(--space-4) + env(safe-area-inset-bottom));
   }
 
-  .panel-button {
+  /* Help has the same links. */
+  .panel-button,
+  footer {
     display: none;
   }
 

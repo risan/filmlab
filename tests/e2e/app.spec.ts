@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import { addExif, readExif } from "../../src/io/exif";
-import { addPhotos, colorAt, difference, fixture, openApp, openTab } from "./app-page";
+import { addPhotos, choose, colorAt, difference, fixture, openApp, openTab } from "./app-page";
 
 const slider = (page: Page, name: string) => page.getByRole("slider", { name, exact: true });
 
@@ -307,7 +307,7 @@ test("saves one photo in full size, with its location only when the user wants i
   }
 
   // The other file types never contain it, so there is nothing to choose.
-  await page.getByLabel("File type").selectOption("png");
+  await choose(page, "File type", "PNG");
   await expect(remove).toBeHidden();
 });
 
@@ -321,7 +321,7 @@ test("edits and saves HEIC, RAW and JPEG together", async ({ page }) => {
   await page.getByRole("button", { name: /^Photo 1/ }).click();
   await expect(page.getByRole("heading", { name: "Kodak Portra 400" })).toBeVisible();
   await page.getByRole("button", { name: "Save", exact: true }).click();
-  await page.getByLabel("Size").selectOption({ label: "1080 pixels on the long side" });
+  await choose(page, "Size", "1080 pixels");
   const { name, data } = await save(page, "Save 3 photos");
   expect(name).toBe("filmlab.zip");
   const content = data.toString("latin1");
@@ -426,7 +426,7 @@ test("the darkroom changes the picture and shows the film's curves", async ({ pa
   await expect
     .poll(async () => difference(await colorAt(page, 0.5, 0.75), before))
     .toBeGreaterThan(8);
-  await page.getByLabel("Scan or paper").selectOption({ label: "Kodak Vision 2383" });
+  await choose(page, "Scan or paper", "Kodak Vision 2383");
   await page.getByText("Film data", { exact: true }).click();
   const chart = page.getByRole("img", { name: /^Characteristic curves/ });
   await expect(chart).toBeVisible();
@@ -634,6 +634,118 @@ test("a crop belongs to one photo, on screen, in the roll and in the file", asyn
   expect(watch.problems).toEqual([]);
 });
 
+test("lists work with keys and search, and close before the window around them", async ({
+  page,
+}) => {
+  await openApp(page);
+  await openTab(page, "Darkroom");
+  const format = page.getByRole("combobox", { name: "Film format" });
+  await format.focus();
+  await page.keyboard.press("ArrowDown");
+  await expect(page.getByRole("option", { selected: true })).toContainText("35mm");
+  // Letters find a choice, and are no shortcuts while a list is open.
+  await page.keyboard.type("half");
+  await page.keyboard.press("Enter");
+  await expect(format).toHaveText("Half frame");
+  await expect(format).toBeFocused();
+  await expect(page.getByRole("listbox")).toBeHidden();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("End");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("listbox")).toBeHidden();
+  await expect(format).toHaveText("Half frame");
+
+  await page.getByText("Scan or print", { exact: true }).click();
+  const paper = page.getByRole("combobox", { name: "Scan or paper", exact: true });
+  await paper.click();
+  const search = page.getByRole("combobox", { name: "Search scan or paper" });
+  await expect(search).toBeFocused();
+  await search.fill("nothing like this");
+  await expect(page.getByText("Nothing found.")).toBeVisible();
+  await page.getByRole("button", { name: "Clear search" }).click();
+  await expect(page.getByRole("option")).toHaveCount(10);
+  // Also the words of a heading count.
+  await search.fill("cinema 2383");
+  await expect(page.getByRole("option")).toHaveCount(1);
+  await page.keyboard.press("Enter");
+  await expect(paper).toHaveText("Kodak Vision 2383");
+  await page.getByRole("button", { name: "Reset Scan or paper" }).click();
+  await expect(paper).toHaveText("Usual for this film");
+
+  await page.keyboard.press("Control+s");
+  await page.getByRole("combobox", { name: "Size" }).click();
+  await expect(page.getByRole("listbox", { name: "Size" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("listbox", { name: "Size" })).toBeHidden();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toBeHidden();
+});
+
+test("the film roll hides, and stays hidden", async ({ page }) => {
+  await openApp(page);
+  const roll = page.getByRole("navigation", { name: "Photos" });
+  const button = page.getByRole("button", { name: "Film roll" });
+  const height = async () => (await page.locator(".area").boundingBox())!.height;
+  await expect(roll).toBeVisible();
+  // Eight holes for each frame, as on real film.
+  const [first, second] = await roll
+    .locator("li")
+    .evaluateAll((all) => all.map((item) => item.getBoundingClientRect().left));
+  expect(second! - first!).toBe(8 * 15);
+  const before = await height();
+  await button.click();
+  await expect(roll).toBeHidden();
+  expect(await height()).toBeGreaterThan(before + 80);
+  await page.reload();
+  await expect(button).toBeEnabled();
+  await expect(roll).toBeHidden();
+  await page.keyboard.press("p");
+  await expect(roll).toBeVisible();
+});
+
+test("sections open softly, and at once for people who want less motion", async ({ page }) => {
+  await openApp(page);
+  await openTab(page, "Edit");
+  const heights = () =>
+    page.evaluate(async () => {
+      const section = [...document.querySelectorAll("details")].find((item) => !item.open)!;
+      const seen: number[] = [];
+      section.open = true;
+
+      for (const start = performance.now(); performance.now() - start < 400;) {
+        await new Promise(requestAnimationFrame);
+        seen.push(section.getBoundingClientRect().height);
+      }
+
+      const end = section.getBoundingClientRect().height;
+      section.open = false;
+
+      return { between: seen.filter((height) => height > 60 && height < end - 5).length, end };
+    });
+  const soft = await heights();
+  expect(soft.end).toBeGreaterThan(200);
+  expect(soft.between).toBeGreaterThan(1);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.waitForTimeout(300);
+  expect((await heights()).between).toBe(0);
+});
+
+test("says who made it and where the source code is", async ({ page }) => {
+  await openApp(page);
+  const controls = page.getByRole("complementary", { name: "Controls" });
+  await expect(controls.getByRole("link", { name: "Made by Risan" })).toHaveAttribute(
+    "href",
+    "https://risanb.com",
+  );
+  await expect(controls.getByRole("link", { name: "Source code" })).toHaveAttribute(
+    "href",
+    /^https:\/\/github\.com\//,
+  );
+  await page.getByRole("button", { name: "Help" }).click();
+  await expect(page.getByRole("link", { name: "Source code on GitHub" })).toBeVisible();
+});
+
 test("shapes wait for the photo that is opening", async ({ page }) => {
   await openApp(page);
   await addPhotos(page, "rotated.jpg", "photo.dng");
@@ -665,14 +777,14 @@ test("undo works right after a choice from a list, and resets reach hidden slide
 }) => {
   await openApp(page);
   await openTab(page, "Darkroom");
-  const format = page.getByLabel("Film format");
-  const start = await format.inputValue();
-  await format.selectOption({ index: 0 });
-  await expect(format).not.toHaveValue(start);
+  const format = page.getByRole("combobox", { name: "Film format" });
+  const start = (await format.textContent())!;
+  await choose(page, "Film format", "Super 16");
+  await expect(format).not.toHaveText(start);
   await page.keyboard.press("Control+z");
-  await expect(format).toHaveValue(start);
+  await expect(format).toHaveText(start);
   await page.keyboard.press("Control+Shift+z");
-  await expect(format).not.toHaveValue(start);
+  await expect(format).not.toHaveText(start);
 
   // Black and white film is printed on paper, and only paper can be preflashed.
   await openTab(page, "Film");
@@ -681,7 +793,7 @@ test("undo works right after a choice from a list, and resets reach hidden slide
   await openTab(page, "Darkroom");
   await page.getByText("Scan or print", { exact: true }).click();
   await setSlider(page, "Preflash", "30");
-  await page.getByLabel("Scan or paper").selectOption("Lab scan");
+  await choose(page, "Scan or paper", "Lab scan As photo labs");
   await expect(slider(page, "Preflash")).toBeHidden();
   await page.getByRole("button", { name: "Reset scan or print" }).click();
   await expect(slider(page, "Preflash")).toHaveValue("0");
@@ -963,7 +1075,7 @@ test("Stop saves nothing, also when the last photo is just finished", async ({ p
   await expect(page.getByRole("button", { name: "Save 3 photos" })).toBeEnabled();
   await page.getByRole("button", { name: "This photo", exact: true }).click();
   // Nothing else happens after the encoder of a PNG file, so the download would start at once.
-  await page.getByRole("combobox", { name: "File type" }).selectOption("png");
+  await choose(page, "File type", "PNG");
   await page.evaluate(() => {
     const convert = OffscreenCanvas.prototype.convertToBlob;
     OffscreenCanvas.prototype.convertToBlob = async function (options) {

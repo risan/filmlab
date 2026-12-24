@@ -159,13 +159,13 @@ export const DEFAULTS: Settings = {
 };
 
 /** Frame width in millimetres along the long edge of the photo. */
-export const FORMATS: Record<string, { name: string; width: number }> = {
-  half: { name: "Half frame (24 mm)", width: 24 },
-  "35mm": { name: "35mm (36 mm)", width: 36 },
-  "645": { name: "120, 6×4.5 (56 mm)", width: 56 },
-  "67": { name: "120, 6×7 (70 mm)", width: 70 },
-  "4x5": { name: "Sheet, 4×5 (120 mm)", width: 120 },
-  super16: { name: "Super 16 (12.5 mm)", width: 12.5 },
+export const FORMATS: Record<string, { width: number }> = {
+  half: { width: 24 },
+  "35mm": { width: 36 },
+  "645": { width: 56 },
+  "67": { width: 70 },
+  "4x5": { width: 120 },
+  super16: { width: 12.5 },
 };
 
 export interface Range {

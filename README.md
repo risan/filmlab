@@ -41,7 +41,7 @@ Build of the Worker:
 - Deploy command: `npx cf deploy ./dist`
 
 `npm run deploy` stops when `VITE_SOURCE_URL` is not set. The GPL requires a public link to the source code, and
-the About window shows that link. The build also writes `licenses.txt` with the licences of all parts.
+the page shows that link. The build also writes `licenses.txt` with the licences of all parts.
 
 ## Design
 

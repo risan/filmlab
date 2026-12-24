@@ -97,10 +97,8 @@ onBeforeUnmount(() => {
 <style scoped>
 canvas {
   display: block;
-  width: auto;
+  width: 100%;
   height: 100%;
-  /* Room for the name of a film below a narrow picture. */
-  min-width: 72px;
   border-radius: var(--space-half);
   object-fit: contain;
 }

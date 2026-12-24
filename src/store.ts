@@ -35,6 +35,7 @@ const FIRST_LOOK_KEY = "filmlab.look";
 const PRESETS_KEY = "filmlab.presets3";
 const OLD_PRESETS_KEY = "filmlab.presets";
 const PANEL_KEY = "filmlab.panel";
+const ROLL_KEY = "filmlab.roll";
 const HISTORY_LIMIT = 100;
 
 function readStorage(key: string): string | null {
@@ -93,6 +94,8 @@ export const message = ref("");
 export const messageAction = shallowRef<MessageAction>();
 /** Whether the panel with the controls is open. */
 export const panelOpen = ref(readStorage(PANEL_KEY) !== "closed");
+/** Whether the film roll with all photos is shown. */
+export const rollOpen = ref(readStorage(ROLL_KEY) !== "closed");
 /** True while a slider is being dragged. */
 export const dragging = ref(false);
 
@@ -247,6 +250,7 @@ export function setOwnLook(own: boolean): void {
 }
 
 watch(panelOpen, (open) => writeStorage(PANEL_KEY, open ? "open" : "closed"));
+watch(rollOpen, (open) => writeStorage(ROLL_KEY, open ? "open" : "closed"));
 watch(shared, () => writeStorage(LOOK_KEY, JSON.stringify(shared)));
 
 /** Another tab changed the presets. Writing an older list would throw its changes away. */

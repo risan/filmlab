@@ -52,6 +52,7 @@ onDeactivated(() => {
     v-for="group in groups"
     :key="group.title"
     :title="group.title"
+    :icon="group.icon"
     :about="group.about"
     :changed="changed(group)"
     :open="group.open"

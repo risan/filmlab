@@ -166,17 +166,44 @@ function type(event: Event): void {
   width: 16px;
   height: 16px;
   margin-top: -6px;
-  border: 2px solid var(--panel);
   border-radius: var(--radius-round);
   background: var(--ink);
+  box-shadow: 0 0 0 var(--ring, 0) var(--halo);
   appearance: none;
 }
 
 .range::-moz-range-thumb {
-  width: 12px;
-  height: 12px;
-  border: 2px solid var(--panel);
+  width: 16px;
+  height: 16px;
+  border: 0;
   border-radius: var(--radius-round);
   background: var(--ink);
+  box-shadow: 0 0 0 var(--ring, 0) var(--halo);
+}
+
+/* Shows that the knob can be taken. */
+.range:active,
+.range:focus-visible {
+  --ring: 4px;
+}
+
+.range:focus-visible {
+  outline: 0;
+}
+
+@media (hover: hover) {
+  .range:hover {
+    --ring: 4px;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .range::-webkit-slider-thumb {
+    transition: box-shadow var(--quick);
+  }
+
+  .range::-moz-range-thumb {
+    transition: box-shadow var(--quick);
+  }
 }
 </style>

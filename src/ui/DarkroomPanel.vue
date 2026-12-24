@@ -1,19 +1,18 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { DARKROOM, isChanged, keysOf, resetValues, shownControls } from "../controls";
-import { paperFor, papersFor, usualPaper } from "../engine/film-model";
-import { AUTO_PAPER, FORMATS } from "../engine/settings";
-import { filmInfo, LAB_SCAN } from "../engine/stocks";
+import { paperFor } from "../engine/film-model";
+import { AUTO_PAPER } from "../engine/settings";
+import { filmInfo } from "../engine/stocks";
+import { FORMAT_CHOICES, outputChoices } from "../films";
 import { change, settings } from "../store";
 import FilmData from "./FilmData.vue";
 import PanelSection from "./kit/PanelSection.vue";
+import SelectField from "./kit/SelectField.vue";
 import SliderRow from "./kit/SliderRow.vue";
 
 const film = computed(() => filmInfo(settings.value.film));
-const outputs = computed(() => [{ id: LAB_SCAN, name: "Lab scan" }, ...papersFor(film.value)]);
-const usualOutput = computed(
-  () => outputs.value.find((output) => output.id === usualPaper(film.value))!.name,
-);
+const outputs = computed(() => outputChoices(film.value));
 /** A paper that does not fit this film is not in use, so the list shows the usual one. */
 const chosenOutput = computed(() =>
   settings.value.paper === paperFor(film.value, settings.value) ? settings.value.paper : AUTO_PAPER,
@@ -35,16 +34,13 @@ const groups = computed(() =>
 <template>
   <h2>Darkroom</h2>
   <p class="intro">What happens inside the film and in the lab. Every step can be changed.</p>
-  <div class="choice format">
-    <label for="format">Film format</label>
-    <select
-      id="format"
-      class="field"
-      :value="settings.format"
-      @change="change({ format: ($event.target as HTMLSelectElement).value })"
-    >
-      <option v-for="(format, id) in FORMATS" :key="id" :value="id">{{ format.name }}</option>
-    </select>
+  <div class="format">
+    <SelectField
+      label="Film format"
+      :choices="FORMAT_CHOICES"
+      :model-value="settings.format"
+      @update:model-value="change({ format: $event })"
+    />
     <p class="hint">Larger film shows less grain and finer detail.</p>
   </div>
 
@@ -52,28 +48,24 @@ const groups = computed(() =>
     v-for="group in groups"
     :key="group.title"
     :title="group.title"
+    :icon="group.icon"
     :about="group.about"
     :changed="group.changed"
     @reset="change(resetValues(group.title))"
   >
-    <div v-if="group.tool === 'paper'" class="choice">
-      <label for="paper">Scan or paper</label>
-      <select
-        id="paper"
-        class="field"
-        :value="chosenOutput"
-        @change="change({ paper: ($event.target as HTMLSelectElement).value })"
-      >
-        <option :value="AUTO_PAPER">Usual ({{ usualOutput }})</option>
-        <option v-for="output in outputs" :key="output.id" :value="output.id">
-          {{ output.name }}
-        </option>
-      </select>
-    </div>
+    <SelectField
+      v-if="group.tool === 'paper'"
+      label="Scan or paper"
+      searchable
+      :choices="outputs"
+      :neutral="AUTO_PAPER"
+      :model-value="chosenOutput"
+      @update:model-value="change({ paper: $event })"
+    />
     <SliderRow v-for="control in group.controls" :key="control.key" :control="control" />
   </PanelSection>
 
-  <PanelSection title="Film data">
+  <PanelSection title="Film data" icon="data">
     <FilmData />
   </PanelSection>
 </template>
@@ -84,12 +76,9 @@ const groups = computed(() =>
   color: var(--muted);
 }
 
-.choice {
+.format {
   display: grid;
   gap: var(--space-1);
-}
-
-.format {
   margin: var(--space-4) 0;
 }
 </style>

@@ -76,3 +76,9 @@ export async function colorAt(page: Page, x: number, y: number): Promise<[number
 
 export const difference = (a: readonly number[], b: readonly number[]) =>
   Math.max(...a.map((value, k) => Math.abs(value - b[k]!)));
+
+/** Chooses from a list, such as "Film format". */
+export async function choose(page: Page, list: string, name: string): Promise<void> {
+  await page.getByRole("combobox", { name: list, exact: true }).click();
+  await page.getByRole("option", { name }).first().click();
+}

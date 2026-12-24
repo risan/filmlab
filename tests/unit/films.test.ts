@@ -1,10 +1,17 @@
-import { expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { DARKROOM, EDIT, FILM, shownControls } from "../../src/controls";
-import { paperFor, tablesKey, usedSettings } from "../../src/engine/film-model";
+import { paperFor, papersFor, tablesKey, usedSettings } from "../../src/engine/film-model";
 import { tileMargin } from "../../src/engine/gl/renderer";
-import { DEFAULTS, RANGES, type NumericKey } from "../../src/engine/settings";
-import { filmInfo, LAB_SCAN } from "../../src/engine/stocks";
-import { FILM_CARDS, FILM_GROUPS, filmsByMaker, filmsIn } from "../../src/films";
+import { AUTO_PAPER, DEFAULTS, FORMATS, RANGES, type NumericKey } from "../../src/engine/settings";
+import { filmInfo, FILMS, LAB_SCAN } from "../../src/engine/stocks";
+import {
+  FILM_CARDS,
+  FILM_GROUPS,
+  filmsByMaker,
+  filmsIn,
+  FORMAT_CHOICES,
+  outputChoices,
+} from "../../src/films";
 
 const CONTROLS = [...FILM, ...[...EDIT, ...DARKROOM].flatMap((group) => group.controls)];
 
@@ -102,4 +109,24 @@ it("shows only the sliders that do something for the film", () => {
     "grainColor",
     "halationWarmth",
   ]);
+});
+
+describe("lists of the darkroom", () => {
+  it("offer every format that the engine knows", () => {
+    expect(FORMAT_CHOICES.map(({ value }) => value).toSorted()).toEqual(
+      Object.keys(FORMATS).toSorted(),
+    );
+  });
+
+  it("offer every paper that fits, with neighbours of one group together", () => {
+    for (const film of FILMS.filter(({ type }) => type === "negative")) {
+      const choices = outputChoices(film);
+      expect(choices.map(({ value }) => value).toSorted()).toEqual(
+        [AUTO_PAPER, LAB_SCAN, ...papersFor(film).map(({ id }) => id)].toSorted(),
+      );
+      const groups = choices.map((choice) => ("group" in choice ? choice.group : ""));
+      const starts = groups.filter((group, i) => group !== groups[i - 1]);
+      expect(new Set(starts).size).toBe(starts.length);
+    }
+  });
 });

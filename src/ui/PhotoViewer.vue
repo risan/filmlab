@@ -14,7 +14,7 @@ import {
 import { Engine, type CompareMode, type Layout, type Look } from "../engine/engine";
 import { UnsupportedError } from "../engine/gl/context";
 import { filmCard } from "../films";
-import { active, dragging, notify, photos, settings } from "../store";
+import { active, dragging, notify, photos, rollOpen, settings } from "../store";
 import CropBox from "./CropBox.vue";
 import {
   engine,
@@ -595,6 +595,16 @@ defineExpose({ hold, toggleZoom });
           100%
         </button>
       </div>
+      <button
+        type="button"
+        class="icon-button"
+        aria-label="Film roll"
+        :aria-pressed="rollOpen"
+        :disabled="photos.length === 0"
+        @click="rollOpen = !rollOpen"
+      >
+        <AppIcon name="roll" />
+      </button>
     </div>
   </div>
 </template>

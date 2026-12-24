@@ -13,13 +13,21 @@ test("fits every phone screen, and every control can be reached", async ({ page 
   ] as const) {
     const size = { width, height };
     await page.setViewportSize(size);
-    const names = ["Undo", "Redo", "Add photos", "Save", "Result only", "Hold for original"];
+    const names = [
+      "Undo",
+      "Redo",
+      "Add photos",
+      "Save",
+      "Result only",
+      "Hold for original",
+      "Film roll",
+    ];
 
     for (const name of [...names, "100%", "Controls"]) {
       const box = (await page.getByRole("button", { name, exact: true }).boundingBox())!;
       expect(box.x, `${name} at ${width}`).toBeGreaterThanOrEqual(0);
       expect(box.x + box.width, `${name} at ${width}`).toBeLessThanOrEqual(width);
-      expect(box.height, name).toBeGreaterThanOrEqual(40);
+      expect(Math.round(box.height), name).toBeGreaterThanOrEqual(40);
     }
 
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(

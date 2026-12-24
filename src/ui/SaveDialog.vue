@@ -12,6 +12,8 @@ import {
 import { active, photos, settingsOf, type PhotoItem } from "../store";
 import { engine } from "./engine-host";
 import AppIcon from "./kit/AppIcon.vue";
+import SelectField, { type Choice } from "./kit/SelectField.vue";
+import SliderField from "./kit/SliderField.vue";
 import { advice } from "./problems";
 
 /** Finished photos that wait for the user to take them. */
@@ -20,10 +22,24 @@ interface Ready {
   downloads: NamedBlob[];
 }
 
+const FILE_TYPES: Choice<ExportOptions["format"]>[] = [
+  { value: "jpeg", name: "JPEG", detail: "Works everywhere" },
+  { value: "png", name: "PNG", detail: "No compression losses" },
+  { value: "tiff", name: "TIFF 16-bit", detail: "For further editing" },
+];
+const SIZES: Choice<number>[] = [
+  { value: 0, name: "Full size", detail: "Every pixel of the photo" },
+  { value: 4096, name: "4096 pixels", detail: "On the long side, for prints and large screens" },
+  { value: 2048, name: "2048 pixels", detail: "On the long side, for the web" },
+  { value: 1080, name: "1080 pixels", detail: "On the long side, for social media" },
+];
+const QUALITIES = { min: 60, max: 100, step: 1 };
+const USUAL_QUALITY = 92;
+
 const dialog = useTemplateRef<HTMLDialogElement>("dialog");
 const options = reactive<ExportOptions>({
   format: "jpeg",
-  quality: 92,
+  quality: USUAL_QUALITY,
   longSide: 0,
   // On from the start: many people do not know that a photo tells where it was taken.
   removePlace: true,
@@ -194,27 +210,17 @@ defineExpose({ open });
             All {{ photos.length }} photos
           </button>
         </div>
-        <label>
-          File type
-          <select v-model="options.format" class="field">
-            <option value="jpeg">JPEG, works everywhere</option>
-            <option value="png">PNG, no compression losses</option>
-            <option value="tiff">TIFF 16-bit, for further editing</option>
-          </select>
-        </label>
-        <label>
-          Size
-          <select v-model.number="options.longSide" class="field">
-            <option :value="0">Full size</option>
-            <option :value="4096">4096 pixels on the long side</option>
-            <option :value="2048">2048 pixels on the long side</option>
-            <option :value="1080">1080 pixels on the long side</option>
-          </select>
-        </label>
-        <label v-if="options.format === 'jpeg'">
-          <span class="row">JPEG quality <b>{{ options.quality }}</b></span>
-          <input v-model.number="options.quality" type="range" min="60" max="100" />
-        </label>
+        <SelectField v-model="options.format" label="File type" :choices="FILE_TYPES" />
+        <SelectField v-model="options.longSide" label="Size" :choices="SIZES" />
+        <SliderField
+          v-if="options.format === 'jpeg'"
+          label="JPEG quality"
+          :value="options.quality"
+          :range="QUALITIES"
+          :neutral="USUAL_QUALITY"
+          @drag="options.quality = $event"
+          @set="options.quality = $event"
+        />
         <label v-if="options.format === 'jpeg'" class="check">
           <input v-model="options.removePlace" type="checkbox" />
           Remove the GPS location where the photo was taken
@@ -292,12 +298,6 @@ fieldset {
 label {
   display: grid;
   gap: var(--space-1);
-}
-
-.row {
-  display: flex;
-  justify-content: space-between;
-  font-variant-numeric: tabular-nums;
 }
 
 input {
