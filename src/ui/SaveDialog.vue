@@ -12,6 +12,7 @@ import {
   type NamedBlob,
 } from "../io/export";
 import { active, photos, settingsOf, type PhotoItem } from "../store";
+import { countClick } from "../visits";
 import { engine } from "./engine-host";
 import FramePreview from "./FramePreview.vue";
 import AppIcon from "./kit/AppIcon.vue";
@@ -267,6 +268,7 @@ async function save(): Promise<void> {
 }
 
 function deliver(files: NamedBlob[], downloads: NamedBlob[], { format }: ExportOptions): void {
+  countClick("Save photo");
   const share =
     prefersShare && format !== "tiff" && files.length <= SHARE_LIMIT
       ? files.map(({ name, blob }) => new File([blob], name, { type: blob.type }))
