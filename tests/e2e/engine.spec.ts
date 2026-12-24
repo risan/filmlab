@@ -1317,3 +1317,23 @@ test("an engine that is destroyed leaves no worker behind", async ({ page }) => 
 
   await expect.poll(tables).toBe(before);
 });
+
+test("a smaller picture keeps its shape to the nearest pixel", async ({ page }) => {
+  const sizes = await page.evaluate(async () => {
+    const { harness } = window;
+    const file = await harness.paint(2400, 1600, []);
+    const found = [];
+
+    for (const longSide of [500, 799, 1080]) {
+      const { width, height } = await harness.develop(file, { strength: 0 }, { longSide });
+      found.push([width, height]);
+    }
+
+    return found;
+  });
+  expect(sizes).toEqual([
+    [500, 333],
+    [799, 533],
+    [1080, 720],
+  ]);
+});

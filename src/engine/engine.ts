@@ -852,10 +852,12 @@ export class Engine {
           frameHeight: Math.max(1, Math.round(frame.height * share)),
         };
       };
-      // What is around the picture is rounded by itself, so the first size that fits can be a little off.
-      let side = longSide + 2;
+      // What is around the picture is rounded by itself, so together they can be a little too large. A picture alone
+      // always fits at once.
+      const limit = Math.round(longSide);
+      let side = longSide;
 
-      while (side > 1 && longest(sizeFor(side).frameWidth, sizeFor(side).frameHeight) > longSide) {
+      while (side > 1 && longest(sizeFor(side).frameWidth, sizeFor(side).frameHeight) > limit) {
         side -= 0.5;
       }
 

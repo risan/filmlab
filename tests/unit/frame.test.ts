@@ -75,6 +75,12 @@ describe("borders", () => {
     }
   });
 
+  it("name the film and the photo that they are for", () => {
+    const calls = drawn({ ...choice, film: "Ilford HP5 Plus", number: 24 }, 3600, 2400);
+    const letters = calls.filter(([name]) => name === "fillText").map(([, text]) => text);
+    expect(letters).toEqual(["ILFORD HP5 PLUS", "24 ▸", "FILM LAB", "24A"]);
+  });
+
   it("have the bars of the wanted digits, in the lower right corner", () => {
     const date = (day: string) =>
       drawn({ ...choice, border: "none", date: day }, 3600, 2400).filter(
@@ -130,6 +136,7 @@ describe("the date", () => {
     const changed: [number, string] = [0x0132, "2026:05:06 10:00:00"];
     expect(dayTaken(info([changed, [0x9003, "2024:02:29 23:59:59"]]))).toBe("2024-02-29");
     expect(dayTaken(info([changed, [0x9003, "0000:00:00 00:00:00"]]))).toBe("2026-05-06");
+    expect(dayTaken(info([changed, [0x9003, "1970:01:01 00:00:00"]]))).toBe("1970-01-01");
     expect(dayTaken(info([[0x9003, "    :  :     :  :  "]]))).toBeUndefined();
     expect(dayTaken(info([[0x9003, "2026:13:01 00:00:00"]]))).toBeUndefined();
 

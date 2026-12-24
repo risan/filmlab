@@ -1,11 +1,16 @@
 <script setup lang="ts">
 import { onBeforeUnmount, toRaw, useTemplateRef, watch } from "vue";
+import { framing, WHOLE } from "../engine/crop";
 import { loadFrameFont } from "../frame";
 import type { Frame } from "../io/export";
 import { settingsOf, type PhotoItem } from "../store";
-import { drawSmall, restored } from "./engine-host";
+import { clearSmall, drawSmall, photoSize, restored } from "./engine-host";
 
-const { photo, frame } = defineProps<{ photo: PhotoItem; frame: Frame }>();
+const { photo, frame } = defineProps<{
+  /** The open photo. */
+  photo: PhotoItem;
+  frame: Frame;
+}>();
 const canvas = useTemplateRef<HTMLCanvasElement>("canvas");
 const developed = document.createElement("canvas");
 /** Long side of the photo. Larger than its small picture, so that letters and digits are sharp. */
@@ -13,7 +18,7 @@ const SIZE = 800;
 let turn = 0;
 
 watch(
-  [() => photo.id, () => photo.thumbnail, () => frame, restored],
+  [() => photo.id, () => photo.thumbnail, () => frame, photoSize, restored],
   async () => {
     const mine = ++turn;
     const isWanted = () => mine === turn;
@@ -31,12 +36,19 @@ watch(
       )) ||
       !isWanted()
     ) {
+      if (isWanted() && canvas.value) {
+        // Better nothing than a border or a date that will not be there.
+        clearSmall(canvas.value);
+      }
+
       return;
     }
 
-    const scale = SIZE / Math.max(developed.width, developed.height);
-    const width = Math.round(developed.width * scale);
-    const height = Math.round(developed.height * scale);
+    // A small part of the small picture has only a few pixels, too few to know its shape.
+    const shape = photoSize.value ? framing(photo.crop ?? WHOLE, photoSize.value) : developed;
+    const scale = SIZE / Math.max(shape.width, shape.height);
+    const width = Math.round(shape.width * scale);
+    const height = Math.round(shape.height * scale);
     const { x, y } = frame.margins(width, height);
     const target = canvas.value!;
     target.width = width + 2 * x;

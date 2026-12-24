@@ -148,7 +148,11 @@ export function dayTaken({ photo, image }: CameraInfo): string | undefined {
     const time = Date.parse(date);
 
     // Cameras without a clock write zeros. A day that does not exist, such as 31 April, becomes another one.
-    if (year && Number(year) > 0 && time && new Date(time).toISOString().startsWith(date)) {
+    if (
+      Number(year) > 0 &&
+      Number.isFinite(time) &&
+      new Date(time).toISOString().startsWith(date)
+    ) {
       return date;
     }
   }

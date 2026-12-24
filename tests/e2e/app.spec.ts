@@ -488,6 +488,14 @@ test("saves a photo with a border and its date", async ({ page }) => {
   const top: [number, number][] = [[width * 0.2, height * 0.2]];
   expect(await colors(page, stamped.data, top)).toEqual(await colors(page, without.data, top));
 
+  // It is the day from the file: choosing the same one gives the same picture, and another one does not.
+  await choose(page, "Date in the corner", "Another day");
+  await page.getByLabel("Day", { exact: true }).fill("2026-01-02");
+  expect((await save(page, "Save photo")).data.equals(stamped.data)).toBe(true);
+  await page.getByLabel("Day", { exact: true }).fill("2026-01-03");
+  expect((await save(page, "Save photo")).data.equals(stamped.data)).toBe(false);
+  await choose(page, "Date in the corner", "Day of the photo");
+
   // With a size, the border is part of it.
   await choose(page, "Border", "White");
   await choose(page, "Size", "1080 pixels");
@@ -523,14 +531,17 @@ test("saves a photo with a border and its date", async ({ page }) => {
 
     return orange(page, picture, [across * 0.6, down * 0.8, across * 0.35, down * 0.15]);
   };
-  const [dated, undated] = [await dates(first), await dates(last)];
-  expect(dated).toBeGreaterThan(undated + 50);
+  expect(await dates(first)).toBeGreaterThan(50);
+  await page.getByRole("button", { name: "This photo", exact: true }).click();
   await choose(page, "Date in the corner", "Another day");
   await expect(page.getByText("found no date in the file")).toBeHidden();
   await page.getByLabel("Day", { exact: true }).fill("1998-07-05");
-  await page.getByRole("button", { name: "This photo", exact: true }).click();
   const chosen = await save(page, "Save photo");
-  expect(await dates(chosen.data)).toBeGreaterThan(undated + 50);
+  await choose(page, "Date in the corner", "None");
+  const bare = await save(page, "Save photo");
+  expect(await dates(chosen.data)).toBeGreaterThan((await dates(bare.data)) + 50);
+  // The one in the ZIP was saved without any date. After it come the names of all files.
+  expect(last.subarray(0, bare.data.length).equals(bare.data)).toBe(true);
   await expect(page.getByText("Saved to your downloads.", { exact: true })).toBeVisible();
   expect(watch.problems).toEqual([]);
 });
