@@ -669,7 +669,9 @@ test("a link that comes while the kept photos are read is for the photo that was
 
 test("photos from another app leave a look for the open photo and warnings alone", async ({
   page,
+  browserName,
 }) => {
+  test.skip(browserName === "firefox", "Its private windows have no storage for shared photos");
   const share = () =>
     page.evaluate(
       async (base64) => {
