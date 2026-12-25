@@ -14,6 +14,7 @@ import {
 import { Engine, type CompareMode, type Layout, type Look } from "../engine/engine";
 import { UnsupportedError } from "../engine/gl/context";
 import { filmCard } from "../films";
+import { shownBorder, shownDate } from "../finish";
 import { openAgain } from "../opening";
 import { active, dragging, notify, photos, rollOpen, settings } from "../store";
 import CropBox from "./CropBox.vue";
@@ -27,6 +28,7 @@ import {
   setEngine,
   sharper,
 } from "./engine-host";
+import FrameLayer from "./FrameLayer.vue";
 import AppIcon from "./kit/AppIcon.vue";
 import type { IconName } from "./kit/icons";
 import { advice, isOutdated } from "./problems";
@@ -87,6 +89,14 @@ const filmPending = computed(() => !look.value.error && look.value.film !== sett
 /** Side by side, each half of the canvas holds one centred picture. */
 const besideLeft = computed(() =>
   layout.value ? (canvas.value!.width / 2 - layout.value.width) / 2 / density.value : 0,
+);
+
+const besideClip = computed(() => (layout.value?.beside ? "inset(0 0 0 50%)" : undefined));
+/** Like the look of the film, the date is not on the side of the original. */
+const dateClip = computed(() =>
+  compare.value === "slider" && layout.value
+    ? `inset(0 0 0 ${(layout.value.left + split.value * layout.value.width) / density.value}px)`
+    : besideClip.value,
 );
 
 onMounted(() => {
@@ -171,7 +181,9 @@ watch([settings, dragging], () => engine.value?.update(toRaw(settings.value), dr
   deep: true,
 });
 
-watch([compare, split, holding, zoom, center, () => cropping], () => {
+const margins = computed(() => (cropping ? undefined : shownBorder.value?.margins));
+
+watch([compare, split, holding, zoom, center, () => cropping, margins], () => {
   if (engine.value) {
     engine.value.stage = {
       compare: cropping ? "off" : compare.value,
@@ -181,6 +193,7 @@ watch([compare, split, holding, zoom, center, () => cropping], () => {
       centerX: center.x,
       centerY: center.y,
       whole: cropping,
+      margins: margins.value,
     };
     engine.value.invalidate();
   }
@@ -310,11 +323,12 @@ function pictureSize(): { width: number; height: number } {
 
 function fitScale(): number {
   const { width, height } = pictureSize();
+  const { x, y } = margins.value?.(width, height) ?? { x: 0, y: 0 };
   const { width: canvasWidth, height: canvasHeight } = canvas.value!;
 
   return Math.min(
-    (compare.value === "beside" ? canvasWidth / 2 : canvasWidth) / width,
-    canvasHeight / height,
+    (compare.value === "beside" ? canvasWidth / 2 : canvasWidth) / (width + 2 * x),
+    canvasHeight / (height + 2 * y),
   );
 }
 
@@ -496,6 +510,20 @@ defineExpose({ hold, toggleZoom });
         :aria-label="active ? `${active.file.name} on ${shownFilm}` : 'No photo'"
         role="img"
       ></canvas>
+      <template v-if="layout && !layout.whole && active && !failed">
+        <FrameLayer
+          v-if="shownBorder"
+          :frame="shownBorder"
+          v-bind="layout.result"
+          :style="{ clipPath: besideClip }"
+        />
+        <FrameLayer
+          v-if="shownDate && !holding"
+          :frame="shownDate"
+          v-bind="layout.result"
+          :style="{ clipPath: dateClip }"
+        />
+      </template>
 
       <div v-if="frame && active && !failed" class="frame" :style="frame">
         <CropBox v-if="cropping" :key="active.id" />
@@ -528,21 +556,30 @@ defineExpose({ hold, toggleZoom });
           >
             <span class="grip"><AppIcon name="handle" /></span>
           </div>
-          <div class="names">
+          <div class="names" :class="{ above: shownDate }">
             <span class="tag" :class="{ gone: split <= 0.2 }">Original</span>
             <span class="tag" :class="{ gone: split >= 0.8 }">{{ shownFilm }}</span>
           </div>
         </template>
-        <span v-if="holding" class="tag left">Original</span>
-        <span v-else-if="compare === 'off' && !cropping" class="tag left tip">
+        <span v-if="holding" class="tag left" :class="{ above: shownDate }">Original</span>
+        <span
+          v-else-if="compare === 'off' && !cropping"
+          class="tag left tip"
+          :class="{ above: shownDate }"
+        >
           Press the photo to see the original
         </span>
       </div>
       <template v-if="compare === 'beside' && layout && active && !failed && !holding && !cropping">
-        <span class="tag" :style="{ left: `${besideLeft + 10}px` }">Original</span>
-        <span class="tag" :style="{ left: `calc(50% + ${besideLeft + 10}px)` }">{{
-          shownFilm
-        }}</span>
+        <span class="tag" :class="{ above: shownDate }" :style="{ left: `${besideLeft + 10}px` }"
+          >Original</span
+        >
+        <span
+          class="tag"
+          :class="{ above: shownDate }"
+          :style="{ left: `calc(50% + ${besideLeft + 10}px)` }"
+          >{{ shownFilm }}</span
+        >
       </template>
 
       <p v-if="engineError || failed" class="notice" role="alert">{{ engineError || failed }}</p>
@@ -721,6 +758,12 @@ canvas {
 
 .names .tag {
   position: static;
+}
+
+/* The date is in the lower corner. */
+.above {
+  top: var(--space-3);
+  bottom: auto;
 }
 
 .gone {

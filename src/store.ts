@@ -58,7 +58,7 @@ const OPEN_KEY = "filmlab.open";
 const KEEPER_KEY = "filmlab.keeper";
 const HISTORY_LIMIT = 100;
 
-function readStorage(key: string): string | null {
+export function readStorage(key: string): string | null {
   try {
     return localStorage.getItem(key);
   } catch {
@@ -68,7 +68,7 @@ function readStorage(key: string): string | null {
 }
 
 /** Returns false when the browser refuses to store more. */
-function writeStorage(key: string, value: string): boolean {
+export function writeStorage(key: string, value: string): boolean {
   try {
     localStorage.setItem(key, value);
 

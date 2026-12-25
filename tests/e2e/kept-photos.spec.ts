@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test as base, type Page } from "@playwright/test";
-import { addPhotos, fixture, openApp, openTab, waitForPhoto } from "./app-page";
+import { addPhotos, choose, fixture, openApp, openFinish, openTab, waitForPhoto } from "./app-page";
 
 /** The windows of tests are private ones, where Safari does not store files. There, use a normal one. */
 const test = base.extend({
@@ -399,6 +399,9 @@ test("the tab that was opened last keeps the photos, and the other one says so",
   // The older one goes on, but can neither delete nor change what is stored.
   await page.locator(".film", { hasText: "Velvia 50" }).click();
   await button(page, "Remove rotated.jpg").click();
+  await openFinish(page);
+  await choose(page, "Border", "White");
+  expect(await page.evaluate(() => localStorage.getItem("filmlab.finish"))).toBeNull();
   await openTab(newer, "Crop");
   await button(newer, "Turn right").click();
   await expect.poll(async () => (await stored(page)).looks).toContainEqual([undefined, 1]);

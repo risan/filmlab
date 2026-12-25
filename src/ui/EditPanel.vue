@@ -9,9 +9,11 @@ import {
   type ControlGroup,
 } from "../controls";
 import { CURVE_KEYS } from "../engine/settings";
+import { finish } from "../finish";
 import { change, settings } from "../store";
 import CurveEditor from "./CurveEditor.vue";
 import { engine, histogram } from "./engine-host";
+import FinishFields from "./FinishFields.vue";
 import PanelSection from "./kit/PanelSection.vue";
 import SliderRow from "./kit/SliderRow.vue";
 import ToneHistogram from "./kit/ToneHistogram.vue";
@@ -63,6 +65,15 @@ onDeactivated(() => {
     <template v-else>
       <SliderRow v-for="control in group.controls" :key="control.key" :control="control" />
     </template>
+  </PanelSection>
+  <PanelSection
+    title="Border and date"
+    icon="border"
+    about="The same for all photos. Saved files get them too."
+    :changed="finish.border !== 'none' || finish.stamp !== 'none'"
+    @reset="Object.assign(finish, { border: 'none', stamp: 'none' })"
+  >
+    <FinishFields />
   </PanelSection>
 </template>
 

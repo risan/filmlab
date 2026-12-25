@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, reactive, ref, shallowRef, toRaw, useTemplateRef, watch } from "vue";
-import type { Settings } from "../engine/settings";
 import { filmCard } from "../films";
-import { dayOf, loadFrameFont, makeFrame, type Border } from "../frame";
+import { finish, frameOf, numberOf, shownDay } from "../finish";
+import { dayOf, loadFrameFont } from "../frame";
 import {
   Batch,
   download,
@@ -14,6 +14,7 @@ import {
 import { active, photos, settingsOf, type PhotoItem } from "../store";
 import { countClick } from "../visits";
 import { engine } from "./engine-host";
+import FinishFields from "./FinishFields.vue";
 import FramePreview from "./FramePreview.vue";
 import AppIcon from "./kit/AppIcon.vue";
 import SelectField, { type Choice } from "./kit/SelectField.vue";
@@ -37,17 +38,6 @@ const SIZES: Choice<number>[] = [
   { value: 2048, name: "2048 pixels", detail: "On the long side, for the web" },
   { value: 1080, name: "1080 pixels", detail: "On the long side, for social media" },
 ];
-const BORDERS: Choice<Border>[] = [
-  { value: "none", name: "None" },
-  { value: "white", name: "White", detail: "Like a photo print" },
-  { value: "film", name: "Edge of the film", detail: "With the name of the film" },
-];
-type Stamp = "none" | "taken" | "own";
-const STAMPS: Choice<Stamp>[] = [
-  { value: "none", name: "None" },
-  { value: "taken", name: "Day of the photo", detail: "As the camera wrote it into the file" },
-  { value: "own", name: "Another day", detail: "The same for all photos that you save" },
-];
 const QUALITIES = { min: 60, max: 100, step: 1 };
 const USUAL_QUALITY = 92;
 
@@ -58,14 +48,6 @@ const options = reactive<ExportOptions>({
   longSide: 0,
   // On from the start: many people do not know that a photo tells where it was taken.
   removePlace: true,
-});
-const now = new Date();
-/** What is added to the picture. */
-const finish = reactive({
-  border: "none" as Border,
-  stamp: "none" as Stamp,
-  /** Today, where this person is. */
-  ownDay: new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString().slice(0, 10),
 });
 const scope = ref<"one" | "all">("one");
 const progress = ref<{ done: number; total: number }>();
@@ -98,67 +80,13 @@ function forget(): void {
 // Finished photos belong to the choices they were made with.
 watch([options, finish, scope], forget);
 
-const numberOf = (photo: PhotoItem) => photos.value.indexOf(photo) + 1;
-const frameOf = (
-  number: number,
-  { film, format }: Settings,
-  { border }: { border: Border },
-  date?: string,
-) => {
-  const { fullName, group } = filmCard(film);
-
-  return makeFrame({
-    border,
-    date,
-    film: fullName,
-    mono: group === "Black and white",
-    format,
-    number,
-  });
-};
-
-/** The day that goes on the open photo. */
-const shownDay = ref<string>();
-/** The day of the photo is wanted, but its file has none. */
-const isUndated = ref(false);
 const isOpen = ref(false);
-
-watch(
-  [isOpen, () => active.value?.id, finish],
-  async (_, __, onCleanup) => {
-    let isCurrent = true;
-    onCleanup(() => {
-      isCurrent = false;
-    });
-    isUndated.value = false;
-
-    if (!isOpen.value || !active.value || finish.stamp !== "taken") {
-      shownDay.value = finish.stamp === "own" ? finish.ownDay : undefined;
-
-      return;
-    }
-
-    shownDay.value = undefined;
-
-    try {
-      const day = await dayOf(toRaw(active.value.file));
-
-      if (isCurrent) {
-        shownDay.value = day;
-        isUndated.value = !day;
-      }
-    } catch {
-      // The file cannot be read. Saving says so.
-    }
-  },
-  { flush: "sync" },
-);
 
 const shownFrame = computed(
   () =>
     isOpen.value &&
     active.value?.thumbnail &&
-    frameOf(numberOf(active.value), settingsOf(active.value), finish, shownDay.value),
+    frameOf(numberOf(active.value), settingsOf(active.value), finish.border, shownDay.value),
 );
 
 function open(): void {
@@ -234,7 +162,7 @@ async function save(): Promise<void> {
         settings,
         choice,
         () => !run.stopped,
-        frameOf(number, settings, added, added.stamp === "own" ? added.ownDay : day),
+        frameOf(number, settings, added.border, added.stamp === "own" ? added.ownDay : day),
       );
 
       if (!run.stopped) {
@@ -332,24 +260,7 @@ defineExpose({ open });
           </button>
         </div>
         <FramePreview v-if="shownFrame && active" :photo="active" :frame="shownFrame" />
-        <div class="pair">
-          <SelectField v-model="finish.border" label="Border" :choices="BORDERS" />
-          <SelectField v-model="finish.stamp" label="Date in the corner" :choices="STAMPS" />
-        </div>
-        <label v-if="finish.stamp === 'own'">
-          Day
-          <input
-            v-model="finish.ownDay"
-            class="field"
-            type="date"
-            required
-            min="1900-01-01"
-            max="2099-12-31"
-          />
-        </label>
-        <p v-if="isUndated" class="hint">
-          Film Lab found no date in the file of the open photo. You can choose another day.
-        </p>
+        <FinishFields />
         <div class="pair">
           <SelectField v-model="options.format" label="File type" :choices="FILE_TYPES" />
           <SelectField v-model="options.longSide" label="Size" :choices="SIZES" />

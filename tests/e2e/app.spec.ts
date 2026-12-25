@@ -12,6 +12,7 @@ import {
   fixture,
   linesOf,
   openApp,
+  openFinish,
   openTab,
   securityHeaders,
   waitForPhoto,
@@ -454,6 +455,153 @@ const orange = (page: Page, picture: Buffer, part: [number, number, number, numb
     },
     [picture.toString("base64"), part] as const,
   );
+
+test("a border and a date from the Edit panel are on the large picture and in the file", async ({
+  page,
+}) => {
+  await openApp(page);
+  await addPhotos(page, "rotated.jpg");
+  const panel = page.getByRole("tabpanel");
+  await openFinish(page);
+  const layers = page.locator(".area canvas[aria-hidden]");
+  const handle = page.locator(".frame .handle");
+  const height = async () => (await handle.boundingBox())!.height;
+  await expect(layers).toHaveCount(0);
+  const whole = await height();
+  await choose(page, "Border", "White");
+  await expect(layers).toHaveCount(1);
+  // The photo gets smaller, so the border is on the screen as well: 24 parts of 26.5.
+  await expect.poll(async () => (await height()) / whole).toBeCloseTo(24 / 26.5, 2);
+
+  // Its camera wrote 2 January 2026 into it. The original has no date, whatever is compared.
+  await choose(page, "Date in the corner", "Day of the photo");
+  await expect(layers).toHaveCount(2);
+  await handle.focus();
+
+  for (let i = 0; i < 10; i++) {
+    await page.keyboard.press("ArrowRight");
+  }
+
+  const box = (await handle.boundingBox())!;
+  const area = (await page.locator(".area").boundingBox())!;
+  const clip = await layers.last().evaluate((canvas) => getComputedStyle(canvas).clipPath);
+  expect(Number(/([\d.]+)px\)$/.exec(clip)![1])).toBeCloseTo(box.x + box.width / 2 - area.x, 0);
+  await page.getByRole("button", { name: "Hold for original" }).focus();
+  await page.keyboard.down("Space");
+  await expect(layers).toHaveCount(1);
+  await page.keyboard.up("Space");
+  await expect(layers).toHaveCount(2);
+
+  await choose(page, "Date in the corner", "Another day");
+  await panel.getByLabel("Day", { exact: true }).fill("1998-07-05");
+
+  // They are the same choices as in the Save window, and still there after a reload.
+  await page.reload();
+  await expect(layers).toHaveCount(2);
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Save" });
+  await expect(dialog.getByRole("combobox", { name: "Border" })).toContainText("White");
+  await expect(dialog.getByLabel("Day", { exact: true })).toHaveValue("1998-07-05");
+  await choose(page, "File type", "PNG");
+  const file = await save(page, "Save photo");
+  expect(await colors(page, file.data, [[2, 2]])).toEqual([[255, 255, 255]]);
+  await dialog.getByRole("button", { name: "Close" }).click();
+
+  await openTab(page, "Crop");
+  await expect(layers).toHaveCount(0);
+  await openFinish(page);
+  await page.getByRole("button", { name: "Reset border and date" }).click();
+  await expect(layers).toHaveCount(0);
+  await expect(handle).toBeVisible();
+});
+
+test("the border and the date fit the large picture in every view, and leave the original alone", async ({
+  page,
+}) => {
+  await openApp(page);
+  await addPhotos(page, "rotated.jpg");
+  const panel = page.getByRole("tabpanel");
+  await openFinish(page);
+  // The names are above the picture.
+  await page.addStyleTag({ content: ".area .tag { display: none }" });
+  const box = (await page.locator(".area").boundingBox())!;
+  const area = { x: box.x, y: box.y, width: Math.floor(box.width), height: Math.floor(box.height) };
+  const show = async (clip = area) => {
+    // Drawing, and then the layers above it.
+    await page.waitForTimeout(400);
+
+    return page.screenshot({ clip, scale: "css" });
+  };
+  const half = { ...area, width: Math.floor(area.width / 2) - 1 };
+  const right = { ...half, x: area.x + area.width - half.width };
+  /** The colours along a line through the middle, without repeating one. */
+  const line = async (clip: typeof area, isAcross: boolean) => {
+    const length = isAcross ? clip.width : clip.height;
+    const places = Array.from({ length }, (_, i): [number, number] =>
+      isAcross ? [i, Math.floor(clip.height / 2)] : [Math.floor(clip.width / 2), i],
+    );
+
+    return (await colors(page, await show(clip), places)).map(String);
+  };
+  /** From the outside: the page, the border, and then only the photo until the border comes back. */
+  const fits = async (clip: typeof area) => {
+    for (const isAcross of [true, false]) {
+      const found = await line(clip, isAcross);
+      const [first, last] = [found.indexOf("255,255,255"), found.lastIndexOf("255,255,255")];
+      // Outside of the picture is the page, also when that is a line only.
+      const background = "217,217,217";
+      expect(first).toBeGreaterThanOrEqual(0);
+      expect(last - first).toBeGreaterThan(100);
+      expect(found.slice(first, last + 1)).not.toContain(background);
+      // The same on both sides, so the border is around this photo.
+      expect(Math.abs(first - (found.length - 1 - last))).toBeLessThanOrEqual(2);
+    }
+  };
+  const view = (name: string) => page.getByRole("button", { name, exact: true });
+  const isDated = async (clip: typeof area) =>
+    (await orange(page, await show(clip), [0, 0, clip.width, clip.height])) > 10;
+
+  await view("Side by side").click();
+  await view("100%").click();
+  const original = await show(half);
+  await view("Fit").click();
+  await choose(page, "Border", "White");
+  await choose(page, "Date in the corner", "Another day");
+  await panel.getByLabel("Day", { exact: true }).fill("1998-07-05");
+  await fits(right);
+  expect(await isDated(right)).toBe(true);
+  expect(await isDated(half)).toBe(false);
+  await view("Hold for original").focus();
+  await page.keyboard.down("Space");
+  await fits(area);
+  expect(await isDated(area)).toBe(false);
+  await page.keyboard.up("Space");
+  await view("100%").click();
+  expect((await show(half)).equals(original)).toBe(true);
+
+  // In the lower right corner of the enlarged photo.
+  await view("Result only").click();
+  await view("100%").click();
+  expect(await isDated(area)).toBe(false);
+
+  for (let i = 0; i < 6; i++) {
+    await page.mouse.move(area.x + area.width - 20, area.y + area.height - 20);
+    await page.mouse.down();
+    await page.mouse.move(area.x + 20, area.y + 20, { steps: 3 });
+    await page.mouse.up();
+  }
+
+  expect(await isDated(area)).toBe(true);
+  await view("Fit").click();
+  await fits(area);
+
+  // After a crop, the border is around what is left.
+  await openTab(page, "Crop");
+  await page.getByRole("button", { name: /right/i }).first().click();
+  await openTab(page, "Edit");
+  await fits(area);
+  expect(await isDated(area)).toBe(true);
+});
 
 test("saves a photo with a border and its date", async ({ page }) => {
   const watch = await openApp(page);
