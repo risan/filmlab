@@ -666,3 +666,51 @@ test("a link that comes while the kept photos are read is for the photo that was
   await page.getByRole("button", { name: "Photo 1, rotated.jpg" }).click();
   await expect(page.getByRole("heading", { name: "Kodak Portra 400" })).toBeVisible();
 });
+
+test("photos from another app leave a look for the open photo and warnings alone", async ({
+  page,
+  browserName,
+}) => {
+  test.skip(browserName === "firefox", "Its private windows have no storage for shared photos");
+  const share = () =>
+    page.evaluate(
+      async (base64) => {
+        const photo = Uint8Array.from(atob(base64), (character) => character.charCodeAt(0));
+        const headers = { "content-type": "image/webp", "x-name": "left.webp", "x-modified": "1" };
+        const cache = await caches.open("filmlab-shared");
+        await cache.put("/share-photos/1/0000", new Response(photo, { headers }));
+      },
+      readFileSync(fixture("photo.webp"), "base64"),
+    );
+  await openApp(page);
+  await addPhotos(page, "rotated.jpg", "photo.webp");
+  await page.getByRole("button", { name: "Photo 2, photo.webp" }).click();
+  await page.getByRole("button", { name: "This photo only" }).click();
+  await expect.poll(async () => (await stored(page)).looks).toContainEqual([0, undefined]);
+  await share();
+  await page.evaluate(() => history.replaceState(null, "", "#look=3&film=kodak_gold_200"));
+  await page.reload();
+  await expect(frames(page)).toHaveCount(3);
+  await expect(page.getByText("This is a look on Kodak Gold 200.")).toBeVisible();
+  await page.getByRole("button", { name: "Photo 2, photo.webp" }).click();
+  await expect(page.getByRole("heading", { name: "Kodak Gold 200" })).toBeVisible();
+  await page.getByRole("button", { name: "Photo 3, left.webp" }).click();
+  await expect(page.getByRole("heading", { name: "Kodak Portra 400" })).toBeVisible();
+  await expect.poll(async () => (await stored(page)).photos).toBe(3);
+
+  await share();
+  await page.addInitScript(() => {
+    const { get } = IDBObjectStore.prototype;
+    let count = 0;
+    IDBObjectStore.prototype.get = function (key) {
+      if (count++ === 0) {
+        throw new DOMException("Broken", "UnknownError");
+      }
+
+      return get.call(this, key);
+    };
+  });
+  await page.reload();
+  await expect(frames(page)).toHaveCount(3);
+  await expect(page.getByText("Some of your photos could not be read")).toBeVisible();
+});

@@ -19,6 +19,9 @@ const PAGE = "/stored-page/";
 const COMPLETE = "/stored-files/";
 const NEEDS = "/stored-needs";
 const TIME = "x-stored-at";
+/** Where other apps on the phone send photos to, see manifest.webmanifest. The page takes them out of the second cache. */
+const SHARE = "/share-photos";
+const SHARED = "filmlab-shared";
 /** A connection that hardly works must not keep people from what is already here. In milliseconds. */
 const PATIENCE = 5000;
 /** One file that does not arrive must not hold up all others. */
@@ -348,12 +351,42 @@ async function install() {
   await storePage(list, html, response);
 }
 
+/** Puts photos from another app where the page finds them, see src/shared-photos.ts. */
+async function takeShared(request) {
+  try {
+    const sent = (await request.formData()).getAll("photos");
+    // A form without a chosen file sends an empty one.
+    const files = sent.filter((file) => file instanceof File && file.size > 0);
+    const isRight = files.length > 0 && files.length === sent.length;
+    const cache = await caches.open(SHARED);
+    const share = `${SHARE}/${Date.now()}-${crypto.randomUUID()}`;
+
+    for (const [i, file] of files.entries()) {
+      const headers = {
+        "content-type": file.type,
+        "x-name": encodeURIComponent(file.name),
+        "x-modified": file.lastModified,
+      };
+      await cache.put(`${share}/${String(i).padStart(4, "0")}`, new Response(file, { headers }));
+    }
+
+    return Response.redirect(`/?shared=${isRight ? "yes" : "failed"}`, 303);
+  } catch {
+    return Response.redirect("/?shared=failed", 303);
+  }
+}
+
 /** One after the other, because they share their files. */
 let versions = Promise.resolve();
 /** Also in order, so the last list stays. */
 let notes = Promise.resolve();
 
-self.addEventListener("install", (event) => event.waitUntil(install()));
+self.addEventListener("install", (event) => {
+  // An older worker does not know SHARE, and would let the photos go to the server. All versions of the site can work
+  // with this one.
+  self.skipWaiting();
+  event.waitUntil(install());
+});
 // The first visit already stores what is used from now on.
 self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
 self.addEventListener("message", (event) => {
@@ -374,6 +407,12 @@ self.addEventListener("message", (event) => {
 self.addEventListener("fetch", (event) => {
   const { request } = event;
   const path = pathOf(request);
+
+  if (request.method === "POST" && request.url === self.location.origin + SHARE) {
+    event.respondWith(takeShared(request));
+
+    return;
+  }
 
   if (request.method !== "GET" || new URL(request.url).origin !== self.location.origin) {
     return;
