@@ -7,6 +7,7 @@ import {
   fixture,
   linesOf,
   openApp,
+  openFinish,
   openTab,
 } from "./app-page";
 
@@ -393,8 +394,8 @@ test("borders and dates fit into the save window of a phone", async ({ page }) =
   await openApp(page);
   await page.getByRole("button", { name: "Save", exact: true }).tap();
   const dialog = page.getByRole("dialog", { name: "Save" });
-  await choose(page, "Border", "Edge of the film");
-  await choose(page, "Date in the corner", "Another day");
+  await choose(page, "Border", "Polaroid");
+  await choose(page, "Date", "Another day");
 
   for (const width of [412, 320]) {
     await page.setViewportSize({ width, height: 640 });
@@ -402,6 +403,44 @@ test("borders and dates fit into the save window of a phone", async ({ page }) =
     await dialog.getByRole("button", { name: "Save photo" }).scrollIntoViewIfNeeded();
     await expect(dialog.getByRole("button", { name: "Save photo" })).toBeInViewport({ ratio: 1 });
     await expect(dialog.getByRole("img", { name: "How it will look" })).toHaveCount(1);
+  }
+});
+
+test("all of the calendar can be reached on small phones and with large text", async ({ page }) => {
+  await openApp(page);
+  await openFinish(page);
+  await choose(page, "Date", "Another day");
+  const day = page.getByRole("button", { name: /^Day \d/ });
+
+  for (const [width, height, text] of [
+    [320, 568, 16],
+    [320, 568, 24],
+    [320, 640, 32],
+    [568, 320, 16],
+    [568, 320, 24],
+  ] as const) {
+    const where = `${width} x ${height}, text ${text}`;
+    await page.setViewportSize({ width, height });
+    await page.evaluate((size) => {
+      document.documentElement.style.fontSize = `${size}px`;
+    }, text);
+    await day.scrollIntoViewIfNeeded();
+    await page.waitForTimeout(300);
+    await day.click();
+    const popup = page.getByRole("dialog", { name: "Day" });
+    await expect(popup, where).toBeInViewport({ ratio: 0.99 });
+    const calendar = popup.locator("calendar-date");
+    const cut = () => calendar.evaluate((box) => box.scrollWidth - box.clientWidth);
+    expect(await cut(), where).toBe(0);
+
+    for (const name of [/^Next/, /^Previous/, /^28 /]) {
+      const button = popup.getByRole("button", { name });
+      await button.scrollIntoViewIfNeeded();
+      await expect(button, where).toBeInViewport({ ratio: 0.99 });
+    }
+
+    await page.keyboard.press("Escape");
+    await expect(popup).toBeHidden();
   }
 });
 

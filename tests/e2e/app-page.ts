@@ -157,6 +157,17 @@ export async function linesOf(page: Page, films: number): Promise<number[]> {
   );
 }
 
+/** Chooses a day such as 1998-07-05 in the calendar. */
+export async function chooseDay(page: Page, day: string): Promise<void> {
+  const [year, month, number] = day.split("-").map(Number) as [number, number, number];
+  await page.getByRole("button", { name: /^Day \d/ }).click();
+  const calendar = page.getByRole("dialog", { name: "Day" });
+  await calendar.getByRole("combobox", { name: "Year" }).selectOption(String(year));
+  await calendar.getByRole("combobox", { name: "Month" }).selectOption(String(month));
+  await calendar.getByRole("button", { name: new RegExp(`^${number} `) }).click();
+  await calendar.waitFor({ state: "hidden" });
+}
+
 /** The last section of the Edit panel. */
 export async function openFinish(page: Page): Promise<void> {
   await openTab(page, "Edit");

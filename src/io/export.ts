@@ -1,4 +1,4 @@
-import type { Engine, Photo } from "../engine/engine";
+import type { Engine, Margins, Photo } from "../engine/engine";
 import type { Settings } from "../engine/settings";
 import { addExif, readExif } from "./exif";
 import { TiffWriter } from "./tiff";
@@ -18,8 +18,8 @@ export interface ExportOptions {
 
 /** Something around a picture, or on top of it. */
 export interface Frame {
-  /** The space on each side of a picture with this size, in whole pixels. */
-  margins: (width: number, height: number) => { x: number; y: number };
+  /** The space around a picture with this size, in whole pixels. */
+  margins: (width: number, height: number) => Margins;
   /** Draws over the finished picture, which starts where the margins end. The size is that of the picture alone. */
   draw: (
     context: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
@@ -42,19 +42,20 @@ export async function exportPhoto(
 ): Promise<Blob> {
   const longSide = options.longSide || Infinity;
   const margins = (width: number, height: number) =>
-    frame?.margins(width, height) ?? { x: 0, y: 0 };
+    frame?.margins(width, height) ?? { x: 0, top: 0, bottom: 0 };
   /** With the frame, because that is the picture that people get. */
   const longest = (width: number, height: number) => {
-    const { x, y } = margins(width, height);
+    const { x, top, bottom } = margins(width, height);
 
-    return Math.max(width + 2 * x, height + 2 * y);
+    return Math.max(width + 2 * x, height + top + bottom);
   };
   const picture = { width: 0, height: 0, x: 0, y: 0 };
   const size = { width: 0, height: 0 };
   const measure = (width: number, height: number) => {
-    Object.assign(picture, { width, height, ...margins(width, height) });
-    size.width = width + 2 * picture.x;
-    size.height = height + 2 * picture.y;
+    const { x, top, bottom } = margins(width, height);
+    Object.assign(picture, { width, height, x, y: top });
+    size.width = width + 2 * x;
+    size.height = height + top + bottom;
   };
 
   const drawFrame = (target: OffscreenCanvasRenderingContext2D) =>

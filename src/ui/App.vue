@@ -470,14 +470,24 @@ h1 {
 }
 
 main {
-  display: grid;
+  display: flex;
   grid-area: main;
   min-width: 0;
   min-height: 0;
+  flex-direction: column;
   /* On a low screen with large text, what is under the toolbar can be scrolled to. The toolbar always stays. */
   overflow: hidden auto;
-  grid-template-rows: minmax(min-content, 1fr);
-  grid-auto-rows: auto;
+  /* Seen on an iPhone: the height from before the panel opened. So the content has no say in it. */
+  contain: size;
+}
+
+main > * {
+  flex: none;
+}
+
+/* At least as high as the toolbar. */
+main > :first-child {
+  flex: 1 0 auto;
 }
 
 .sample,

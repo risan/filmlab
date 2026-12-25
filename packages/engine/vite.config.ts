@@ -64,7 +64,12 @@ export default defineConfig({
     bundledStocks(),
     plainWorkers(),
     onlyListedPackages(),
-    licenses("https://github.com/risan/filmlab", ["Vue", "Ooops! error reports", "Archivo font"]),
+    licenses("https://github.com/risan/filmlab", [
+      "Vue",
+      "Ooops! error reports",
+      "Archivo font",
+      "Cally calendar, with Atomico inside",
+    ]),
   ],
   worker: { format: "es", plugins: () => [bundledStocks(), onlyListedPackages()] },
   build: {

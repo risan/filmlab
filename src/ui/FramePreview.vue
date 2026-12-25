@@ -49,13 +49,13 @@ watch(
     const scale = SIZE / Math.max(shape.width, shape.height);
     const width = Math.round(shape.width * scale);
     const height = Math.round(shape.height * scale);
-    const { x, y } = frame.margins(width, height);
+    const { x, top, bottom } = frame.margins(width, height);
     const target = canvas.value!;
     target.width = width + 2 * x;
-    target.height = height + 2 * y;
+    target.height = height + top + bottom;
     const context = target.getContext("2d")!;
     context.imageSmoothingQuality = "high";
-    context.drawImage(developed, x, y, width, height);
+    context.drawImage(developed, x, top, width, height);
     frame.draw(context, width, height);
   },
   { immediate: true, flush: "post" },

@@ -18,7 +18,7 @@ numbers that the film makers publish. No photo ever leaves the device.
 - Simple sliders, a darkroom with every step of the process, and presets that can be shared as files or as a link
 - Works without internet after the first visit, and can be installed as an app
 - Takes photos from the share menu of Android, once it is installed
-- Adds a white border, the edge of the film with its name, or a date in the corner, as old cameras did
+- Adds a border like that of a photo print or a Polaroid, and a date, as old cameras and labs did
 - Saves JPEG (keeps date and camera, and the GPS location only if you want), PNG and 16-bit TIFF
 
 ## Run it
