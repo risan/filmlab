@@ -1312,7 +1312,7 @@ test("clarity sees the whole photo, so tiles and sizes match", async ({ page }) 
       const flat = { ...harness.FLAT, strength: 0, clarity };
       const { width } = await harness.develop(file, flat, { longSide });
 
-      return Array.from({ length: 48 }, (_, i) => {
+      return Array.from({ length: 1200 }, (_, i) => {
         const x = Math.round(((i + 0.5) / 48) * width) - 1;
 
         return harness.measure({ x, y: 10, width: 2, height: 4 }).mean[0];
@@ -1731,10 +1731,14 @@ test("a close-up gets the full size whenever it has more pixels, and gives it ba
     });
     const narrow = { width: 300, height: 45 };
     const closer = { ...place, zoom: 2300 / 300 };
+    const before = engine.photoSize;
     await engine.drawOpen(target, DEFAULTS, narrow, () => true, closer);
     await isDeveloped;
+    await harness.lookAtScreen();
     await engine.drawOpen(target, DEFAULTS, narrow, () => true, closer);
     const half = viewer.open.detail !== undefined;
+    // Another object would make the page draw all compared films again.
+    const isSameSize = before !== undefined && engine.photoSize === before;
 
     // The window closes while the photo is still being decoded.
     await show("late", 2700, 1800);
@@ -1777,50 +1781,109 @@ test("a close-up gets the full size whenever it has more pixels, and gives it ba
     const late = { begun: begun > 0, open: begun - closed, full: viewer.full !== undefined };
     engine.setComparing(true);
 
-    // As after a RAW photo was decoded for the comparison, of which the viewer would need too much at once.
-    const file = await show("raw", 6000, 4000);
-    [canvas.width, canvas.height] = [1800, 1200];
-    engine.stage = { ...engine.stage, zoom: 0.48 };
-    const bitmap = await createImageBitmap(file);
-    viewer.open.decoded.look = { ...viewer.open.decoded.look, linear: true };
-    viewer.full = { id: "raw", pixels: { kind: "bitmap", bitmap, width: 6000, height: 4000 } };
-    await engine.drawOpen(target, DEFAULTS, size, () => true, { ...place, zoom: 20 });
-    await harness.lookAtScreen();
-    const during = viewer.full !== undefined && viewer.open.detail !== undefined;
-    // With the usual extra around it, this would be too much. The part from before is too small.
-    const first = viewer.open.detail;
-    const wide = { width: 1800, height: 1200 };
-    await engine.drawOpen(target, DEFAULTS, wide, () => true, { ...place, zoom: 1.8 });
-    const isRenewed = viewer.open.detail !== undefined && viewer.open.detail !== first;
-    // The size is the same object, so nothing is drawn again because of it.
-    const isSameSize = engine.photoSize === engine.photoSize;
-    // This part covers what the viewer needs, but it would be drawn too small there.
-    const large = { width: 2400, height: 1600 };
-    await engine.drawOpen(target, DEFAULTS, large, () => true, { ...place, zoom: 2 });
-    [canvas.width, canvas.height] = [2550, 1500];
-    engine.stage = { ...engine.stage, zoom: 0.625 };
-    engine.setComparing(false);
-    await harness.lookAtScreen();
-
-    return {
-      little,
-      half,
-      late,
-      during,
-      isRenewed,
-      isSameSize,
-      after: [viewer.full, viewer.open.detail].filter(Boolean).length,
-    };
+    return { little, half, isSameSize, late };
   });
   expect(result).toEqual({
     little: true,
     half: true,
-    late: { begun: true, open: 0, full: false },
-    during: true,
-    isRenewed: true,
     isSameSize: true,
-    after: 0,
+    late: { begun: true, open: 0, full: false },
   });
+});
+
+test("the comparison leaves nothing of a RAW photo that the viewer cannot draw", async ({
+  page,
+}) => {
+  const result = await page.evaluate(async () => {
+    const { harness } = window;
+    const { engine, canvas } = harness;
+    const { DEFAULTS } = await import("/src/engine/settings.ts" as string);
+    const viewer = engine as unknown as {
+      full?: { id: string; pixels?: object };
+      open: {
+        detail?: { part: { left: number; width: number }; smaller: boolean };
+        decoded: { look: { linear: boolean } };
+      };
+    };
+    const settings = { ...DEFAULTS, strength: 0, grain: 0 };
+    engine.update(settings, false);
+    engine.stage = { ...engine.stage, compare: "off", zoom: 0 };
+    // Stripes that the overview cannot show.
+    const stripes = Array.from({ length: 1200 }, (_, i) => {
+      return { x: i * 5, y: 0, width: 2, height: 4000, color: "rgb(200 200 200)" };
+    });
+    const file = await harness.paint(6000, 4000, stripes);
+    const target = document.createElement("canvas");
+    const compare = async (width: number, height: number, zoom: number) => {
+      await engine.drawOpen(target, settings, { width, height }, () => true, {
+        zoom,
+        x: 0.5,
+        y: 0.5,
+      });
+      const context = target.getContext("2d")!;
+      const { data } = context.getImageData(target.width / 2, target.height / 2, 60, 1);
+      const line = Array.from({ length: 60 }, (_, i) => data[i * 4]!);
+
+      return line.slice(1).reduce((sum, value, i) => sum + Math.abs(value - line[i]!), 0) / 59;
+    };
+    /** As after a RAW photo was decoded for the comparison. */
+    const open = async (id: string) => {
+      engine.setComparing(true);
+      engine.stage = { ...engine.stage, zoom: 0 };
+      [canvas.width, canvas.height] = [300, 200];
+      await engine.show({ id, file, seed: 1 });
+      await harness.lookAtScreen();
+      viewer.open.decoded.look = { ...viewer.open.decoded.look, linear: true };
+      const bitmap = await createImageBitmap(file);
+      const pixels = { kind: "bitmap", bitmap, width: 6000, height: 4000 };
+
+      return { id, pixels };
+    };
+    const kept = () => [viewer.full?.pixels, viewer.open.detail].filter(Boolean).length;
+
+    const wide = await open("wide");
+    viewer.full = { id: "wide" };
+    const soft = await compare(1800, 1200, 1.8);
+    viewer.full = wide;
+    await compare(300, 200, 20);
+    // With the usual extra around it, this is too much at once. The part from before is too small.
+    const sharp = await compare(1800, 1200, 1.8);
+
+    // This part covers what the viewer needs, but would get jagged there.
+    viewer.full = await open("jagged");
+    await compare(2400, 1600, 2);
+    const { part, smaller } = viewer.open.detail!;
+    const jagged = { smaller, covers: part.left <= 0.16 && part.left + part.width >= 0.84 };
+    [canvas.width, canvas.height] = [2550, 1500];
+    engine.stage = { ...engine.stage, zoom: 0.625 };
+    const during = kept();
+    engine.setComparing(false);
+    await harness.lookAtScreen();
+    const after = kept();
+
+    // The viewer looks at another place, and there is no memory for it.
+    viewer.full = await open("full");
+    await compare(1500, 1000, 2);
+    [canvas.width, canvas.height] = [600, 400];
+    engine.stage = { ...engine.stage, zoom: 1, centerX: 1, centerY: 0.5 };
+    const isLoaded = kept();
+    const memory = harness.watchMemory();
+    memory.broken = 0;
+    engine.setComparing(false);
+    await harness.lookAtScreen();
+
+    return { soft, sharp, jagged, during, after, isLoaded, failed: kept(), asked: memory.requests };
+  });
+  // Safari makes photos smaller in a sharper way than the others.
+  expect(result.sharp).toBeGreaterThan(result.soft * 1.4);
+  expect(result).toMatchObject({
+    jagged: { smaller: false, covers: true },
+    during: 2,
+    after: 0,
+    isLoaded: 2,
+    failed: 0,
+  });
+  expect(result.asked).toBeGreaterThan(0);
 });
 
 test("a comparison never shows another photo or crop than the one it was asked for", async ({

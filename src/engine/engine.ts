@@ -76,6 +76,16 @@ export interface Place {
   y: number;
 }
 
+/** A part of the photo in full size, on the graphics card. */
+interface Detail {
+  part: PhotoTexture;
+  key: string;
+  /** Size of the texture compared with the same part of the photo. */
+  scale: number;
+  /** Whether it has smaller versions. Only with them can it be drawn much smaller. */
+  smaller: boolean;
+}
+
 interface OpenPhoto {
   photo: Photo;
   decoded: Omit<DecodedPhoto, "overview">;
@@ -84,11 +94,7 @@ interface OpenPhoto {
   overviewSize: number;
   /** Of the whole photo. Another object means that a photo was opened. */
   size: { width: number; height: number };
-  /**
-   * `scale` is the size of the texture compared with the same part of the photo. Only with `smaller` can it be drawn
-   * much smaller than that.
-   */
-  detail?: { part: PhotoTexture; key: string; scale: number; smaller: boolean };
+  detail?: Detail;
 }
 
 /** The photo in full size, for looking at details. It has no pixels while it is being decoded. */
@@ -496,30 +502,24 @@ export class Engine {
       return;
     }
 
-    const visible = photoArea(frame, shareOf(view));
     const needsDetail = this.needsDetail(open, view, frame);
 
     if (needsDetail) {
       this.loadDetail(open, view, frame);
     }
 
-    // The full size of a RAW photo can be here for a comparison, while the viewer has no use for it.
-    const isUseful =
-      needsDetail && (this.hasDetail(open, view, frame) || this.detailArea(open, view, frame));
+    const usesDetail = needsDetail && canDraw(open.detail, view, frame);
 
-    if (!isUseful && !this.comparing) {
-      this.renderer.releasePhoto(open.detail?.part);
-      open.detail = undefined;
-      this.dropFull();
+    // What was loaded for a comparison can be of no use for the viewer.
+    if (!usesDetail && !this.comparing) {
+      this.dropDetail(open);
+
+      if (!needsDetail || !this.detailArea(open, view, frame)) {
+        this.dropFull();
+      }
     }
 
-    const photo =
-      needsDetail &&
-      open.detail &&
-      covers(open.detail.part, visible) &&
-      !isCoarse(open.detail, frame, view)
-        ? open.detail.part
-        : open.overview;
+    const photo = usesDetail ? open.detail!.part : open.overview;
     const shot = this.shot(
       open,
       photo,
@@ -687,11 +687,14 @@ export class Engine {
   /** Whether the part of the photo on the graphics card is as good for this view as a new one. */
   private hasDetail({ detail }: OpenPhoto, view: View, frame: Framing): boolean {
     return (
-      detail !== undefined &&
-      covers(detail.part, photoArea(frame, shareOf(view))) &&
-      detail.scale > Math.min(1, view.frameWidth / frame.width) * 0.99 &&
-      !isCoarse(detail, frame, view)
+      canDraw(detail, view, frame) &&
+      detail.scale > Math.min(1, view.frameWidth / frame.width) * 0.99
     );
+  }
+
+  private dropDetail(open: OpenPhoto): void {
+    this.renderer.releasePhoto(open.detail?.part);
+    open.detail = undefined;
   }
 
   /**
@@ -765,12 +768,14 @@ export class Engine {
       return;
     }
 
+    // First, so there is never memory for two of them, and none is left when the next one fails.
+    this.dropDetail(open);
+
     try {
       const smaller = isMuchSmaller((frame.width / view.frameWidth) * scale);
       const part = this.renderer.uploadPhoto((context) =>
         photoPart(context, pixels, area, smaller, scale),
       );
-      this.renderer.releasePhoto(open.detail?.part);
       open.detail = {
         part,
         scale,
@@ -948,11 +953,7 @@ export class Engine {
 
     const { detail } = open;
     // A small crop is sharper in the part that the viewer has loaded for it.
-    const usesDetail =
-      detail &&
-      covers(detail.part, photoArea(frame, shareOf(view))) &&
-      !isCoarse(detail, frame, view);
-    const shot = usesDetail
+    const shot = canDraw(detail, view, frame)
       ? this.shot(open, detail.part, frame, detail.key)
       : this.shot(open, open.overview, frame, "overview");
     const image = new ImageData(width, height);
@@ -1154,12 +1155,14 @@ export class Engine {
 /** Whether so many pixels of a photo for each pixel of the picture need a texture that is made for it. */
 const isMuchSmaller = (pixels: number) => pixels > 1.33;
 
-/** Drawn this small, a texture would leave out pixels, and lines would get jagged. */
-const isCoarse = (
-  { scale, smaller }: { scale: number; smaller: boolean },
-  frame: Framing,
-  { frameWidth }: View,
-) => !smaller && isMuchSmaller((frame.width / frameWidth) * scale);
+/** Whether this part of the photo covers the view, and has smaller versions if it would get jagged without them. */
+function canDraw(detail: Detail | undefined, view: View, frame: Framing): detail is Detail {
+  return (
+    detail !== undefined &&
+    covers(detail.part, photoArea(frame, shareOf(view))) &&
+    (detail.smaller || !isMuchSmaller((frame.width / view.frameWidth) * detail.scale))
+  );
+}
 
 /** The visible part of the picture, from 0 to 1. */
 function shareOf({ x, y, width, height, frameWidth, frameHeight }: View): Rect {
