@@ -2258,6 +2258,16 @@ test("zooms into the same detail on all compared films", async ({ page }) => {
   await expect(dialog.getByRole("button", { name: "Zoom in" })).toBeVisible();
   await page.keyboard.press("z");
   await expect(dialog.getByRole("button", { name: "Show the whole photo" })).toBeVisible();
+  // The button that had the focus goes away.
+  await dialog.getByRole("button", { name: "Add a film" }).click();
+  await dialog
+    .getByRole("button", { name: /^Remove/ })
+    .last()
+    .click();
+  await page.keyboard.press("z");
+  await expect(dialog.getByRole("button", { name: "Zoom in" })).toBeVisible();
+  await page.keyboard.press("z");
+  await expect(dialog.getByRole("button", { name: "Show the whole photo" })).toBeVisible();
 
   // The press began on a detail, so it does not choose a film, although the whole photo is there at its end.
   await page.mouse.move(x + width / 2, y + height / 2);
@@ -2331,12 +2341,18 @@ test("pictures can go away while a close-up is on its way", async ({ page }) => 
   await page.evaluate(() => {
     const { prototype } = WebGL2RenderingContext;
     const { clientWaitSync, readPixels } = prototype;
-    const state = Object.assign(window, { held: true, reads: 0 });
+    const state = Object.assign(window, { held: true, reads: 0, broken: false });
     prototype.clientWaitSync = function (...values) {
       return state.held ? this.TIMEOUT_EXPIRED : clientWaitSync.apply(this, values);
     };
     prototype.readPixels = function (...values: unknown[]) {
-      state.reads += Number((values[2] as number) > 256);
+      const isLarge = (values[2] as number) > 256;
+      state.reads += Number(isLarge);
+
+      if (state.broken && isLarge) {
+        throw new Error("The graphics card gave up");
+      }
+
       (readPixels as (...all: unknown[]) => void).apply(this, values);
     };
   });
@@ -2360,6 +2376,19 @@ test("pictures can go away while a close-up is on its way", async ({ page }) => 
   await page.getByRole("button", { name: "Compare films" }).click();
   await comparison(page, 2);
   expect(watch.problems).toEqual([]);
+
+  // A close-up that fails leaves the whole picture alone, and the next one works again.
+  await page.evaluate(() => Object.assign(window, { broken: true }));
+  await dialog.getByRole("button", { name: "Zoom in" }).click();
+  await expect.poll(() => watch.problems.length).toBeGreaterThan(1);
+  const [whole, closeUp] = [picture.locator("canvas").first(), picture.locator("canvas").last()];
+  await expect(whole).toHaveAttribute("aria-busy", "false");
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+  await expect(closeUp).toBeHidden();
+  expect(await whole.evaluate((canvas: HTMLCanvasElement) => canvas.width)).toBeGreaterThan(256);
+  await page.evaluate(() => Object.assign(window, { broken: false }));
+  await page.keyboard.press("ArrowRight");
+  await expect(closeUp).toBeVisible();
 });
 
 test("comparing films shows the crop, and says when a film cannot be loaded", async ({ page }) => {

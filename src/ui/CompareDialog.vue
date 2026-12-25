@@ -113,6 +113,7 @@ function shortcut(event: KeyboardEvent): void {
 
   // A list that is open keeps its keys for itself.
   if (
+    isOpen.value &&
     action &&
     !isTyping &&
     !event.defaultPrevented &&
@@ -185,10 +186,13 @@ const actionFor = (film: string) => (film === settings.value.film ? "Keep" : "Us
 onMounted(() => {
   matchScreen();
   smallScreen.addEventListener("change", matchScreen);
+  // Not on the dialog: when a button that has the focus goes away, nothing in there has it any more.
+  window.addEventListener("keydown", shortcut);
 });
 
 onBeforeUnmount(() => {
   smallScreen.removeEventListener("change", matchScreen);
+  window.removeEventListener("keydown", shortcut);
   resizing.disconnect();
 });
 
@@ -196,7 +200,7 @@ defineExpose({ open });
 </script>
 
 <template>
-  <dialog ref="dialog" aria-labelledby="compare-title" @close="closed" @keydown="shortcut">
+  <dialog ref="dialog" aria-labelledby="compare-title" @close="closed">
     <header>
       <h2 id="compare-title">Compare films</h2>
       <button v-if="chosen.length < most" type="button" class="link" @click="add">

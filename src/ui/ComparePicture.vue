@@ -108,8 +108,9 @@ async function enlarge(): Promise<void> {
         drawnPlace.value = wanted;
       }
     } catch (error) {
-      if (isWanted()) {
-        fail(error);
+      // The whole picture is still there, and the next movement tries again.
+      if (isWanted() && done === wish) {
+        console.error(error);
       }
     }
   }

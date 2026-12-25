@@ -732,6 +732,31 @@ test("two fingers zoom into both compared pictures, and one finger moves them", 
   await fingers("touchEnd");
   await dialog.getByRole("button", { name: "Show the whole photo" }).tap();
 
+  // What was between the fingers stays between them, on both pictures.
+  const between = (x: number) =>
+    dialog.getByRole("img", { name: /^Your photo on/ }).evaluateAll(
+      (list, at) =>
+        list.map((canvas) => {
+          const { a, e } = new DOMMatrix(getComputedStyle(canvas).transform);
+
+          return (at - e) / a / (canvas as HTMLElement).offsetWidth;
+        }),
+      x,
+    );
+  await dialog.getByRole("button", { name: "Zoom in" }).tap();
+  await expect.poll(zoomOf).toBeGreaterThan(2);
+  const before = await between(20);
+  const start = await zoomOf();
+  await fingers("touchStart", -60);
+  await fingers("touchStart", -60, 100);
+  await fingers("touchMove", -100, 100);
+  await fingers("touchMove", -120, 80);
+  await expect.poll(zoomOf).toBeGreaterThan(start * 1.2);
+  const after = await between(-20);
+  after.forEach((place, i) => expect(place).toBeCloseTo(before[i]!, 3));
+  await fingers("touchEnd");
+  await dialog.getByRole("button", { name: "Show the whole photo" }).tap();
+
   await fingers("touchStart", -10);
   await fingers("touchStart", -10, 10);
 

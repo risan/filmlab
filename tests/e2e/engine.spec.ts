@@ -1787,6 +1787,18 @@ test("a close-up gets the full size whenever it has more pixels, and gives it ba
     await engine.drawOpen(target, DEFAULTS, size, () => true, { ...place, zoom: 20 });
     await harness.lookAtScreen();
     const during = viewer.full !== undefined && viewer.open.detail !== undefined;
+    // With the usual extra around it, this would be too much. The part from before is too small.
+    const first = viewer.open.detail;
+    const wide = { width: 1800, height: 1200 };
+    await engine.drawOpen(target, DEFAULTS, wide, () => true, { ...place, zoom: 1.8 });
+    const isRenewed = viewer.open.detail !== undefined && viewer.open.detail !== first;
+    // The size is the same object, so nothing is drawn again because of it.
+    const isSameSize = engine.photoSize === engine.photoSize;
+    // This part covers what the viewer needs, but it would be drawn too small there.
+    const large = { width: 2400, height: 1600 };
+    await engine.drawOpen(target, DEFAULTS, large, () => true, { ...place, zoom: 2 });
+    [canvas.width, canvas.height] = [2550, 1500];
+    engine.stage = { ...engine.stage, zoom: 0.625 };
     engine.setComparing(false);
     await harness.lookAtScreen();
 
@@ -1795,6 +1807,8 @@ test("a close-up gets the full size whenever it has more pixels, and gives it ba
       half,
       late,
       during,
+      isRenewed,
+      isSameSize,
       after: [viewer.full, viewer.open.detail].filter(Boolean).length,
     };
   });
@@ -1803,6 +1817,8 @@ test("a close-up gets the full size whenever it has more pixels, and gives it ba
     half: true,
     late: { begun: true, open: 0, full: false },
     during: true,
+    isRenewed: true,
+    isSameSize: true,
     after: 0,
   });
 });
