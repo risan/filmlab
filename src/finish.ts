@@ -3,7 +3,15 @@ import type { Settings } from "./engine/settings";
 import { filmCard } from "./films";
 import { dayOf, makeFrame, type Border } from "./frame";
 import type { Frame } from "./io/export";
-import { active, photos, readStorage, settings, writeStorage, type PhotoItem } from "./store";
+import {
+  active,
+  isKeeper,
+  photos,
+  readStorage,
+  settings,
+  writeStorage,
+  type PhotoItem,
+} from "./store";
 import type { Choice } from "./ui/kit/SelectField.vue";
 
 export const BORDERS: Choice<Border>[] = [
@@ -50,7 +58,11 @@ function savedFinish(): Finish {
 
 /** What is added to all pictures when they are saved. */
 export const finish = reactive(savedFinish());
-watch(finish, () => writeStorage(KEY, JSON.stringify(finish)));
+watch(finish, () => {
+  if (isKeeper()) {
+    writeStorage(KEY, JSON.stringify(finish));
+  }
+});
 
 export const numberOf = (photo: PhotoItem) => photos.value.indexOf(photo) + 1;
 
@@ -78,15 +90,15 @@ export const shownDay = ref<string>();
 export const isUndated = ref(false);
 
 watch(
-  [() => active.value?.id, finish],
-  async (_, __, onCleanup) => {
+  [() => active.value?.id, () => active.value?.held, () => finish.stamp, () => finish.ownDay],
+  async (_now, _before, onCleanup) => {
     let isCurrent = true;
     onCleanup(() => {
       isCurrent = false;
     });
     isUndated.value = false;
 
-    if (!active.value || finish.stamp !== "taken") {
+    if (!active.value || active.value.held || finish.stamp !== "taken") {
       shownDay.value = finish.stamp === "own" ? finish.ownDay : undefined;
 
       return;

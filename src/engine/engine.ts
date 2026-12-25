@@ -58,6 +58,12 @@ export interface Stage {
 }
 
 export interface Layout {
+  /** The result as a whole, also the parts outside of the canvas. */
+  result: Rect & { canvasWidth: number; canvasHeight: number };
+  /** Whether the result is in the right half, next to the original. */
+  beside: boolean;
+  /** Whether it is the photo without its crop. */
+  whole: boolean;
   /** Picture area on the canvas, in canvas pixels. */
   left: number;
   top: number;
@@ -561,9 +567,21 @@ export class Engine {
         : { kind: "single", split },
       this.background,
     );
+    const top = Math.round((canvas.height - view.height) / 2);
+    const beside = stage.compare === "beside" && !stage.original;
     this.onLayout({
+      result: {
+        x: (beside ? Math.round(canvas.width * 0.75 - view.width / 2) : left) - view.x,
+        y: top - view.y,
+        width: view.frameWidth,
+        height: view.frameHeight,
+        canvasWidth: canvas.width,
+        canvasHeight: canvas.height,
+      },
+      beside,
+      whole: stage.whole,
       left,
-      top: Math.round((canvas.height - view.height) / 2),
+      top,
       width: view.width,
       height: view.height,
       scale: view.frameWidth / frame.width,

@@ -91,34 +91,12 @@ const besideLeft = computed(() =>
   layout.value ? (canvas.value!.width / 2 - layout.value.width) / 2 / density.value : 0,
 );
 
-/** Where the finished picture is on the canvas, also the parts outside of it. */
-const place = computed(() => {
-  const l = layout.value;
-  const size = engine.value?.pictureSize;
-
-  if (!l || !size) {
-    return undefined;
-  }
-
-  const { width: canvasWidth, height: canvasHeight } = canvas.value!;
-  const width = Math.round(size.width * l.scale);
-  const height = Math.round(size.height * l.scale);
-  const left = compare.value === "beside" ? Math.round(canvasWidth * 0.75 - l.width / 2) : l.left;
-
-  return {
-    canvasWidth,
-    canvasHeight,
-    width,
-    height,
-    left: left - Math.round(l.centerX * width - l.width / 2),
-    top: l.top - Math.round(l.centerY * height - l.height / 2),
-  };
-});
+const besideClip = computed(() => (layout.value?.beside ? "inset(0 0 0 50%)" : undefined));
 /** Like the look of the film, the date is not on the side of the original. */
 const dateClip = computed(() =>
   compare.value === "slider" && layout.value
     ? `inset(0 0 0 ${(layout.value.left + split.value * layout.value.width) / density.value}px)`
-    : undefined,
+    : besideClip.value,
 );
 
 onMounted(() => {
@@ -532,12 +510,17 @@ defineExpose({ hold, toggleZoom });
         :aria-label="active ? `${active.file.name} on ${shownFilm}` : 'No photo'"
         role="img"
       ></canvas>
-      <template v-if="place && active && !failed && !cropping">
-        <FrameLayer v-if="shownBorder" :frame="shownBorder" v-bind="place" />
+      <template v-if="layout && !layout.whole && active && !failed">
+        <FrameLayer
+          v-if="shownBorder"
+          :frame="shownBorder"
+          v-bind="layout.result"
+          :style="{ clipPath: besideClip }"
+        />
         <FrameLayer
           v-if="shownDate && !holding"
           :frame="shownDate"
-          v-bind="place"
+          v-bind="layout.result"
           :style="{ clipPath: dateClip }"
         />
       </template>
@@ -588,10 +571,15 @@ defineExpose({ hold, toggleZoom });
         </span>
       </div>
       <template v-if="compare === 'beside' && layout && active && !failed && !holding && !cropping">
-        <span class="tag" :style="{ left: `${besideLeft + 10}px` }">Original</span>
-        <span class="tag" :style="{ left: `calc(50% + ${besideLeft + 10}px)` }">{{
-          shownFilm
-        }}</span>
+        <span class="tag" :class="{ above: shownDate }" :style="{ left: `${besideLeft + 10}px` }"
+          >Original</span
+        >
+        <span
+          class="tag"
+          :class="{ above: shownDate }"
+          :style="{ left: `calc(50% + ${besideLeft + 10}px)` }"
+          >{{ shownFilm }}</span
+        >
       </template>
 
       <p v-if="engineError || failed" class="notice" role="alert">{{ engineError || failed }}</p>

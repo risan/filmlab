@@ -8,8 +8,8 @@ const props = defineProps<{
   frame: Frame;
   canvasWidth: number;
   canvasHeight: number;
-  left: number;
-  top: number;
+  x: number;
+  y: number;
   width: number;
   height: number;
 }>();
@@ -20,15 +20,15 @@ function draw(): void {
     return;
   }
 
-  const { frame, left, top, width, height } = props;
-  const { x, y } = frame.margins(width, height);
+  const { frame, x, y, width, height } = props;
+  const margins = frame.margins(width, height);
   canvas.value.width = props.canvasWidth;
   canvas.value.height = props.canvasHeight;
   const context = canvas.value.getContext("2d")!;
-  context.translate(left - x, top - y);
+  context.translate(x - margins.x, y - margins.y);
   // The holes at the ends of the strip go on after it, which a file cuts off.
   context.beginPath();
-  context.rect(0, 0, width + 2 * x, height + 2 * y);
+  context.rect(0, 0, width + 2 * margins.x, height + 2 * margins.y);
   context.clip();
   frame.draw(context, width, height);
 }
