@@ -71,7 +71,7 @@ onDeactivated(() => {
     icon="border"
     about="The same for all photos. Saved files get them too."
     :changed="finish.border !== 'none' || finish.stamp !== 'none'"
-    @reset="Object.assign(finish, { border: 'none', stamp: 'none' })"
+    @reset="Object.assign(finish, { border: 'none', stamp: 'none', look: 'digits', order: 'ymd' })"
   >
     <FinishFields />
   </PanelSection>

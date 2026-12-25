@@ -201,6 +201,17 @@ export function readExif(file: ArrayBuffer): CameraInfo | undefined {
 /** When the picture was taken or scanned, then when the file was changed. */
 const DATE_TAGS = [0x9003, 0x9004, 0x0132];
 
+/** Whether a text such as 2026-12-24 is a day. One that does not exist, such as 31 April, becomes another one. */
+export function isDay(text: string): boolean {
+  const time = Date.parse(text);
+
+  return (
+    /^\d{4}-\d\d-\d\d$/.test(text) &&
+    Number.isFinite(time) &&
+    new Date(time).toISOString().startsWith(text)
+  );
+}
+
 /** The day a photo was taken, such as 2026-12-24. Missing when the file does not say. */
 export function dayTaken({ photo, image }: CameraInfo): string | undefined {
   for (const tag of DATE_TAGS) {
@@ -208,14 +219,9 @@ export function dayTaken({ photo, image }: CameraInfo): string | undefined {
     const [, year, month, day] =
       /^(\d{4}):(\d\d):(\d\d)/.exec(new TextDecoder("latin1").decode(entry?.data)) ?? [];
     const date = `${year}-${month}-${day}`;
-    const time = Date.parse(date);
 
-    // Cameras without a clock write zeros. A day that does not exist, such as 31 April, becomes another one.
-    if (
-      Number(year) > 0 &&
-      Number.isFinite(time) &&
-      new Date(time).toISOString().startsWith(date)
-    ) {
+    // Cameras without a clock write zeros.
+    if (Number(year) > 0 && isDay(date)) {
       return date;
     }
   }

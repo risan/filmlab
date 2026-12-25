@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref, useTemplateRef } from "vue";
+import { nextTick, onBeforeUnmount, ref, useTemplateRef } from "vue";
 
 /** What a field opens. It stays next to its button. */
 const { trigger } = defineProps<{ trigger: HTMLElement | null }>();
@@ -18,17 +18,32 @@ function findPlace(): void {
 
   place.value = {
     left: `${left}px`,
-    width: `${width}px`,
+    minWidth: `${width}px`,
     maxHeight: `${Math.min(isBelow ? last - start : end - first, 480)}px`,
     ...(isBelow ? { top: `${start}px` } : { bottom: `${window.innerHeight - end}px` }),
   };
 }
 
+/** What it holds can be wider than the button, which is narrow next to a photo on a small phone. */
+function stayInside(): void {
+  const { left, right } = box.value!.getBoundingClientRect();
+  const outside = right - (window.innerWidth - GAP);
+
+  if (outside > 0) {
+    place.value.left = `${left - outside}px`;
+  }
+}
+
+function followButton(): void {
+  findPlace();
+  void nextTick(stayInside);
+}
+
 function listen(change: "addEventListener" | "removeEventListener"): void {
-  window[change]("resize", findPlace);
+  window[change]("resize", followButton);
   window[change]("scroll", scrolled, true);
-  window.visualViewport![change]("resize", findPlace);
-  window.visualViewport![change]("scroll", findPlace);
+  window.visualViewport![change]("resize", followButton);
+  window.visualViewport![change]("scroll", followButton);
 }
 
 /** Runs before anything is drawn. */
@@ -40,6 +55,10 @@ function prepare({ newState }: ToggleEvent): void {
 
 function toggled({ newState }: ToggleEvent): void {
   listen(newState === "open" ? "addEventListener" : "removeEventListener");
+
+  if (newState === "open") {
+    stayInside();
+  }
 }
 
 function close(): void {
@@ -51,7 +70,7 @@ function scrolled({ target }: Event): void {
   if (target instanceof Element && target.contains(trigger)) {
     close();
   } else if (!(target instanceof Element)) {
-    findPlace();
+    followButton();
   }
 }
 
@@ -83,6 +102,8 @@ defineExpose({ box, close, focusLeft });
 .popup {
   position: fixed;
   inset: auto;
+  width: min-content;
+  max-width: calc(100vw - 2 * var(--space-1));
   margin: 0;
   overflow: hidden;
   padding: 0;

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import "cally";
-import { computed, useId, useTemplateRef } from "vue";
+import { computed, ref, useId, useTemplateRef } from "vue";
 import AppIcon from "./AppIcon.vue";
 import FieldPopup from "./FieldPopup.vue";
 
@@ -11,7 +11,8 @@ const model = defineModel<string>({ required: true });
 const id = useId();
 const trigger = useTemplateRef<HTMLButtonElement>("trigger");
 const popup = useTemplateRef("popup");
-const calendar = useTemplateRef<HTMLElement>("calendar");
+const calendar = useTemplateRef<HTMLElement & { value: string; focusedDate: string }>("calendar");
+const open = ref(false);
 const text = computed(() =>
   new Date(`${model.value}T00:00Z`).toLocaleDateString("en-GB", {
     dateStyle: "long",
@@ -19,10 +20,19 @@ const text = computed(() =>
   }),
 );
 
-function choose({ currentTarget }: Event): void {
-  model.value = (currentTarget as HTMLElement & { value: string }).value;
+function choose(): void {
+  model.value = calendar.value!.value;
   popup.value!.close();
   trigger.value!.focus();
+}
+
+/** It starts at the chosen day, wherever somebody has looked before. */
+function prepare({ newState }: ToggleEvent): void {
+  open.value = newState === "open";
+
+  if (open.value) {
+    calendar.value!.focusedDate = model.value;
+  }
 }
 
 function toggled({ newState }: ToggleEvent): void {
@@ -33,7 +43,12 @@ function toggled({ newState }: ToggleEvent): void {
 </script>
 
 <template>
-  <div class="date" @focusout="popup?.focusLeft($event)">
+  <!-- While it is open, keys are not shortcuts of the app. -->
+  <div
+    class="date"
+    @focusout="popup?.focusLeft($event)"
+    @keydown="open && $event.stopPropagation()"
+  >
     <span :id="`${id}-label`" @click="trigger!.focus()">{{ label }}</span>
     <button
       :id="`${id}-field`"
@@ -46,15 +61,14 @@ function toggled({ newState }: ToggleEvent): void {
     >
       {{ text }}<AppIcon name="calendar" />
     </button>
-    <!-- Keys in here are not shortcuts of the app. -->
     <FieldPopup
       :id="`${id}-popup`"
       ref="popup"
       :trigger="trigger"
       role="dialog"
       :aria-labelledby="`${id}-label`"
+      @beforetoggle="prepare($event as ToggleEvent)"
       @toggle="toggled($event as ToggleEvent)"
-      @keydown.stop
     >
       <calendar-date
         ref="calendar"
@@ -64,7 +78,9 @@ function toggled({ newState }: ToggleEvent): void {
         :max="max"
         @change="choose"
       >
-        <AppIcon slot="previous" class="back" name="chevron" />
+        <span slot="previous" class="back"
+          ><AppIcon name="chevron" /><span class="visually-hidden">Previous month</span></span
+        >
         <span slot="heading" class="heading">
           <calendar-select-month format-month="short"
             ><span slot="label" class="visually-hidden">Month</span></calendar-select-month
@@ -73,7 +89,9 @@ function toggled({ newState }: ToggleEvent): void {
             ><span slot="label" class="visually-hidden">Year</span></calendar-select-year
           >
         </span>
-        <AppIcon slot="next" class="on" name="chevron" />
+        <span slot="next" class="on"
+          ><AppIcon name="chevron" /><span class="visually-hidden">Next month</span></span
+        >
         <calendar-month></calendar-month>
       </calendar-date>
     </FieldPopup>
@@ -97,7 +115,7 @@ function toggled({ newState }: ToggleEvent): void {
 }
 
 calendar-date {
-  overflow-y: auto;
+  overflow: auto;
   width: 100%;
   padding: var(--space-2);
 }
@@ -119,11 +137,16 @@ calendar-date::part(button):hover {
   background: var(--hover);
 }
 
-.back {
+.back,
+.on {
+  display: grid;
+}
+
+.back .icon {
   transform: rotate(90deg);
 }
 
-.on {
+.on .icon {
   transform: rotate(-90deg);
 }
 

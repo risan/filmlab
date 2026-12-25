@@ -2,6 +2,7 @@ import { computed, reactive, ref, toRaw, watch } from "vue";
 import type { Settings } from "./engine/settings";
 import { filmCard } from "./films";
 import { dayOf, makeFrame, type Border, type DateLook, type DateOrder } from "./frame";
+import { isDay } from "./io/exif";
 import type { Frame } from "./io/export";
 import { active, isKeeper, readStorage, settings, writeStorage } from "./store";
 import type { Choice } from "./ui/kit/SelectField.vue";
@@ -34,6 +35,9 @@ export const DATE_ORDERS: Choice<DateOrder>[] = [
   { value: "dmy", name: "Day first", detail: "24 12 '98" },
 ];
 
+export const FIRST_DAY = "1900-01-01";
+export const LAST_DAY = "2099-12-31";
+
 interface Finish {
   border: Border;
   stamp: Stamp;
@@ -63,12 +67,13 @@ function savedFinish(): Finish {
   const known = <Value>(choices: Choice<Value>[], value: unknown) =>
     (choices.find((choice) => choice.value === value) ?? choices[0]!).value;
   const stamp = known(STAMPS, saved.stamp);
-  const isDay = /^\d{4}-\d\d-\d\d$/.test(String(saved.ownDay));
+  const day = String(saved.ownDay);
+  const isKept = stamp === "own" && isDay(day) && day >= FIRST_DAY && day <= LAST_DAY;
 
   return {
     border: known(BORDERS, saved.border),
     stamp,
-    ownDay: stamp === "own" && isDay ? saved.ownDay! : today,
+    ownDay: isKept ? day : today,
     look: known(DATE_LOOKS, saved.look),
     order: known(DATE_ORDERS, saved.order),
   };

@@ -1,6 +1,16 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import { BORDERS, DATE_LOOKS, DATE_ORDERS, dateLook, finish, isUndated, STAMPS } from "../finish";
+import {
+  BORDERS,
+  DATE_LOOKS,
+  DATE_ORDERS,
+  dateLook,
+  finish,
+  FIRST_DAY,
+  isUndated,
+  LAST_DAY,
+  STAMPS,
+} from "../finish";
 import DateField from "./kit/DateField.vue";
 import SelectField from "./kit/SelectField.vue";
 
@@ -33,8 +43,8 @@ const look = computed({
     v-if="finish.stamp === 'own'"
     v-model="finish.ownDay"
     label="Day"
-    min="1900-01-01"
-    max="2099-12-31"
+    :min="FIRST_DAY"
+    :max="LAST_DAY"
   />
   <p v-if="isUndated" class="hint">
     Film Lab found no date in the file of the open photo. You can choose another day.
