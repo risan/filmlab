@@ -2,44 +2,37 @@ import { dayTaken, readExif } from "./io/exif";
 import type { Frame } from "./io/export";
 
 /** What can be around a saved picture. */
-export type Border = "none" | "white" | "film";
+export type Border = "none" | "white" | "wide" | "instant";
+/** What a date can look like. */
+export type DateLook = "digits" | "dots" | "border";
+/** Year, month and day, in the orders that cameras offered. */
+export type DateOrder = "ymd" | "mdy" | "dmy";
 
 export interface FrameChoice {
   border: Border;
-  /** The day to stamp into the corner, such as 2026-12-24. */
+  /** The day to print, such as 2026-12-24. */
   date?: string;
-  /** Full name of the film, for its edge. */
-  film: string;
-  /** Black and white film can show neither an orange date nor orange letters. */
+  look: DateLook;
+  order: DateOrder;
+  /** Black and white film cannot show an orange date. */
   mono: boolean;
-  /** One of the FORMATS in the engine's settings. */
-  format: string;
-  /** Number of the picture on the film. */
-  number: number;
+  /** Leaves the border empty, to draw the date on top of it later. */
+  onlyDate?: boolean;
 }
 
-/**
- * All sizes are in parts of 1/24 of the short side, which is a millimetre on 35mm film: the picture there is 24 mm high
- * on a strip of 35 mm.
- */
+/** All sizes are in parts of 1/24 of the short side, which is a millimetre on 35mm film. */
 const PARTS = 24;
-/** Along the strip and across it. Next to each picture is half of the gap to the next one. */
-const PERFORATED = { along: 1, across: 5.5 };
-/** Roll film and sheet film have no holes, only a narrow edge. */
-const PLAIN = { along: 2, across: 2 };
-const WHITE = { along: 1.25, across: 1.25 };
-/** The holes of 35mm film, as in ISO 1007. */
-const HOLE = { width: 2.8, height: 1.98, pitch: 4.75, edge: 2, radius: 0.5 };
-const WITH_HOLES = new Set(["35mm", "half"]);
-/** The letters are in the middle of the strip outside of the holes. */
-const LETTERS = { size: 1.55, middle: 1.05, margin: 3 };
+const SIDES: Record<Border, { x: number; top: number; bottom: number }> = {
+  none: { x: 0, top: 0, bottom: 0 },
+  white: { x: 1.25, top: 1.25, bottom: 1.25 },
+  wide: { x: 2.25, top: 2.25, bottom: 2.25 },
+  // Polaroid 600 film: 88 x 107 mm around a picture of 79 x 77 mm.
+  instant: { x: 1.45, top: 1.6, bottom: 7.8 },
+};
 
-/** A square photo is rarely square to the pixel. The strip must not turn around because of one of them. */
-const isLying = (width: number, height: number) => width >= height * 0.98;
-
-const BASE = "#0c0c0c";
-const LIGHT = "#ffffff";
-const EDGE_PRINT = { color: "#ff9d3c", mono: "#e4e4e4" };
+const PAPER = "#ffffff";
+/** Small letters next to the picture. They stay small on a border with much space. */
+const PRINT = { color: "#454545", ofBorder: 0.62, max: 1.1 };
 const STAMP = {
   color: { core: "#ffa257", glow: "#ff3d00" },
   mono: { core: "#ffffff", glow: "#ffffff" },
@@ -50,49 +43,6 @@ const fontOf = (size: number) => `600 semi-condensed ${size}px "Archivo Variable
 /** Without this, the first picture would get the letters of another font. */
 export async function loadFrameFont(): Promise<void> {
   await document.fonts.load(fontOf(16)).catch(() => {});
-}
-
-function drawFilmEdge(
-  context: Context,
-  length: number,
-  height: number,
-  unit: number,
-  { film, mono, format, number }: FrameChoice,
-): void {
-  const print = (text: string, x: number, y: number, align: CanvasTextAlign) => {
-    context.textAlign = align;
-    context.fillText(text, x, y, length - 2 * LETTERS.margin * unit);
-  };
-  const top = LETTERS.middle * unit;
-  const bottom = height - top;
-  const start = LETTERS.margin * unit;
-  context.fillStyle = mono ? EDGE_PRINT.mono : EDGE_PRINT.color;
-  context.font = fontOf(LETTERS.size * unit);
-  context.textBaseline = "middle";
-  print(film.toUpperCase(), start, top, "left");
-  print(`${number} ▸`, start, bottom, "left");
-  print("FILM LAB", length / 2, bottom, "center");
-  print(`${number}A`, length - start, bottom, "right");
-
-  if (!WITH_HOLES.has(format)) {
-    return;
-  }
-
-  context.fillStyle = LIGHT;
-  context.beginPath();
-  const pitch = HOLE.pitch * unit;
-  // Half of a pitch on both sides of the middle, until the holes are cut by the end of the strip.
-  const each = Math.ceil(length / 2 / pitch) + 1;
-
-  for (let i = -each; i < each; i++) {
-    const x = length / 2 + (i + 0.5) * pitch - (HOLE.width * unit) / 2;
-
-    for (const y of [HOLE.edge * unit, height - (HOLE.edge + HOLE.height) * unit]) {
-      context.roundRect(x, y, HOLE.width * unit, HOLE.height * unit, HOLE.radius * unit);
-    }
-  }
-
-  context.fill();
 }
 
 /** Which of the seven bars each digit has: top, right two, bottom, left two (from below), middle. */
@@ -109,127 +59,164 @@ const BARS = [
 ] as const;
 /** The space at each end of a bar, so that they do not touch. */
 const NOTCH = 0.14;
-const DIGIT = { width: 0.62, advance: 1.05, bar: 0.2, right: 1.8, bottom: 1.8 };
+const DIGIT = { width: 0.62, advance: 1.05, bar: 0.2, point: 0.16, right: 1.8, bottom: 1.8 };
 
-/** As 35mm cameras print it: year, month and day, without zeros in front. */
-export function stampText(date: string): string {
+/** Seven rows of five points for each digit. The highest of the five bits is on the left. */
+const POINTS = [
+  [14, 17, 17, 17, 17, 17, 14],
+  [4, 12, 4, 4, 4, 4, 14],
+  [14, 17, 1, 2, 4, 8, 31],
+  [31, 2, 4, 2, 1, 17, 14],
+  [2, 6, 10, 18, 31, 2, 2],
+  [31, 16, 30, 1, 1, 17, 14],
+  [6, 8, 16, 30, 17, 17, 14],
+  [31, 1, 2, 4, 8, 8, 8],
+  [14, 17, 17, 14, 17, 17, 14],
+  [14, 17, 17, 15, 1, 2, 12],
+];
+const APOSTROPHE = [4, 4];
+
+/** As 35mm cameras print it: without zeros in front of the month and the day. */
+export function stampText(date: string, order: DateOrder): string {
   const [year, month, day] = date.split("-").map(Number) as [number, number, number];
   const two = (value: number) => String(value).padStart(2, " ");
+  const parts = { y: `'${String(year % 100).padStart(2, "0")}`, m: two(month), d: two(day) };
 
-  return `'${String(year % 100).padStart(2, "0")} ${two(month)} ${two(day)}`;
+  return [...order].map((part) => parts[part as keyof typeof parts]).join(" ");
 }
 
-/** Glowing digits of seven bars, in the lower right corner of a picture that starts at 0, 0. */
-function drawStamp(context: Context, width: number, height: number, unit: number, choice: Stamp) {
-  const text = stampText(choice.date);
-  const { core, glow } = choice.mono ? STAMP.mono : STAMP.color;
+const MONTHS = "JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC".split(" ");
+
+/** As photo labs printed it on the paper. */
+export function printText(date: string): string {
+  const [year, month] = date.split("-") as [string, string];
+
+  return `${MONTHS[Number(month) - 1]} ${year}`;
+}
+
+/** One digit in bars, on lines that are drawn later. */
+function addBars(context: Context, character: string, x: number, top: number, size: number): void {
+  if (character === "'") {
+    context.moveTo(x + size, top);
+    context.lineTo(x + size, top + size * 0.6);
+  }
+
+  BARS.forEach(([x1, y1, x2, y2], bar) => {
+    if (character >= "0" && DIGITS[Number(character)]! & (1 << bar)) {
+      const [dx, dy] = [(x2 - x1) * NOTCH, (y2 - y1) * NOTCH];
+      context.moveTo(x + (x1 + dx) * size, top + (y1 + dy) * size);
+      context.lineTo(x + (x2 - dx) * size, top + (y2 - dy) * size);
+    }
+  });
+}
+
+/** One digit in points: the round ends of very short lines. Safari does not draw a line without any length. */
+function addPoints(
+  context: Context,
+  character: string,
+  x: number,
+  top: number,
+  size: number,
+): void {
+  const rows = character === "'" ? APOSTROPHE : (POINTS[Number.parseInt(character)] ?? []);
+  const step = size / 3.1;
+
+  rows.forEach((bits, row) => {
+    for (let column = 0; column < 5; column++) {
+      if (bits & (16 >> column)) {
+        const [left, y] = [x + (column - 0.5) * step, top + row * step];
+        context.moveTo(left, y);
+        context.lineTo(left + step / 100, y);
+      }
+    }
+  });
+}
+
+/** Glowing digits in the lower right corner of a picture that starts at 0, 0. */
+function drawStamp(
+  context: Context,
+  width: number,
+  height: number,
+  unit: number,
+  { date, look, order, mono }: FrameChoice & { date: string },
+): void {
+  const text = stampText(date, order);
+  const { core, glow } = mono ? STAMP.mono : STAMP.color;
   const size = DIGIT.width * unit;
   const left = width - DIGIT.right * unit - text.length * DIGIT.advance * unit;
   const top = height - DIGIT.bottom * unit - 2 * size;
+  const [add, line] = look === "dots" ? [addPoints, DIGIT.point] : [addBars, DIGIT.bar];
   context.beginPath();
 
   [...text].forEach((character, i) => {
-    const x = left + i * DIGIT.advance * unit;
-
-    if (character === "'") {
-      context.moveTo(x + size, top);
-      context.lineTo(x + size, top + size * 0.6);
-    }
-
-    BARS.forEach(([x1, y1, x2, y2], bar) => {
-      if (character >= "0" && DIGITS[Number(character)]! & (1 << bar)) {
-        const [dx, dy] = [(x2 - x1) * NOTCH, (y2 - y1) * NOTCH];
-        context.moveTo(x + (x1 + dx) * size, top + (y1 + dy) * size);
-        context.lineTo(x + (x2 - dx) * size, top + (y2 - dy) * size);
-      }
-    });
+    add(context, character, left + i * DIGIT.advance * unit, top, size);
   });
 
   context.strokeStyle = glow;
   context.shadowColor = glow;
   context.shadowBlur = 0.7 * unit;
   context.globalAlpha = 0.75;
-  context.lineWidth = DIGIT.bar * 1.5 * unit;
+  context.lineWidth = line * 1.5 * unit;
   context.lineCap = "round";
   context.stroke();
   context.shadowBlur = 0;
   context.globalAlpha = 1;
   context.strokeStyle = core;
-  context.lineWidth = DIGIT.bar * unit;
+  context.lineWidth = line * unit;
   context.stroke();
 }
 
 type Context = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
-type Stamp = { date: string; mono: boolean };
 
-/** A border around a saved picture, a date in its corner, or both. */
+/** A border around a saved picture, a date, or both. */
 export function makeFrame(choice: FrameChoice): Frame | undefined {
-  const { border, date, mono, format } = choice;
+  const { border, date, look, onlyDate } = choice;
 
-  if (border === "none" && !date) {
+  if (onlyDate ? !date : border === "none" && !date) {
     return undefined;
   }
 
-  const edge =
-    border === "none"
-      ? { along: 0, across: 0 }
-      : border === "white"
-        ? WHITE
-        : WITH_HOLES.has(format)
-          ? PERFORATED
-          : PLAIN;
   const unitOf = (width: number, height: number) => Math.min(width, height) / PARTS;
 
   const margins = (width: number, height: number) => {
     const unit = unitOf(width, height);
-    const [along, across] = [Math.floor(edge.along * unit), Math.floor(edge.across * unit)];
+    const { x, top, bottom } = SIDES[border];
 
-    // The strip runs along the long side of the picture.
-    return isLying(width, height) ? { x: along, y: across } : { x: across, y: along };
+    return {
+      x: Math.floor(x * unit),
+      top: Math.floor(top * unit),
+      bottom: Math.floor(bottom * unit),
+    };
   };
 
   return {
     margins,
     draw(context, width, height) {
       const unit = unitOf(width, height);
-      const { x, y } = margins(width, height);
-      const [fullWidth, fullHeight] = [width + 2 * x, height + 2 * y];
+      const { x, top, bottom } = margins(width, height);
+      context.save();
 
-      if (border !== "none") {
-        context.save();
+      if (border !== "none" && !onlyDate) {
         context.beginPath();
-        context.rect(0, 0, fullWidth, fullHeight);
-        context.rect(x, y, width, height);
-        context.fillStyle = border === "white" ? LIGHT : BASE;
+        context.rect(0, 0, width + 2 * x, top + height + bottom);
+        context.rect(x, top, width, height);
+        context.fillStyle = PAPER;
         context.fill("evenodd");
-
-        if (border === "film") {
-          const lies = isLying(width, height);
-
-          if (!lies) {
-            // Read from below, like a camera that was turned to the left.
-            context.translate(0, fullHeight);
-            context.rotate(-Math.PI / 2);
-          }
-
-          drawFilmEdge(
-            context,
-            lies ? fullWidth : fullHeight,
-            lies ? fullHeight : fullWidth,
-            unit,
-            choice,
-          );
-        }
-
-        context.restore();
       }
 
-      if (date) {
-        context.save();
-        context.translate(x, y);
-        drawStamp(context, width, height, unit, { date, mono });
-        context.restore();
+      context.translate(x, top);
+
+      if (date && look === "border" && border !== "none") {
+        context.font = fontOf(Math.min(PRINT.ofBorder * bottom, PRINT.max * unit));
+        context.fillStyle = PRINT.color;
+        context.textAlign = "right";
+        context.textBaseline = "middle";
+        context.fillText(printText(date), width, height + bottom / 2);
+      } else if (date) {
+        drawStamp(context, width, height, unit, { ...choice, date });
       }
+
+      context.restore();
     },
   };
 }

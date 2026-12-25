@@ -23,6 +23,7 @@ const PARTS: Part[] = [
     ["LICENSE", "LibRaw/COPYRIGHT", "LibRaw/LICENSE.LGPL", "LibRaw/LICENSE.CDDL"],
     ["libraw-parts.txt", "emscripten.txt"],
   ],
+  ["Cally calendar, with Atomico inside", "node_modules/cally", ["LICENSE", "../atomico/LICENCE"]],
   ["typed-cstruct", "node_modules/typed-cstruct", ["LICENSE"]],
   [
     "libheif and its WebAssembly bindings",
@@ -120,7 +121,9 @@ export default defineConfig(({ mode }) => {
 
   return {
     plugins: [
-      vue(),
+      vue({
+        template: { compilerOptions: { isCustomElement: (tag) => tag.startsWith("calendar-") } },
+      }),
       sourceLink(sourceUrl),
       onlyListedPackages(),
       licenses(sourceUrl),

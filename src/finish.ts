@@ -1,23 +1,20 @@
 import { computed, reactive, ref, toRaw, watch } from "vue";
 import type { Settings } from "./engine/settings";
 import { filmCard } from "./films";
-import { dayOf, makeFrame, type Border } from "./frame";
+import { dayOf, makeFrame, type Border, type DateLook, type DateOrder } from "./frame";
 import type { Frame } from "./io/export";
-import {
-  active,
-  isKeeper,
-  photos,
-  readStorage,
-  settings,
-  writeStorage,
-  type PhotoItem,
-} from "./store";
+import { active, isKeeper, readStorage, settings, writeStorage } from "./store";
 import type { Choice } from "./ui/kit/SelectField.vue";
 
 export const BORDERS: Choice<Border>[] = [
   { value: "none", name: "None" },
   { value: "white", name: "White", detail: "Like a photo print" },
-  { value: "film", name: "Edge of the film", detail: "With the name of the film" },
+  { value: "wide", name: "Wide white", detail: "Like an older photo print" },
+  {
+    value: "instant",
+    name: "Polaroid",
+    detail: "Wide at the bottom. Crop to 1:1 for the real shape",
+  },
 ];
 type Stamp = "none" | "taken" | "own";
 export const STAMPS: Choice<Stamp>[] = [
@@ -26,10 +23,23 @@ export const STAMPS: Choice<Stamp>[] = [
   { value: "own", name: "Another day", detail: "The same for all photos that you save" },
 ];
 
+export const DATE_LOOKS: Choice<DateLook>[] = [
+  { value: "digits", name: "Digital", detail: "Bars of light, as in most cameras" },
+  { value: "dots", name: "Dots", detail: "Points of light" },
+  { value: "border", name: "On the border", detail: "Month and year in small letters" },
+];
+export const DATE_ORDERS: Choice<DateOrder>[] = [
+  { value: "ymd", name: "Year first", detail: "'98 12 24" },
+  { value: "mdy", name: "Month first", detail: "12 24 '98" },
+  { value: "dmy", name: "Day first", detail: "24 12 '98" },
+];
+
 interface Finish {
   border: Border;
   stamp: Stamp;
   ownDay: string;
+  look: DateLook;
+  order: DateOrder;
 }
 
 const KEY = "filmlab.finish";
@@ -41,19 +51,27 @@ function savedFinish(): Finish {
     .toISOString()
     .slice(0, 10);
 
-  try {
-    const saved = JSON.parse(readStorage(KEY) ?? "{}") as Partial<Finish>;
-    const stamp = STAMPS.find(({ value }) => value === saved.stamp)?.value ?? "none";
-    const isDay = /^\d{4}-\d\d-\d\d$/.test(String(saved.ownDay));
+  let saved: Partial<Finish> = {};
 
-    return {
-      border: BORDERS.find(({ value }) => value === saved.border)?.value ?? "none",
-      stamp,
-      ownDay: stamp === "own" && isDay ? saved.ownDay! : today,
-    };
+  try {
+    saved = { ...JSON.parse(readStorage(KEY) ?? "{}") };
   } catch {
-    return { border: "none", stamp: "none", ownDay: today };
+    // Damaged. It starts again.
   }
+
+  /** What was stored, unless it is no choice any more. */
+  const known = <Value>(choices: Choice<Value>[], value: unknown) =>
+    (choices.find((choice) => choice.value === value) ?? choices[0]!).value;
+  const stamp = known(STAMPS, saved.stamp);
+  const isDay = /^\d{4}-\d\d-\d\d$/.test(String(saved.ownDay));
+
+  return {
+    border: known(BORDERS, saved.border),
+    stamp,
+    ownDay: stamp === "own" && isDay ? saved.ownDay! : today,
+    look: known(DATE_LOOKS, saved.look),
+    order: known(DATE_ORDERS, saved.order),
+  };
 }
 
 /** What is added to all pictures when they are saved. */
@@ -64,25 +82,24 @@ watch(finish, () => {
   }
 });
 
-export const numberOf = (photo: PhotoItem) => photos.value.indexOf(photo) + 1;
+/** A date cannot be on a border that is not there. */
+export const dateLook = ({ border, look }: Finish): DateLook =>
+  border === "none" && look === "border" ? "digits" : look;
 
-export function frameOf(
-  number: number,
-  { film, format }: Pick<Settings, "film" | "format">,
-  border: Border,
+export const frameOf = (
+  { film }: Pick<Settings, "film">,
+  added: Finish,
   date?: string,
-): Frame | undefined {
-  const { fullName, group } = filmCard(film);
-
-  return makeFrame({
-    border,
+  onlyDate = false,
+): Frame | undefined =>
+  makeFrame({
+    border: added.border,
     date,
-    film: fullName,
-    mono: group === "Black and white",
-    format,
-    number,
+    look: dateLook(added),
+    order: added.order,
+    mono: filmCard(film).group === "Black and white",
+    onlyDate,
   });
-}
 
 /** The day that goes on the open photo. */
 export const shownDay = ref<string>();
@@ -120,14 +137,8 @@ watch(
   { flush: "sync", immediate: true },
 );
 
-const shownFrame = (border: () => Border, date: () => string | undefined) =>
-  computed(() => active.value && frameOf(numberOf(active.value), settings.value, border(), date()));
-/** Around the open photo and in its corner. Apart, because the original has no date. */
-export const shownBorder = shownFrame(
-  () => finish.border,
-  () => undefined,
-);
-export const shownDate = shownFrame(
-  () => "none",
-  () => shownDay.value,
+/** Around the open photo, and the date on it. Apart, because the original has no date. */
+export const shownBorder = computed(() => active.value && frameOf(settings.value, finish));
+export const shownDate = computed(
+  () => active.value && frameOf(settings.value, finish, shownDay.value, true),
 );

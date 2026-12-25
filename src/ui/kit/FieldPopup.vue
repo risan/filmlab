@@ -1,0 +1,126 @@
+<script setup lang="ts">
+import { onBeforeUnmount, ref, useTemplateRef } from "vue";
+
+/** What a field opens. It stays next to its button. */
+const { trigger } = defineProps<{ trigger: HTMLElement | null }>();
+
+const GAP = 4;
+const box = useTemplateRef<HTMLDivElement>("box");
+const place = ref<Record<string, string>>({});
+
+/** Below the button, or above it when there is more room. The keyboard of a phone can cover a part of the page. */
+function findPlace(): void {
+  const { left, top, bottom, width } = trigger!.getBoundingClientRect();
+  const { offsetTop, height } = window.visualViewport!;
+  const [first, last] = [offsetTop + GAP, offsetTop + height - GAP];
+  const [end, start] = [Math.min(top - GAP, last), Math.max(bottom + GAP, first)];
+  const isBelow = last - start >= Math.min(end - first, 320);
+
+  place.value = {
+    left: `${left}px`,
+    width: `${width}px`,
+    maxHeight: `${Math.min(isBelow ? last - start : end - first, 480)}px`,
+    ...(isBelow ? { top: `${start}px` } : { bottom: `${window.innerHeight - end}px` }),
+  };
+}
+
+function listen(change: "addEventListener" | "removeEventListener"): void {
+  window[change]("resize", findPlace);
+  window[change]("scroll", scrolled, true);
+  window.visualViewport![change]("resize", findPlace);
+  window.visualViewport![change]("scroll", findPlace);
+}
+
+/** Runs before anything is drawn. */
+function prepare({ newState }: ToggleEvent): void {
+  if (newState === "open") {
+    findPlace();
+  }
+}
+
+function toggled({ newState }: ToggleEvent): void {
+  listen(newState === "open" ? "addEventListener" : "removeEventListener");
+}
+
+function close(): void {
+  box.value?.hidePopover();
+}
+
+/** When the panel scrolls, the button moves away from what it opened. */
+function scrolled({ target }: Event): void {
+  if (target instanceof Element && target.contains(trigger)) {
+    close();
+  } else if (!(target instanceof Element)) {
+    findPlace();
+  }
+}
+
+/** For the element around the button and this. */
+function focusLeft({ relatedTarget, currentTarget }: FocusEvent): void {
+  if (relatedTarget && !(currentTarget as Element).contains(relatedTarget as Node)) {
+    close();
+  }
+}
+
+onBeforeUnmount(() => listen("removeEventListener"));
+defineExpose({ box, close, focusLeft });
+</script>
+
+<template>
+  <div
+    ref="box"
+    class="popup"
+    popover="auto"
+    :style="place"
+    @beforetoggle="prepare($event as ToggleEvent)"
+    @toggle="toggled($event as ToggleEvent)"
+  >
+    <slot></slot>
+  </div>
+</template>
+
+<style scoped>
+.popup {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  overflow: hidden;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  box-shadow: var(--float);
+  color: var(--ink);
+}
+
+/* While it fades away, a press belongs to what is below. */
+.popup:not(:popover-open) {
+  pointer-events: none;
+}
+
+.popup:popover-open {
+  display: flex;
+  flex-direction: column;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .popup {
+    transition:
+      opacity var(--quick),
+      transform var(--quick),
+      overlay var(--quick) allow-discrete,
+      display var(--quick) allow-discrete;
+  }
+
+  .popup:not(:popover-open) {
+    opacity: 0;
+  }
+
+  @starting-style {
+    .popup:popover-open {
+      opacity: 0;
+      transform: translateY(-4px);
+    }
+  }
+}
+</style>

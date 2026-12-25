@@ -25,11 +25,7 @@ function draw(): void {
   canvas.value.width = props.canvasWidth;
   canvas.value.height = props.canvasHeight;
   const context = canvas.value.getContext("2d")!;
-  context.translate(x - margins.x, y - margins.y);
-  // The holes at the ends of the strip go on after it, which a file cuts off.
-  context.beginPath();
-  context.rect(0, 0, width + 2 * margins.x, height + 2 * margins.y);
-  context.clip();
+  context.translate(x - margins.x, y - margins.top);
   frame.draw(context, width, height);
 }
 

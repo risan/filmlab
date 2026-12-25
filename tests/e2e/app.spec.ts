@@ -12,6 +12,7 @@ import {
   fixture,
   linesOf,
   openApp,
+  chooseDay,
   openFinish,
   openTab,
   securityHeaders,
@@ -461,7 +462,6 @@ test("a border and a date from the Edit panel are on the large picture and in th
 }) => {
   await openApp(page);
   await addPhotos(page, "rotated.jpg");
-  const panel = page.getByRole("tabpanel");
   await openFinish(page);
   const layers = page.locator(".area canvas[aria-hidden]");
   const handle = page.locator(".frame .handle");
@@ -474,7 +474,7 @@ test("a border and a date from the Edit panel are on the large picture and in th
   await expect.poll(async () => (await height()) / whole).toBeCloseTo(24 / 26.5, 2);
 
   // Its camera wrote 2 January 2026 into it. The original has no date, whatever is compared.
-  await choose(page, "Date in the corner", "Day of the photo");
+  await choose(page, "Date", "Day of the photo");
   await expect(layers).toHaveCount(2);
   await handle.focus();
 
@@ -492,8 +492,21 @@ test("a border and a date from the Edit panel are on the large picture and in th
   await page.keyboard.up("Space");
   await expect(layers).toHaveCount(2);
 
-  await choose(page, "Date in the corner", "Another day");
-  await panel.getByLabel("Day", { exact: true }).fill("1998-07-05");
+  await choose(page, "Date", "Another day");
+  await chooseDay(page, "1998-07-05");
+
+  // With keys as well, which are no shortcuts of the app in there.
+  const day = page.getByRole("button", { name: /^Day \d/ });
+  await day.click();
+  await page.getByRole("dialog", { name: "Day" }).getByRole("button", { name: /^5 / }).focus();
+
+  for (const key of ["h", "ArrowRight", "Enter"]) {
+    await page.keyboard.press(key);
+  }
+
+  await expect(day).toHaveText("6 July 1998");
+  await expect(day).toBeFocused();
+  await chooseDay(page, "1998-07-05");
 
   // They are the same choices as in the Save window, and still there after a reload.
   await page.reload();
@@ -501,7 +514,7 @@ test("a border and a date from the Edit panel are on the large picture and in th
   await page.getByRole("button", { name: "Save", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Save" });
   await expect(dialog.getByRole("combobox", { name: "Border" })).toContainText("White");
-  await expect(dialog.getByLabel("Day", { exact: true })).toHaveValue("1998-07-05");
+  await expect(dialog.getByRole("button", { name: "Day 5 July 1998" })).toBeVisible();
   await choose(page, "File type", "PNG");
   const file = await save(page, "Save photo");
   expect(await colors(page, file.data, [[2, 2]])).toEqual([[255, 255, 255]]);
@@ -520,7 +533,6 @@ test("the border and the date fit the large picture in every view, and leave the
 }) => {
   await openApp(page);
   await addPhotos(page, "rotated.jpg");
-  const panel = page.getByRole("tabpanel");
   await openFinish(page);
   // The names are above the picture.
   await page.addStyleTag({ content: ".area .tag { display: none }" });
@@ -566,8 +578,8 @@ test("the border and the date fit the large picture in every view, and leave the
   const original = await show(half);
   await view("Fit").click();
   await choose(page, "Border", "White");
-  await choose(page, "Date in the corner", "Another day");
-  await panel.getByLabel("Day", { exact: true }).fill("1998-07-05");
+  await choose(page, "Date", "Another day");
+  await chooseDay(page, "1998-07-05");
   await fits(right);
   expect(await isDated(right)).toBe(true);
   expect(await isDated(half)).toBe(false);
@@ -595,6 +607,16 @@ test("the border and the date fit the large picture in every view, and leave the
   await view("Fit").click();
   await fits(area);
 
+  // With more space below the photo, all of it is still on the screen.
+  await choose(page, "Border", "Polaroid");
+  const column = await line(area, false);
+  const [start, end] = [column.indexOf("255,255,255"), column.lastIndexOf("255,255,255")];
+  expect(Math.abs(start - (column.length - 1 - end))).toBeLessThanOrEqual(2);
+  const thick = (rows: string[]) => rows.findIndex((color) => color !== "255,255,255");
+  const seen = column.slice(start, end + 1);
+  expect(thick(seen.toReversed()) / thick(seen)).toBeCloseTo(7.8 / 1.6, 0);
+  await choose(page, "Border", "White");
+
   // After a crop, the border is around what is left.
   await openTab(page, "Crop");
   await page.getByRole("button", { name: /right/i }).first().click();
@@ -614,44 +636,52 @@ test("saves a photo with a border and its date", async ({ page }) => {
   const without = await save(page, "Save photo");
   const [width, height] = (await look(page, without.data)).size as [number, number];
 
-  // A strip of 35 mm around 24 mm of picture.
-  await choose(page, "Border", "Edge of the film");
+  // A Polaroid has more space below the picture.
+  await choose(page, "Border", "Polaroid");
+  const unit = Math.min(width, height) / 24;
+  const [x, y, below] = [1.45, 1.6, 7.8].map((part) => Math.floor(part * unit)) as [
+    number,
+    number,
+    number,
+  ];
   await expect
     .poll(() => preview.evaluate((canvas: HTMLCanvasElement) => canvas.width / canvas.height))
-    .toBeCloseTo((width + height / 12) / ((height * 35) / 24), 1);
-  const strip = await save(page, "Save photo");
-  const unit = height / 24;
-  const [x, y] = [Math.floor(unit), Math.floor(5.5 * unit)];
-  expect((await look(page, strip.data)).size).toEqual([width + 2 * x, height + 2 * y]);
-  const middle: [number, number] = [width / 2 + x, height / 2 + y];
-
-  // Above and below: the base between two holes in the middle, and a hole next to it.
-  for (const row of [3 * unit, height + 2 * y - 3 * unit]) {
-    const [base, light] = await colors(page, strip.data, [
-      [middle[0], row],
-      [middle[0] + 2.4 * unit, row],
-    ]);
-    expect(Math.max(...base!)).toBeLessThan(20);
-    expect(light).toEqual([255, 255, 255]);
-  }
+    .toBeCloseTo((width + 2 * x) / (height + y + below), 1);
+  const instant = await save(page, "Save photo");
+  expect((await look(page, instant.data)).size).toEqual([width + 2 * x, height + y + below]);
+  const paper: [number, number][] = [
+    [x - 1, height / 2],
+    [width + x, height / 2],
+    [width / 2, y - 1],
+    [width / 2, height + y],
+    [width / 2, height + y + below - 1],
+  ];
+  expect(await colors(page, instant.data, paper)).toEqual(paper.map(() => [255, 255, 255]));
 
   // All of the photo is as it was, up to its edges.
   const grid = Array.from({ length: 2000 }, (_, i): [number, number] => [
     (i * 397) % width,
     Math.round((i * (height - 1)) / 1999),
   ]);
-  expect(
-    await colors(
-      page,
-      strip.data,
-      grid.map(([left, top]) => [left + x, top + y]),
-    ),
-  ).toEqual(await colors(page, without.data, grid));
-  expect(await orange(page, strip.data, [0, 0, width / 2, 2 * unit])).toBeGreaterThan(200);
+  const inside = grid.map(([left, top]): [number, number] => [left + x, top + y]);
+  const photo = await colors(page, without.data, grid);
+  expect(await colors(page, instant.data, inside)).toEqual(photo);
+
+  // Small letters on the border do not touch it either.
+  await choose(page, "Date", "Day of the photo");
+  await choose(page, "Look of the date", "On the border");
+  const printed = await save(page, "Save photo");
+  expect(await colors(page, printed.data, inside)).toEqual(photo);
+  const letters = Array.from({ length: 400 }, (_, i): [number, number] => [
+    width + x - i * 0.01 * unit,
+    height + y + below / 2,
+  ]);
+  const dark = (await colors(page, printed.data, letters)).filter(([red]) => red! < 120);
+  expect(dark.length).toBeGreaterThan(20);
 
   // The date is in the corner of the photo, and nowhere else.
   await choose(page, "Border", "None");
-  await choose(page, "Date in the corner", "Day of the photo");
+  await expect(page.getByRole("combobox", { name: "Look of the date" })).toContainText("Digital");
   const corner: [number, number, number, number] = [
     width * 0.6,
     height * 0.85,
@@ -666,12 +696,21 @@ test("saves a photo with a border and its date", async ({ page }) => {
   expect(await colors(page, stamped.data, top)).toEqual(await colors(page, without.data, top));
 
   // It is the day from the file: choosing the same one gives the same picture, and another one does not.
-  await choose(page, "Date in the corner", "Another day");
-  await page.getByLabel("Day", { exact: true }).fill("2026-01-02");
+  await choose(page, "Date", "Another day");
+  await chooseDay(page, "2026-01-02");
   expect((await save(page, "Save photo")).data.equals(stamped.data)).toBe(true);
-  await page.getByLabel("Day", { exact: true }).fill("2026-01-03");
+  await chooseDay(page, "2026-01-03");
   expect((await save(page, "Save photo")).data.equals(stamped.data)).toBe(false);
-  await choose(page, "Date in the corner", "Day of the photo");
+  await choose(page, "Date", "Day of the photo");
+
+  // Other digits and another order are other pictures.
+  await choose(page, "Order", "Day first");
+  const turned = await save(page, "Save photo");
+  expect(turned.data.equals(stamped.data)).toBe(false);
+  await choose(page, "Look of the date", "Dots");
+  const dotted = await save(page, "Save photo");
+  expect(dotted.data.equals(turned.data)).toBe(false);
+  expect(await orange(page, dotted.data, corner)).toBeGreaterThan(before + 200);
 
   // With a size, the border is part of it.
   await choose(page, "Border", "White");
@@ -710,11 +749,11 @@ test("saves a photo with a border and its date", async ({ page }) => {
   };
   expect(await dates(first)).toBeGreaterThan(50);
   await page.getByRole("button", { name: "This photo", exact: true }).click();
-  await choose(page, "Date in the corner", "Another day");
+  await choose(page, "Date", "Another day");
   await expect(page.getByText("found no date in the file")).toBeHidden();
-  await page.getByLabel("Day", { exact: true }).fill("1998-07-05");
+  await chooseDay(page, "1998-07-05");
   const chosen = await save(page, "Save photo");
-  await choose(page, "Date in the corner", "None");
+  await choose(page, "Date", "None");
   const bare = await save(page, "Save photo");
   expect(await dates(chosen.data)).toBeGreaterThan((await dates(bare.data)) + 50);
   // The one in the ZIP was saved without any date. After it come the names of all files.
@@ -727,8 +766,9 @@ test("a TIFF has the same border and date as a PNG", async ({ page }) => {
   await openApp(page);
   await addPhotos(page, "rotated.jpg");
   await page.getByRole("button", { name: "Save", exact: true }).click();
-  await choose(page, "Border", "Edge of the film");
-  await choose(page, "Date in the corner", "Another day");
+  await choose(page, "Border", "Polaroid");
+  await choose(page, "Date", "Another day");
+  await choose(page, "Look of the date", "On the border");
   await choose(page, "Size", "1080 pixels");
   await choose(page, "File type", "PNG");
   const png = await save(page, "Save photo");
@@ -737,7 +777,7 @@ test("a TIFF has the same border and date as a PNG", async ({ page }) => {
   const [width, height] = (await look(page, png.data)).size as [number, number];
   expect(tiff.data.length).toBeGreaterThan(width * height * 6);
   const pixels = tiff.data.subarray(tiff.data.length - width * height * 6);
-  // Letters, holes and digits, and the borders between the bands in which a TIFF is drawn.
+  // Border, photo and letters, and the borders between the bands in which a TIFF is drawn.
   const places = Array.from({ length: 4000 }, (_, i): [number, number] => [
     (i * 7919) % width,
     Math.floor((i * height) / 4000),

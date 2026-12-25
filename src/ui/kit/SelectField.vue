@@ -1,7 +1,8 @@
 <script setup lang="ts" generic="Value extends string | number">
-import { computed, nextTick, onBeforeUnmount, ref, useId, useTemplateRef, watch } from "vue";
+import { computed, nextTick, ref, useId, useTemplateRef, watch } from "vue";
 import type { Maker } from "../../films";
 import AppIcon from "./AppIcon.vue";
+import FieldPopup from "./FieldPopup.vue";
 import MakerBadge from "./MakerBadge.vue";
 
 /** One thing to choose. Neighbours with the same group get a heading together. */
@@ -25,17 +26,15 @@ const { label, choices, neutral } = defineProps<{
 }>();
 const model = defineModel<Value>({ required: true });
 
-const GAP = 4;
 const id = useId();
 const trigger = useTemplateRef<HTMLButtonElement>("trigger");
-const popup = useTemplateRef<HTMLDivElement>("popup");
+const popup = useTemplateRef("popup");
 const search = useTemplateRef<HTMLInputElement>("search");
 const open = ref(false);
 const query = ref("");
 const current = ref(0);
 /** Whether the mark was moved with keys. Then it has to be seen more clearly. */
 const byKeys = ref(false);
-const place = ref<Record<string, string>>({});
 /** Letters that were typed shortly after each other, to find a choice in a list without a search field. */
 let typed = "";
 let typedAt = 0;
@@ -69,22 +68,6 @@ const groups = computed(() => {
 // Another search has other choices, so the mark goes back to the first one.
 watch(query, () => goTo(0), { flush: "sync" });
 
-/** Below the button, or above it when there is more room. The keyboard of a phone can cover a part of the page. */
-function findPlace(): void {
-  const { left, top, bottom, width } = trigger.value!.getBoundingClientRect();
-  const { offsetTop, height } = window.visualViewport!;
-  const [first, last] = [offsetTop + GAP, offsetTop + height - GAP];
-  const [end, start] = [Math.min(top - GAP, last), Math.max(bottom + GAP, first)];
-  const isBelow = last - start >= Math.min(end - first, 320);
-
-  place.value = {
-    left: `${left}px`,
-    width: `${width}px`,
-    maxHeight: `${Math.min(isBelow ? last - start : end - first, 480)}px`,
-    ...(isBelow ? { top: `${start}px` } : { bottom: `${window.innerHeight - end}px` }),
-  };
-}
-
 /** Runs before the list is drawn, so that the very next key already belongs to it. */
 function prepare(event: ToggleEvent): void {
   open.value = event.newState === "open";
@@ -96,22 +79,11 @@ function prepare(event: ToggleEvent): void {
       0,
       choices.findIndex(({ value }) => value === model.value),
     );
-    findPlace();
   }
 }
 
-function listen(change: "addEventListener" | "removeEventListener"): void {
-  window[change]("resize", findPlace);
-  window[change]("scroll", scrolled, true);
-  window.visualViewport![change]("resize", findPlace);
-  window.visualViewport![change]("scroll", findPlace);
-}
-
 async function toggled(event: ToggleEvent): Promise<void> {
-  const isOpen = event.newState === "open";
-  listen(isOpen ? "addEventListener" : "removeEventListener");
-
-  if (isOpen) {
+  if (event.newState === "open") {
     // Safari does not focus a button that is clicked. With a finger, the keyboard only comes when it is asked for.
     const hasKeys = !window.matchMedia("(pointer: coarse)").matches;
     (hasKeys && search.value ? search.value : trigger.value!).focus();
@@ -119,29 +91,12 @@ async function toggled(event: ToggleEvent): Promise<void> {
   }
 }
 
-function close(): void {
-  popup.value?.hidePopover();
-}
-
-/** When the panel scrolls, the button moves away from its list. */
-function scrolled({ target }: Event): void {
-  if (target instanceof Element && target.contains(trigger.value)) {
-    close();
-  } else if (!(target instanceof Element)) {
-    findPlace();
-  }
-}
-
-function focusLeft({ relatedTarget, currentTarget }: FocusEvent): void {
-  if (relatedTarget && !(currentTarget as Element).contains(relatedTarget as Node)) {
-    close();
-  }
-}
+const close = () => popup.value?.close();
 
 async function goTo(index: number): Promise<void> {
   current.value = Math.min(found.value.length - 1, Math.max(0, index));
   await nextTick();
-  popup.value?.querySelector(".current")?.scrollIntoView({ block: "nearest" });
+  popup.value?.box?.querySelector(".current")?.scrollIntoView({ block: "nearest" });
 }
 
 function choose(value: Value): void {
@@ -173,7 +128,7 @@ function press(event: KeyboardEvent): void {
   if (!open.value) {
     if (key === "ArrowDown" || key === "ArrowUp") {
       event.preventDefault();
-      popup.value!.showPopover();
+      popup.value!.box!.showPopover();
     }
 
     return;
@@ -205,12 +160,10 @@ function press(event: KeyboardEvent): void {
     find(key.toLowerCase());
   }
 }
-
-onBeforeUnmount(() => listen("removeEventListener"));
 </script>
 
 <template>
-  <div class="select" @focusout="focusLeft">
+  <div class="select" @focusout="popup?.focusLeft($event)">
     <span v-show="!hideLabel" :id="`${id}-label`" @click="trigger!.focus()">{{ label }}</span>
     <div class="box">
       <button
@@ -240,12 +193,10 @@ onBeforeUnmount(() => listen("removeEventListener"));
         <AppIcon name="close" />
       </button>
     </div>
-    <div
+    <FieldPopup
       :id="`${id}-popup`"
       ref="popup"
-      class="popup"
-      popover="auto"
-      :style="place"
+      :trigger="trigger"
       @beforetoggle="prepare($event as ToggleEvent)"
       @toggle="toggled($event as ToggleEvent)"
     >
@@ -318,7 +269,7 @@ onBeforeUnmount(() => listen("removeEventListener"));
         </div>
       </div>
       <p v-if="found.length === 0" class="none" role="status">Nothing found.</p>
-    </div>
+    </FieldPopup>
   </div>
 </template>
 
@@ -368,29 +319,6 @@ onBeforeUnmount(() => listen("removeEventListener"));
 
 .box:has(.clear) .name {
   padding-right: var(--space-5);
-}
-
-.popup {
-  position: fixed;
-  inset: auto;
-  margin: 0;
-  overflow: hidden;
-  padding: 0;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--panel);
-  box-shadow: var(--float);
-  color: var(--ink);
-}
-
-/* While it fades away, a press belongs to what is below. */
-.popup:not(:popover-open) {
-  pointer-events: none;
-}
-
-.popup:popover-open {
-  display: flex;
-  flex-direction: column;
 }
 
 .search {
@@ -467,26 +395,5 @@ onBeforeUnmount(() => listen("removeEventListener"));
   padding: var(--space-4);
   color: var(--muted);
   text-align: center;
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .popup {
-    transition:
-      opacity var(--quick),
-      transform var(--quick),
-      overlay var(--quick) allow-discrete,
-      display var(--quick) allow-discrete;
-  }
-
-  .popup:not(:popover-open) {
-    opacity: 0;
-  }
-
-  @starting-style {
-    .popup:popover-open {
-      opacity: 0;
-      transform: translateY(-4px);
-    }
-  }
 }
 </style>

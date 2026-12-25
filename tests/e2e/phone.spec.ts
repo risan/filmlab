@@ -393,8 +393,8 @@ test("borders and dates fit into the save window of a phone", async ({ page }) =
   await openApp(page);
   await page.getByRole("button", { name: "Save", exact: true }).tap();
   const dialog = page.getByRole("dialog", { name: "Save" });
-  await choose(page, "Border", "Edge of the film");
-  await choose(page, "Date in the corner", "Another day");
+  await choose(page, "Border", "Polaroid");
+  await choose(page, "Date", "Another day");
 
   for (const width of [412, 320]) {
     await page.setViewportSize({ width, height: 640 });

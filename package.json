@@ -24,6 +24,7 @@
   "dependencies": {
     "@colorhythm/libraw-wasm": "^1.1.1",
     "@fontsource-variable/archivo": "^5.3.1",
+    "cally": "^0.10.1",
     "libheif-js": "^1.23.7",
     "vue": "^3.5.48"
   },

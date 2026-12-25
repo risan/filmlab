@@ -301,13 +301,15 @@ function zoomTo(next: number, clientX?: number, clientY?: number): void {
     clientX === undefined
       ? 0
       : (((clientX - rect.left) * density.value) % areaWidth) - areaWidth / 2;
-  const py =
-    clientY === undefined ? 0 : (clientY - rect.top) * density.value - canvas.value!.height / 2;
+  const middle = canvas.value!.height / 2;
+  const y = clientY === undefined ? middle : (clientY - rect.top) * density.value;
+  // Around a wide lower border, the fitted picture is higher than the middle.
+  const from = y - (clientY === undefined ? middle : box.top + box.height / 2);
   const { width, height } = pictureSize();
   // Starts from what is on screen. The wanted centre can be outside of what the last drawing allowed.
   move(
     box.centerX + px / (width * box.scale) - px / (width * target),
-    box.centerY + py / (height * box.scale) - py / (height * target),
+    box.centerY + from / (height * box.scale) - (y - middle) / (height * target),
     target,
   );
   zoom.value = target;
@@ -323,12 +325,12 @@ function pictureSize(): { width: number; height: number } {
 
 function fitScale(): number {
   const { width, height } = pictureSize();
-  const { x, y } = margins.value?.(width, height) ?? { x: 0, y: 0 };
+  const { x, top, bottom } = margins.value?.(width, height) ?? { x: 0, top: 0, bottom: 0 };
   const { width: canvasWidth, height: canvasHeight } = canvas.value!;
 
   return Math.min(
     (compare.value === "beside" ? canvasWidth / 2 : canvasWidth) / (width + 2 * x),
-    canvasHeight / (height + 2 * y),
+    canvasHeight / (height + top + bottom),
   );
 }
 
@@ -680,7 +682,7 @@ defineExpose({ hold, toggleZoom });
 
 .area {
   position: relative;
-  flex: 1;
+  flex: 1 1 0px;
   min-height: 0;
   margin: var(--space-4) var(--space-4) 0;
   overflow: hidden;

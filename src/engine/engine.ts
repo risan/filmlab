@@ -53,8 +53,15 @@ export interface Stage {
   centerY: number;
   /** Shows the photo without its crop, for choosing one. */
   whole: boolean;
-  /** Space to leave on each side of a picture with this size, when it is fitted to the screen. */
-  margins?: (width: number, height: number) => { x: number; y: number };
+  /** Space to leave around a picture with this size, when it is fitted to the screen. */
+  margins?: (width: number, height: number) => Margins;
+}
+
+/** The space around a picture. Left and right have the same. */
+export interface Margins {
+  x: number;
+  top: number;
+  bottom: number;
 }
 
 export interface Layout {
@@ -475,14 +482,26 @@ export class Engine {
     });
   }
 
+  private margins(width: number, height: number): Margins {
+    return this.stage.margins?.(width, height) ?? { x: 0, top: 0, bottom: 0 };
+  }
+
+  /** The row of the canvas where the picture starts. With more space below than above, it is not in the middle. */
+  private topOf(view: View): number {
+    const { top, bottom } = this.margins(view.frameWidth, view.frameHeight);
+    const free = this.canvas.height - view.height;
+
+    return Math.round((free - Math.min(free, bottom - top)) / 2);
+  }
+
   private view({ width: fullWidth, height: fullHeight }: Framing): View {
     const areaWidth =
       this.stage.compare === "beside" ? Math.floor(this.canvas.width / 2) - 2 : this.canvas.width;
     const areaHeight = this.canvas.height;
-    const { x, y } = this.stage.margins?.(fullWidth, fullHeight) ?? { x: 0, y: 0 };
+    const { x, top, bottom } = this.margins(fullWidth, fullHeight);
     const scale =
       this.stage.zoom ||
-      Math.min(areaWidth / (fullWidth + 2 * x), areaHeight / (fullHeight + 2 * y));
+      Math.min(areaWidth / (fullWidth + 2 * x), areaHeight / (fullHeight + top + bottom));
     const frameWidth = Math.max(1, Math.round(fullWidth * scale));
     const frameHeight = Math.max(1, Math.round(fullHeight * scale));
     const width = Math.min(frameWidth, areaWidth);
@@ -553,6 +572,7 @@ export class Engine {
     }
 
     const left = Math.round((canvas.width - view.width) / 2);
+    const top = this.topOf(view);
     const split = stage.original
       ? canvas.width
       : stage.compare === "slider"
@@ -565,9 +585,9 @@ export class Engine {
       stage.compare === "beside" && !stage.original
         ? { kind: "beside" }
         : { kind: "single", split },
+      top,
       this.background,
     );
-    const top = Math.round((canvas.height - view.height) / 2);
     const beside = stage.compare === "beside" && !stage.original;
     this.onLayout({
       result: {
@@ -649,7 +669,7 @@ export class Engine {
     const { view, shot } = shown;
     const areaWidth = this.stage.compare === "beside" ? canvas.width / 2 : canvas.width;
     const left = Math.floor((x % areaWidth) - (areaWidth - view.width) / 2);
-    const top = Math.floor(y - (canvas.height - view.height) / 2);
+    const top = Math.floor(y - this.topOf(view));
 
     if (left < 0 || top < 0 || left >= view.width || top >= view.height) {
       return undefined;

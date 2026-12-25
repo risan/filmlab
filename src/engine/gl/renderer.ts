@@ -220,7 +220,14 @@ export class Renderer {
   }
 
   /** Draws a finished picture on the visible canvas. */
-  present(shot: Shot, film: Target, view: View, mode: SplitMode, background: Vec3): void {
+  present(
+    shot: Shot,
+    film: Target,
+    view: View,
+    mode: SplitMode,
+    top: number,
+    background: Vec3,
+  ): void {
     const { gl } = this.context;
     const { width, height } = this.canvas;
     this.clear(background);
@@ -241,9 +248,8 @@ export class Renderer {
 
     for (const area of areas) {
       const x = Math.round(area.left + (area.width - view.width) / 2);
-      const y = Math.round((height - view.height) / 2);
-      gl.scissor(x, height - y - view.height, view.width, view.height);
-      program.float("uOffset", x, y).float("uSplit", area.split).draw();
+      gl.scissor(x, height - top - view.height, view.width, view.height);
+      program.float("uOffset", x, top).float("uSplit", area.split).draw();
     }
 
     gl.disable(gl.SCISSOR_TEST);

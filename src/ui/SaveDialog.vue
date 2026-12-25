@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, reactive, ref, shallowRef, toRaw, useTemplateRef, watch } from "vue";
 import { filmCard } from "../films";
-import { finish, frameOf, numberOf, shownDay } from "../finish";
+import { finish, frameOf, shownDay } from "../finish";
 import { dayOf, loadFrameFont } from "../frame";
 import {
   Batch,
@@ -86,7 +86,7 @@ const shownFrame = computed(
   () =>
     isOpen.value &&
     active.value?.thumbnail &&
-    frameOf(numberOf(active.value), settingsOf(active.value), finish.border, shownDay.value),
+    frameOf(settingsOf(active.value), finish, shownDay.value),
 );
 
 function open(): void {
@@ -135,7 +135,6 @@ async function save(): Promise<void> {
     return {
       source,
       settings,
-      number: numberOf(photo),
       name: exportName(source, filmCard(settings.film).name, choice.format),
     };
   });
@@ -147,11 +146,11 @@ async function save(): Promise<void> {
   forget();
   progress.value = { done: 0, total: jobs.length };
 
-  if (added.border === "film") {
+  if (added.stamp !== "none") {
     await loadFrameFont();
   }
 
-  for (const [index, { source, settings, number, name }] of jobs.entries()) {
+  for (const [index, { source, settings, name }] of jobs.entries()) {
     progress.value = { done: index, total: jobs.length };
 
     try {
@@ -162,7 +161,7 @@ async function save(): Promise<void> {
         settings,
         choice,
         () => !run.stopped,
-        frameOf(number, settings, added.border, added.stamp === "own" ? added.ownDay : day),
+        frameOf(settings, added, added.stamp === "own" ? added.ownDay : day),
       );
 
       if (!run.stopped) {
