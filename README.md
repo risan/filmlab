@@ -5,8 +5,8 @@ numbers that the film makers publish. No photo ever leaves the device.
 
 **Try it: [filmlab.risanb.com](https://filmlab.risanb.com)**
 
-- 53 films: colour negative (Portra 400, Gold 200, Ektar 100, CineStill 800T), slide (Velvia 50, Provia 100F,
-  Kodachrome 64), black and white (Tri-X 400, HP5 Plus) and cinema (Vision3 500T)
+- 63 films: colour negative (Portra 400, Gold 200, Ektar 100, CineStill 800T), slide (Velvia 50, Provia 100F,
+  Kodachrome 64), infrared (Aerochrome), black and white (Tri-X 400, HP5 Plus) and cinema (Vision3 500T)
 - Negatives scanned by a photo lab, or printed on one of 9 papers
 - Opens JPEG, HEIC, WebP, PNG, AVIF and RAW (DNG, Apple ProRAW, CR3, NEF, ARW, RAF and more)
 - See your photo on up to four films at once, large and next to each other, and zoom into the same detail on all of them

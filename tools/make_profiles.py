@@ -4,6 +4,7 @@
 - CineStill 800T: Kodak Vision3 500T without its remjet layer, so without halation protection. CineStill sells
   it for C-41 chemistry, which develops it to a higher contrast.
 - Kodak T-MAX 400, Fomapan 100 and 400: built from the curves traced by digitize_black_white.py.
+- Ilford Delta 100 and XP2 Super: built from the curves traced by digitize_ilford.py.
 
 Usage: python make_profiles.py   (needs spektrafilm installed; writes into tools/data/)
 """
@@ -192,6 +193,8 @@ BLACK_WHITE = {
     "kodak_tmax_400": ("Kodak T-MAX 400", "Kodak publication F-4043, February 2016: D-76, 8 minutes."),
     "foma_fomapan_100": ("Fomapan 100 Classic", "Foma data sheet: Microphen, 5 minutes."),
     "foma_fomapan_400": ("Fomapan 400 Action", "Foma data sheet: Microphen, 7 minutes."),
+    "ilford_delta_100": ("Ilford Delta 100", "Ilford data sheet, September 2002: ID-11 stock, 8.5 minutes."),
+    "ilford_xp2_super": ("Ilford XP2 Super", "Ilford data sheet: C-41 chemistry."),
 }
 
 

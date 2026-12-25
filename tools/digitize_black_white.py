@@ -106,7 +106,8 @@ def main():
             foma_400, 135, (344.4, 451.9, 542.0, 435.5), [119], (330.9, 23.97, 329.7, 48.0), 696
         ),
     }
-    OUTPUT.write_text(json.dumps(curves))
+    # digitize_ilford.py keeps its films in the same file.
+    OUTPUT.write_text(json.dumps(json.loads(OUTPUT.read_text()) | curves))
     print("wrote", OUTPUT)
 
 

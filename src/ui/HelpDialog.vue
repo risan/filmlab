@@ -88,7 +88,9 @@ defineExpose({ open: () => dialog.value!.showModal() });
       were compared with real scans of Portra 400. Phones already edit their pictures, so the result
       is close, not identical, to a real roll. RAW photos give the best match. No data is published
       for CineStill: 800T is built from Kodak Vision3 500T, the film it is made from. CineStill
-      400D, Lomography 100, Superia 200 and Phoenix 200 are less exact than the others.{{ " " }}
+      400D, Lomography 100, both LomoChrome films, Superia 200 and Phoenix 200 are less exact than
+      the others. Aerochrome is a guess: it saw infrared light, which phones do not record, so here
+      everything green turns red.{{ " " }}
       <a href="/films/" target="_blank" rel="noopener">See all films with pictures and data</a>.
     </p>
     <h3>Who made it</h3>

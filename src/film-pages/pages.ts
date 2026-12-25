@@ -43,6 +43,11 @@ const SPEEDS: Record<string, string> = {
   ilford_hp5_plus: "ISO 400",
   ilford_fp4_plus: "ISO 125",
   ilford_delta_3200: "ISO 1000, made to be used at 3200",
+  fujifilm_reala_ace: "ISO 100",
+  ilford_xp2_super: "ISO 400",
+  kodak_aerochrome_1443: "ISO 400",
+  lomography_lomochrome_metropolis: "ISO 100 to 400",
+  lomography_lomochrome_turquoise: "ISO 100 to 400",
   kodak_doublex: "ISO 250 in daylight, 200 in artificial light",
   kodak_portra_800_push1: "ISO 800, developed for 1600",
   kodak_portra_800_push2: "ISO 800, developed for 3200",
@@ -55,6 +60,10 @@ const NOTES: Record<string, string> = {
   lomography_color_100: LESS_EXACT,
   fujifilm_superia_200: LESS_EXACT,
   harman_phoenix_200: LESS_EXACT,
+  lomography_lomochrome_metropolis: LESS_EXACT,
+  lomography_lomochrome_turquoise: LESS_EXACT,
+  kodak_aerochrome_1443:
+    "The real film saw infrared light, which plants reflect strongly and a phone does not record. Here it is guessed: what is green counts as a plant, so other green things turn red as well.",
 };
 const FOR_LAMPS = new Set([
   "cinestill_800t",

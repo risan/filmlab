@@ -17,7 +17,7 @@ const CONTROLS = [...FILM, ...[...EDIT, ...DARKROOM].flatMap((group) => group.co
 
 it("shows every film in one group, with a name and a text of its own", () => {
   const [, , ...kinds] = FILM_GROUPS;
-  expect(kinds.map((kind) => filmsIn(kind).length)).toEqual([24, 11, 10, 8]);
+  expect(kinds.map((kind) => filmsIn(kind).length)).toEqual([30, 13, 12, 8]);
   expect(
     kinds
       .flatMap((kind) => filmsIn(kind))
