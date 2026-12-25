@@ -455,6 +455,85 @@ const orange = (page: Page, picture: Buffer, part: [number, number, number, numb
     [picture.toString("base64"), part] as const,
   );
 
+test("a border and a date from the Edit panel are on the large picture and in the file", async ({
+  page,
+}) => {
+  await openApp(page);
+  await addPhotos(page, "rotated.jpg");
+  await openTab(page, "Edit");
+  const title = page.locator("summary", { hasText: "Border and date" });
+  await title.click();
+  const layers = page.locator(".area canvas[aria-hidden]");
+  const handle = page.locator(".frame .handle");
+  const height = async () => (await handle.boundingBox())!.height;
+  await expect(layers).toHaveCount(0);
+  const whole = await height();
+  await choose(page, "Border", "White");
+  await expect(layers).toHaveCount(1);
+  // The photo gets smaller, so the border is on the screen as well: 24 parts of 26.5.
+  await expect.poll(async () => (await height()) / whole).toBeCloseTo(24 / 26.5, 2);
+  // Every pixel that has a colour is white, and there is a frame of them around the photo.
+  const seen = () =>
+    layers.first().evaluate((canvas: HTMLCanvasElement) => {
+      const { data } = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height);
+      let [white, other] = [0, 0];
+
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i + 3]! > 0) {
+          if (data[i]! + data[i + 1]! + data[i + 2]! === 765) {
+            white++;
+          } else {
+            other++;
+          }
+        }
+      }
+
+      return { white: white > 5000, other };
+    });
+  await expect.poll(seen).toEqual({ white: true, other: 0 });
+
+  // Its camera wrote 2 January 2026 into it. The original has no date, whatever is compared.
+  await choose(page, "Date in the corner", "Day of the photo");
+  await expect(layers).toHaveCount(2);
+  await handle.focus();
+
+  for (let i = 0; i < 10; i++) {
+    await page.keyboard.press("ArrowRight");
+  }
+
+  const box = (await handle.boundingBox())!;
+  const area = (await page.locator(".area").boundingBox())!;
+  const clip = await layers.last().evaluate((canvas) => getComputedStyle(canvas).clipPath);
+  expect(Number(/([\d.]+)px\)$/.exec(clip)![1])).toBeCloseTo(box.x + box.width / 2 - area.x, 0);
+  await page.getByRole("button", { name: "Hold for original" }).focus();
+  await page.keyboard.down("Space");
+  await expect(layers).toHaveCount(1);
+  await page.keyboard.up("Space");
+  await expect(layers).toHaveCount(2);
+
+  // They are the same choices as in the Save window, and still there after a reload.
+  await page.reload();
+  await expect(layers).toHaveCount(2);
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Save" });
+  await expect(dialog.getByRole("combobox", { name: "Border" })).toContainText("White");
+  await expect(dialog.getByRole("combobox", { name: "Date in the corner" })).toContainText(
+    "Day of the photo",
+  );
+  await choose(page, "File type", "PNG");
+  const file = await save(page, "Save photo");
+  expect(await colors(page, file.data, [[2, 2]])).toEqual([[255, 255, 255]]);
+  await dialog.getByRole("button", { name: "Close" }).click();
+
+  await openTab(page, "Crop");
+  await expect(layers).toHaveCount(0);
+  await openTab(page, "Edit");
+  await title.click();
+  await page.getByRole("button", { name: "Reset border and date" }).click();
+  await expect(layers).toHaveCount(0);
+  await expect.poll(async () => Math.abs((await height()) - whole)).toBeLessThan(1);
+});
+
 test("saves a photo with a border and its date", async ({ page }) => {
   const watch = await openApp(page);
   // Its camera wrote 2 January 2026 into it.

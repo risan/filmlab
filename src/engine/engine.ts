@@ -53,6 +53,8 @@ export interface Stage {
   centerY: number;
   /** Shows the photo without its crop, for choosing one. */
   whole: boolean;
+  /** Space to leave on each side of a picture with this size, when it is fitted to the screen. */
+  margins?: (width: number, height: number) => { x: number; y: number };
 }
 
 export interface Layout {
@@ -471,7 +473,10 @@ export class Engine {
     const areaWidth =
       this.stage.compare === "beside" ? Math.floor(this.canvas.width / 2) - 2 : this.canvas.width;
     const areaHeight = this.canvas.height;
-    const scale = this.stage.zoom || Math.min(areaWidth / fullWidth, areaHeight / fullHeight);
+    const { x, y } = this.stage.margins?.(fullWidth, fullHeight) ?? { x: 0, y: 0 };
+    const scale =
+      this.stage.zoom ||
+      Math.min(areaWidth / (fullWidth + 2 * x), areaHeight / (fullHeight + 2 * y));
     const frameWidth = Math.max(1, Math.round(fullWidth * scale));
     const frameHeight = Math.max(1, Math.round(fullHeight * scale));
     const width = Math.min(frameWidth, areaWidth);

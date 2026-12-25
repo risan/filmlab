@@ -38,7 +38,7 @@ defineExpose({ open: () => dialog.value!.showModal() });
         photo to others.
       </li>
       <li>
-        Change what you like under Edit, then save. There you can also add a border or a date. The
+        Change what you like under Edit, where you can also add a border or a date. Then save. The
         original file stays as it is.
       </li>
     </ol>
