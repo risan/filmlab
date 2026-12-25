@@ -142,24 +142,20 @@ def load(stock):
     profile = json.loads(source.read_text())
     profile["info"]["name"] = NAMES.get(stock, profile["info"]["name"].removesuffix(" (experimental)"))
 
-    if stock == INFRARED_FILM:
-        profile["data"]["log_sensitivity"] = infrared_sensitivity(profile)
-
     return profile
 
 
-def infrared_sensitivity(profile):
+def infrared_sensitivity(wavelengths):
     """What the layers see through the yellow filter that Kodak asks for: infrared, red and green light.
 
     Negs' profile uses green light in place of infrared, and blue in place of green. Most things reflect about as much
     infrared as red light, so the infrared layer gets that, and `infrared` adds what leaves reflect. The guessed
     spectra cannot be trusted at 700 nm and more: there, a blue sky would be bright.
     """
-    wavelengths = array(profile["data"]["wavelengths"])
     red, green = (np.exp(-0.5 * ((wavelengths - peak) / 20) ** 2) for peak in (640, 545))
     layers = np.stack([red, red, green], axis=1)
 
-    return np.log10(np.maximum(layers, 1e-9)).tolist()
+    return np.log10(np.maximum(layers, 1e-9))
 
 
 def infrared(size):
@@ -172,7 +168,8 @@ def infrared(size):
     xyz = np.concatenate([xy, 1 - xy.sum(-1, keepdims=True)], axis=-1)
     red, green, blue = np.moveaxis(np.maximum(xyz @ XYZ_TO_RGB.T, 0), -1, 0)
     excess = (2 * green - red - blue) / (red + green + blue)
-    leaf = np.clip(excess / 0.4, 0, 1)
+    # Every point of the table around gray has to stay at 1, or grays would turn pink.
+    leaf = np.clip((excess - 0.08) / 0.32, 0, 1)
 
     return 1 + (LEAF_INFRARED - 1) * leaf**2 * (3 - 2 * leaf)
 
@@ -222,6 +219,11 @@ def floats(values):
 
 def exposure_lut(profile, sensitivity):
     """Layer exposures for every chromaticity, on spektrafilm's square chromaticity grid."""
+    is_infrared = profile["info"]["stock"] == INFRARED_FILM
+
+    if is_infrared:
+        sensitivity = infrared_sensitivity(array(profile["data"]["wavelengths"]))
+
     lut = compute_reflectance_tc_lut(
         SPECTRA,
         np.nan_to_num(10**sensitivity),
@@ -233,9 +235,8 @@ def exposure_lut(profile, sensitivity):
     small = np.stack([map_coordinates(lut[..., k], coords, order=3, mode="nearest") for k in range(3)], axis=-1)
     x, y = _illuminant_to_xy("D65")
 
-    if profile["info"]["stock"] == INFRARED_FILM:
-        # With the curves from Negs a gray card would be slightly red.
-        small[..., 0] *= 0.93 * infrared(TC_SIZE)
+    if is_infrared:
+        small[..., 0] *= infrared(TC_SIZE)
 
     # The app multiplies this with X + Y + Z. A gray card must expose every layer to exactly 1.
     return np.maximum(small, 0) * y / MIDGRAY

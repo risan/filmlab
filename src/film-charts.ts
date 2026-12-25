@@ -30,6 +30,8 @@ const LAYERS = [
 const DYES = ["Cyan dye", "Magenta dye", "Yellow dye"];
 /** Data sheets stop here too: such a layer sees less than a thousandth of the light. */
 const NOT_SENSITIVE = -3.5;
+/** What it sees is guessed from the colours of a photo, so there is no curve to show. */
+const INFRARED_FILM = "kodak_aerochrome_1443";
 const CURVE_STEP = 8;
 const wavelengths = Array.from({ length: WAVELENGTHS }, (_, i) => 380 + i * 5);
 const curveSamples = Array.from(
@@ -68,14 +70,17 @@ export function filmCharts(film: FilmData, settings: Settings): FilmChart[] {
       yLabel: "Density",
       xTicks: [-4, -2, 0, 2, 4],
     },
-    {
+  ];
+
+  if (id !== INFRARED_FILM) {
+    charts.push({
       title: "Spectral sensitivity",
       about: `Which colours of light ${mono ? "the film" : "each layer"} reacts to, on a log scale. Zero is the strongest reaction.`,
       series: layers((k) => spectral(film.sensitivity, k, NOT_SENSITIVE)),
       yLabel: "Log sensitivity",
       ...overWavelengths,
-    },
-  ];
+    });
+  }
 
   if (!mono) {
     charts.push({

@@ -126,7 +126,7 @@ defineExpose({ open: () => dialog.value!.showModal() });
         <a href="/film-data-license.txt" target="_blank">Who made which film</a>
       </li>
       <li>
-        <b>Changed here:</b> rewritten for the browser, a lab scan, five more films, new grain and
+        <b>Changed here:</b> rewritten for the browser, a lab scan, seven more films, new grain and
         dye coupler values
       </li>
       <li><b>Film Lab itself:</b> code GPL-3.0, film data CC BY-SA 4.0</li>

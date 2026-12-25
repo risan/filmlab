@@ -1,4 +1,4 @@
-{"version": "3a454af6da5a", "tcSize": 64, "grainSamples": 64,
+{"version": "7b9bc7f4f243", "tcSize": 64, "grainSamples": 64,
 "papers": [
   {"id": "kodak_portra_endura", "name": "Kodak Professional Portra Endura", "mono": false, "light": "D50"},
   {"id": "kodak_endura_premier", "name": "Kodak Professional Endura Premier", "mono": false, "light": "D50"},

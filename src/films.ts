@@ -91,7 +91,7 @@ const ABOUT: Record<string, string> = {
   ilford_hp5_plus: "Flexible and forgiving, with soft grays and visible grain.",
   ilford_fp4_plus: "Fine grain and rich middle tones.",
   ilford_delta_3200: "For very little light. Large, rough grain.",
-  ilford_delta_100: "Modern film with fine grain, clear contrast and sharp detail.",
+  ilford_delta_100: "Modern film with fine grain and clear contrast.",
   ilford_xp2_super: "Black and white film that any colour lab can develop. Smooth, light tones.",
   fujifilm_acros_100_ii: "Extremely fine grain and clean, bright tones.",
   foma_fomapan_100: "Made in Czechia. An older look, with clear contrast.",

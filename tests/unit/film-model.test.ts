@@ -87,6 +87,10 @@ describe("film model behaviour", () => {
 
     expect(blue![2] - Math.max(blue![0], blue![1])).toBeGreaterThan(0.1);
     expect(Math.min(yellow![0], yellow![1]) - yellow![2]).toBeGreaterThan(0.3);
+
+    // What is only a little green is no plant.
+    const [plain, greenish] = simulate([...grays(0.184), [0.18, 0.19, 0.18]], { film });
+    expect(greenish![0]).toBeLessThan(plain![0] + 0.02);
   });
 
   it("keeps black and white film gray, whatever is set for colour film", () => {
