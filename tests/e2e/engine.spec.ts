@@ -1312,7 +1312,7 @@ test("clarity sees the whole photo, so tiles and sizes match", async ({ page }) 
       const flat = { ...harness.FLAT, strength: 0, clarity };
       const { width } = await harness.develop(file, flat, { longSide });
 
-      return Array.from({ length: 48 }, (_, i) => {
+      return Array.from({ length: 1200 }, (_, i) => {
         const x = Math.round(((i + 0.5) / 48) * width) - 1;
 
         return harness.measure({ x, y: 10, width: 2, height: 4 }).mean[0];
@@ -1591,6 +1591,299 @@ test("a comparison keeps fine patterns, also when the viewer has loaded a larger
   // One white line on two black ones is 85, or 156 when the light itself is added up. Only gaps would be 0.
   expect(mean).toBeGreaterThan(70);
   expect(mean).toBeLessThan(170);
+});
+
+test("a close-up in the comparison is the same picture as in the viewer, and stays sharp", async ({
+  page,
+}) => {
+  const result = await page.evaluate(async () => {
+    const { harness } = window;
+    const { engine, canvas } = harness;
+    const { DEFAULTS } = await import("/src/engine/settings.ts" as string);
+    const settings = { ...DEFAULTS, film: "fujifilm_velvia_50", softness: 0, grain: 0 };
+    const lines = Array.from({ length: 100 }, (_, i) => ({
+      x: 2000 + i * 4,
+      y: 1300,
+      width: 2,
+      height: 400,
+      color: "rgb(220 120 60)",
+    }));
+    const file = await harness.paint(4400, 3000, [
+      { x: 0, y: 0, width: 4400, height: 3000, color: "rgb(40 60 90)" },
+      ...lines,
+    ]);
+    const size = { width: 440, height: 300 };
+    [canvas.width, canvas.height] = [size.width, size.height];
+    const fit = { ...engine.stage, compare: "off" as const, original: false };
+    engine.stage = fit;
+    engine.update(settings, false);
+    await engine.show({ id: "close", file, seed: 1 });
+    await harness.lookAtScreen();
+    const target = document.createElement("canvas");
+    const place = { zoom: 10, x: 0.5, y: 0.5 };
+    const read = () =>
+      target.getContext("2d")!.getImageData(0, 0, target.width, target.height).data;
+    const noise = (data: Uint8ClampedArray) => {
+      const reds = Array.from({ length: 80 }, (_, x) => data[(150 * target.width + 180 + x) * 4]!);
+      const mean = reds.reduce((sum, red) => sum + red) / 80;
+
+      return Math.sqrt(reds.reduce((sum, red) => sum + (red - mean) ** 2, 0) / 80);
+    };
+    let times = 0;
+    const isThere = new Promise<void>((resolve) => {
+      engine.onFullSize = () => {
+        times++;
+        resolve();
+      };
+    });
+    const draw = (at = place) => engine.drawOpen(target, settings, size, () => true, at);
+    engine.setComparing(true);
+    await draw();
+    const soft = noise(read());
+    await isThere;
+    // The viewer behind the window shows the whole photo, and needs no details for itself.
+    engine.invalidate();
+    await harness.lookAtScreen();
+    await draw();
+    const close = read();
+    const sharp = noise(close);
+    await draw({ ...place, x: 0.45 });
+    engine.invalidate();
+    await harness.lookAtScreen();
+    await draw();
+    const again = noise(read());
+    engine.setComparing(false);
+    await harness.lookAtScreen();
+    const viewer = engine as unknown as { full?: object; open: { detail?: object } };
+    const isFree = !viewer.full && !viewer.open.detail;
+
+    engine.stage = { ...fit, zoom: 1, centerX: 0.5, centerY: 0.5 };
+    engine.invalidate();
+
+    for (let i = 0; i < 200 && times < 2; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+
+    await harness.lookAtScreen();
+    const seen = harness.measure({ x: 0, y: 0, width: 440, height: 300 }).mean;
+    const mean = [0, 1, 2].map((k) => {
+      let sum = 0;
+
+      for (let i = k; i < close.length; i += 4) {
+        sum += close[i]!;
+      }
+
+      return sum / (close.length / 4);
+    });
+
+    return { soft, sharp, again, isFree, seen, mean };
+  });
+  expect(result.sharp).toBeGreaterThan(40);
+  // Safari makes photos smaller in a sharper way than the others.
+  expect(result.soft).toBeLessThan(result.sharp * 0.7);
+  expect(result.again).toBeCloseTo(result.sharp, 0);
+  expect(result.isFree, "the full size takes no memory afterwards").toBe(true);
+  result.mean.forEach((value, k) => expect(Math.abs(value - result.seen[k]!)).toBeLessThan(1));
+});
+
+test("a close-up gets the full size whenever it has more pixels, and gives it back when the viewer cannot use it", async ({
+  page,
+}) => {
+  const result = await page.evaluate(async () => {
+    const { harness } = window;
+    const { engine, canvas } = harness;
+    const { DEFAULTS } = await import("/src/engine/settings.ts" as string);
+    const viewer = engine as unknown as {
+      full?: { id: string; pixels?: object };
+      open: { detail?: { part: object }; decoded: { look: { linear: boolean } } };
+    };
+    const target = document.createElement("canvas");
+    const size = { width: 300, height: 200 };
+    const show = async (id: string, width: number, height: number) => {
+      const area = { x: 0, y: 0, width, height, color: "rgb(90 120 60)" };
+      const file = await harness.paint(width, height, [area]);
+      await engine.show({ id, file, seed: 1 });
+      await harness.lookAtScreen();
+
+      return file;
+    };
+    engine.update(DEFAULTS, false);
+    [canvas.width, canvas.height] = [300, 200];
+    engine.stage = { ...engine.stage, compare: "off", zoom: 0 };
+    engine.setComparing(true);
+
+    // Only a little larger than the picture that is always there.
+    await show("little", 2700, 1800);
+    const isThere = new Promise<void>((resolve) => {
+      engine.onFullSize = resolve;
+    });
+    const place = { zoom: 9, x: 0.5, y: 0.5 };
+    await engine.drawOpen(target, DEFAULTS, size, () => true, place);
+    await isThere;
+    await engine.drawOpen(target, DEFAULTS, size, () => true, place);
+    const little = viewer.open.detail !== undefined;
+
+    // This RAW photo is developed at half size first, with 2001 pixels.
+    await engine.show({ id: "half", file: await harness.raw(4001, 603, "stripes"), seed: 1 });
+    await harness.lookAtScreen();
+    const isDeveloped = new Promise<void>((resolve) => {
+      engine.onFullSize = resolve;
+    });
+    const narrow = { width: 300, height: 45 };
+    const closer = { ...place, zoom: 2300 / 300 };
+    const before = engine.photoSize;
+    await engine.drawOpen(target, DEFAULTS, narrow, () => true, closer);
+    await isDeveloped;
+    await harness.lookAtScreen();
+    await engine.drawOpen(target, DEFAULTS, narrow, () => true, closer);
+    const half = viewer.open.detail !== undefined;
+    // Another object would make the page draw all compared films again.
+    const isSameSize = before !== undefined && engine.photoSize === before;
+
+    // The window closes while the photo is still being decoded.
+    await show("late", 2700, 1800);
+    const decode = window.createImageBitmap.bind(window) as (
+      ...values: unknown[]
+    ) => Promise<ImageBitmap>;
+    let goOn = () => {};
+    const isHeld = new Promise<void>((resolve) => {
+      goOn = resolve;
+    });
+    let begun = 0;
+    let closed = 0;
+    window.createImageBitmap = (async (...values: unknown[]) => {
+      begun++;
+      await isHeld;
+      const bitmap = await decode(...values);
+      const close = bitmap.close.bind(bitmap);
+      bitmap.close = () => {
+        closed++;
+        close();
+      };
+
+      return bitmap;
+    }) as typeof window.createImageBitmap;
+    await engine.drawOpen(target, DEFAULTS, size, () => true, place);
+
+    for (let i = 0; i < 100 && begun === 0; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+
+    engine.setComparing(false);
+    await harness.lookAtScreen();
+    goOn();
+
+    for (let i = 0; i < 100 && closed < begun; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+
+    window.createImageBitmap = decode as typeof window.createImageBitmap;
+    const late = { begun: begun > 0, open: begun - closed, full: viewer.full !== undefined };
+    engine.setComparing(true);
+
+    return { little, half, isSameSize, late };
+  });
+  expect(result).toEqual({
+    little: true,
+    half: true,
+    isSameSize: true,
+    late: { begun: true, open: 0, full: false },
+  });
+});
+
+test("the comparison leaves nothing of a RAW photo that the viewer cannot draw", async ({
+  page,
+}) => {
+  const result = await page.evaluate(async () => {
+    const { harness } = window;
+    const { engine, canvas } = harness;
+    const { DEFAULTS } = await import("/src/engine/settings.ts" as string);
+    const viewer = engine as unknown as {
+      full?: { id: string; pixels?: object };
+      open: {
+        detail?: { part: { left: number; width: number }; smaller: boolean };
+        decoded: { look: { linear: boolean } };
+      };
+    };
+    const settings = { ...DEFAULTS, strength: 0, grain: 0 };
+    engine.update(settings, false);
+    engine.stage = { ...engine.stage, compare: "off", zoom: 0 };
+    // Stripes that the overview cannot show.
+    const stripes = Array.from({ length: 1200 }, (_, i) => {
+      return { x: i * 5, y: 0, width: 2, height: 4000, color: "rgb(200 200 200)" };
+    });
+    const file = await harness.paint(6000, 4000, stripes);
+    const target = document.createElement("canvas");
+    const compare = async (width: number, height: number, zoom: number) => {
+      await engine.drawOpen(target, settings, { width, height }, () => true, {
+        zoom,
+        x: 0.5,
+        y: 0.5,
+      });
+      const context = target.getContext("2d")!;
+      const { data } = context.getImageData(target.width / 2, target.height / 2, 60, 1);
+      const line = Array.from({ length: 60 }, (_, i) => data[i * 4]!);
+
+      return line.slice(1).reduce((sum, value, i) => sum + Math.abs(value - line[i]!), 0) / 59;
+    };
+    /** As after a RAW photo was decoded for the comparison. */
+    const open = async (id: string) => {
+      engine.setComparing(true);
+      engine.stage = { ...engine.stage, zoom: 0 };
+      [canvas.width, canvas.height] = [300, 200];
+      await engine.show({ id, file, seed: 1 });
+      await harness.lookAtScreen();
+      viewer.open.decoded.look = { ...viewer.open.decoded.look, linear: true };
+      const bitmap = await createImageBitmap(file);
+      const pixels = { kind: "bitmap", bitmap, width: 6000, height: 4000 };
+
+      return { id, pixels };
+    };
+    const kept = () => [viewer.full?.pixels, viewer.open.detail].filter(Boolean).length;
+
+    const wide = await open("wide");
+    viewer.full = { id: "wide" };
+    const soft = await compare(1800, 1200, 1.8);
+    viewer.full = wide;
+    await compare(300, 200, 20);
+    // With the usual extra around it, this is too much at once. The part from before is too small.
+    const sharp = await compare(1800, 1200, 1.8);
+
+    // This part covers what the viewer needs, but would get jagged there.
+    viewer.full = await open("jagged");
+    await compare(2400, 1600, 2);
+    const { part, smaller } = viewer.open.detail!;
+    const jagged = { smaller, covers: part.left <= 0.16 && part.left + part.width >= 0.84 };
+    [canvas.width, canvas.height] = [2550, 1500];
+    engine.stage = { ...engine.stage, zoom: 0.625 };
+    const during = kept();
+    engine.setComparing(false);
+    await harness.lookAtScreen();
+    const after = kept();
+
+    // The viewer looks at another place, and there is no memory for it.
+    viewer.full = await open("full");
+    await compare(1500, 1000, 2);
+    [canvas.width, canvas.height] = [600, 400];
+    engine.stage = { ...engine.stage, zoom: 1, centerX: 1, centerY: 0.5 };
+    const isLoaded = kept();
+    const memory = harness.watchMemory();
+    memory.broken = 0;
+    engine.setComparing(false);
+    await harness.lookAtScreen();
+
+    return { soft, sharp, jagged, during, after, isLoaded, failed: kept(), asked: memory.requests };
+  });
+  // Safari makes photos smaller in a sharper way than the others.
+  expect(result.sharp).toBeGreaterThan(result.soft * 1.4);
+  expect(result).toMatchObject({
+    jagged: { smaller: false, covers: true },
+    during: 2,
+    after: 0,
+    isLoaded: 2,
+    failed: 0,
+  });
+  expect(result.asked).toBeGreaterThan(0);
 });
 
 test("a comparison never shows another photo or crop than the one it was asked for", async ({

@@ -1,6 +1,6 @@
 import { shallowRef } from "vue";
 import type { Crop } from "../engine/crop";
-import type { Engine } from "../engine/engine";
+import type { Engine, Place } from "../engine/engine";
 import type { Settings } from "../engine/settings";
 import type { Vec3 } from "../engine/types";
 import type { Thumbnail } from "../io/decode";
@@ -15,6 +15,8 @@ export const photoSize = shallowRef<{ width: number; height: number }>();
 export const histogram = shallowRef<Uint32Array>();
 /** Goes up when the graphics card had a reset. Small pictures that failed meanwhile are drawn again. */
 export const restored = shallowRef(0);
+/** Goes up when an enlarged picture can be drawn again, because the photo is there in full size. */
+export const sharper = shallowRef(0);
 /** While this is set, the next press on the photo gives it the colour there. */
 export const picking = shallowRef<(color: Vec3) => void>();
 
@@ -46,15 +48,16 @@ export function clearSmall(canvas: HTMLCanvasElement): void {
 
 /**
  * Draws the open photo with other settings, for a size on screen in the shape of the picture. Says whether it did,
- * and passes errors on.
+ * and passes errors on. With a `place`, only that part is drawn, enlarged.
  */
 export async function drawLarge(
   canvas: HTMLCanvasElement,
   settings: Settings,
   size: { width: number; height: number },
   wanted: () => boolean,
+  place?: Place,
 ): Promise<boolean> {
-  return (await ready()).drawOpen(canvas, settings, size, wanted);
+  return (await ready()).drawOpen(canvas, settings, size, wanted, place);
 }
 
 /** Draws a thumbnail, if it is still `wanted` then. Says whether it did: a missing one needs no message. */

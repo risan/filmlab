@@ -1,5 +1,14 @@
 import { expect, test, type Page } from "@playwright/test";
-import { addPhotos, choose, comparison, fixture, openApp, openTab } from "./app-page";
+import {
+  addLargePhoto,
+  addPhotos,
+  choose,
+  comparison,
+  fixture,
+  linesOf,
+  openApp,
+  openTab,
+} from "./app-page";
 
 const FINGERS = "Only in Chromium, a test can move fingers over the screen";
 
@@ -685,6 +694,100 @@ test("the window to copy a look fits, and its button stays in sight", async ({ p
     expect(await dialog.evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0);
     await dialog.getByRole("button", { name: "Cancel" }).tap();
   }
+});
+
+test("two fingers zoom into both compared pictures, and one finger moves them", async ({
+  page,
+  browserName,
+}) => {
+  test.skip(browserName !== "chromium", FINGERS);
+  await openApp(page);
+  await addLargePhoto(page);
+  await page.getByRole("button", { name: "Compare films" }).tap();
+  const dialog = await comparison(page, 2);
+  const box = (await dialog.locator(".picture").first().boundingBox())!;
+  const middle = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  const touch = await page.context().newCDPSession(page);
+  const fingers = (type: "touchStart" | "touchMove" | "touchEnd", ...places: number[]) =>
+    touch.send("Input.dispatchTouchEvent", {
+      type,
+      touchPoints: places.map((x, id) => ({ x: middle.x + x, y: middle.y, id })),
+    });
+  const zoomOf = () =>
+    dialog
+      .getByRole("img", { name: /^Your photo on/ })
+      .first()
+      .evaluate((canvas) => new DOMMatrix(getComputedStyle(canvas).transform).a);
+
+  // Slowly, with both fingers on their way to the left. The gap grows from 200 to 240 pixels.
+  await fingers("touchStart", -80);
+  await fingers("touchStart", -80, 120);
+
+  for (let i = 1; i <= 20; i++) {
+    await fingers("touchMove", -80 - i * 4, 120 - i * 2);
+  }
+
+  await expect.poll(zoomOf).toBeCloseTo(1.2, 1);
+  expect(await zoomOf()).toBeGreaterThan(1.17);
+  await fingers("touchEnd");
+  await dialog.getByRole("button", { name: "Show the whole photo" }).tap();
+
+  // What was between the fingers stays between them, on both pictures.
+  const between = (x: number) =>
+    dialog.getByRole("img", { name: /^Your photo on/ }).evaluateAll(
+      (list, at) =>
+        list.map((canvas) => {
+          const { a, e } = new DOMMatrix(getComputedStyle(canvas).transform);
+
+          return (at - e) / a / (canvas as HTMLElement).offsetWidth;
+        }),
+      x,
+    );
+  await dialog.getByRole("button", { name: "Zoom in" }).tap();
+  await expect.poll(zoomOf).toBeGreaterThan(2);
+  const before = await between(20);
+  const start = await zoomOf();
+  await fingers("touchStart", -60);
+  await fingers("touchStart", -60, 100);
+  await fingers("touchMove", -100, 100);
+  await fingers("touchMove", -120, 80);
+  await expect.poll(zoomOf).toBeGreaterThan(start * 1.2);
+  // The zoom is already right after the first movement, the place only after the second.
+  await expect
+    .poll(async () => {
+      const after = await between(-20);
+
+      return Math.max(...after.map((place, i) => Math.abs(place - before[i]!)));
+    })
+    .toBeLessThan(0.0005);
+  await fingers("touchEnd");
+  await dialog.getByRole("button", { name: "Show the whole photo" }).tap();
+
+  await fingers("touchStart", -10);
+  await fingers("touchStart", -10, 10);
+
+  for (const gap of [30, 60, 90, 120]) {
+    await fingers("touchMove", -gap, gap);
+  }
+
+  await fingers("touchEnd");
+  await expect(dialog.getByRole("button", { name: "Show the whole photo" })).toBeVisible();
+  await expect
+    .poll(async () => Math.min(...(await linesOf(page, 2))), { timeout: 20_000 })
+    .toBeGreaterThan(30);
+
+  for (const start of [-100, -100]) {
+    await fingers("touchStart", start);
+    await fingers("touchMove", 0);
+    await fingers("touchMove", 100);
+    await fingers("touchEnd");
+  }
+
+  await expect
+    .poll(async () => Math.max(...(await linesOf(page, 2))), { timeout: 20_000 })
+    .toBeLessThan(20);
+  await dialog.getByRole("button", { name: "Show the whole photo" }).tap();
+  await comparison(page, 2);
 });
 
 test("two films can be compared on every phone without scrolling", async ({ page }) => {
