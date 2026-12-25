@@ -24,7 +24,8 @@ export interface FrameChoice {
 const PARTS = 24;
 const SIDES: Record<Border, { x: number; top: number; bottom: number }> = {
   none: { x: 0, top: 0, bottom: 0 },
-  white: { x: 1.25, top: 1.25, bottom: 1.25 },
+  // 3 mm on a print of 10 x 15 cm.
+  white: { x: 0.75, top: 0.75, bottom: 0.75 },
   wide: { x: 2.25, top: 2.25, bottom: 2.25 },
   // Polaroid 600 film: 88 x 107 mm around a picture of 79 x 77 mm.
   instant: { x: 1.45, top: 1.6, bottom: 7.8 },
@@ -32,7 +33,7 @@ const SIDES: Record<Border, { x: number; top: number; bottom: number }> = {
 
 const PAPER = "#ffffff";
 /** Small letters next to the picture. They stay small on a border with much space. */
-const PRINT = { color: "#454545", ofBorder: 0.62, max: 1.1 };
+const PRINT = { color: "#454545", ofBorder: 0.8, max: 0.7 };
 const STAMP = {
   color: { core: "#ffa257", glow: "#ff3d00" },
   mono: { core: "#ffffff", glow: "#ffffff" },
@@ -58,8 +59,16 @@ const BARS = [
   [0, 1, 1, 1],
 ] as const;
 /** The space at each end of a bar, so that they do not touch. */
-const NOTCH = 0.14;
-const DIGIT = { width: 0.62, advance: 1.05, bar: 0.2, point: 0.16, right: 1.8, bottom: 1.8 };
+const NOTCH = 0.25;
+/**
+ * Measured on photos from a Canon Prima BF-80 Date: digits of 0.85 mm on the film, which lean a little. The gap is
+ * between year, month and day.
+ */
+const DIGIT = { width: 0.37, advance: 0.68, bar: 0.11, point: 0.095, right: 3, bottom: 2.1 };
+const APOSTROPHE_ADVANCE = 0.42;
+const GAP = "\u2009";
+const GAP_ADVANCE = 0.3;
+const LEAN = 0.12;
 
 /** Seven rows of five points for each digit. The highest of the five bits is on the left. */
 const POINTS = [
@@ -82,7 +91,7 @@ export function stampText(date: string, order: DateOrder): string {
   const two = (value: number) => String(value).padStart(2, " ");
   const parts = { y: `'${String(year % 100).padStart(2, "0")}`, m: two(month), d: two(day) };
 
-  return [...order].map((part) => parts[part as keyof typeof parts]).join(" ");
+  return [...order].map((part) => parts[part as keyof typeof parts]).join(GAP);
 }
 
 const MONTHS = "JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC".split(" ");
@@ -96,16 +105,19 @@ export function printText(date: string): string {
 
 /** One digit in bars, on lines that are drawn later. */
 function addBars(context: Context, character: string, x: number, top: number, size: number): void {
+  const line = (x1: number, y1: number, x2: number, y2: number) => {
+    context.moveTo(x + (x1 + (2 - y1) * LEAN) * size, top + y1 * size);
+    context.lineTo(x + (x2 + (2 - y2) * LEAN) * size, top + y2 * size);
+  };
+
   if (character === "'") {
-    context.moveTo(x + size, top);
-    context.lineTo(x + size, top + size * 0.6);
+    line(0.2, 0, 0.1, 0.4);
   }
 
   BARS.forEach(([x1, y1, x2, y2], bar) => {
-    if (character >= "0" && DIGITS[Number(character)]! & (1 << bar)) {
+    if (/\d/.test(character) && DIGITS[Number(character)]! & (1 << bar)) {
       const [dx, dy] = [(x2 - x1) * NOTCH, (y2 - y1) * NOTCH];
-      context.moveTo(x + (x1 + dx) * size, top + (y1 + dy) * size);
-      context.lineTo(x + (x2 - dx) * size, top + (y2 - dy) * size);
+      line(x1 + dx, y1 + dy, x2 - dx, y2 - dy);
     }
   });
 }
@@ -143,18 +155,26 @@ function drawStamp(
   const text = stampText(date, order);
   const { core, glow } = mono ? STAMP.mono : STAMP.color;
   const size = DIGIT.width * unit;
-  const left = width - DIGIT.right * unit - text.length * DIGIT.advance * unit;
+  const places: number[] = [];
+  let end = 0;
+
+  for (const character of text) {
+    places.push(end);
+    end += character === GAP ? GAP_ADVANCE : character === "'" ? APOSTROPHE_ADVANCE : DIGIT.advance;
+  }
+
+  const left = width - (DIGIT.right + end - DIGIT.advance + DIGIT.width) * unit;
   const top = height - DIGIT.bottom * unit - 2 * size;
   const [add, line] = look === "dots" ? [addPoints, DIGIT.point] : [addBars, DIGIT.bar];
   context.beginPath();
 
   [...text].forEach((character, i) => {
-    add(context, character, left + i * DIGIT.advance * unit, top, size);
+    add(context, character, left + places[i]! * unit, top, size);
   });
 
   context.strokeStyle = glow;
   context.shadowColor = glow;
-  context.shadowBlur = 0.7 * unit;
+  context.shadowBlur = 0.4 * unit;
   context.globalAlpha = 0.75;
   context.lineWidth = line * 1.5 * unit;
   context.lineCap = "round";

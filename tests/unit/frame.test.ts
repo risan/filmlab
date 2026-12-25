@@ -52,9 +52,9 @@ describe("borders", () => {
 
     for (const look of ["digits", "dots"] as const) {
       for (const [, x, y] of lines({ date: day, look })) {
-        expect(x).toBeGreaterThan(2400);
-        expect(x).toBeLessThan(3500);
-        expect(y).toBeGreaterThan(2000);
+        expect(x).toBeGreaterThan(2700);
+        expect(x).toBeLessThan(3320);
+        expect(y).toBeGreaterThan(2100);
         expect(y).toBeLessThan(2300);
       }
     }
@@ -64,7 +64,7 @@ describe("borders", () => {
     const wanted = { border: "white", date: day, look: "border", onlyDate: true } as const;
     const calls = drawn(wanted, 3600, 2400);
     expect(calls.filter(([name]) => name === "fillText")).toEqual([
-      ["fillText", "DEC 2026", 3600, 2400 + 125 / 2],
+      ["fillText", "DEC 2026", 3600, 2400 + 75 / 2],
     ]);
     // The paper is not painted again.
     expect(calls.some(([name]) => name === "rect")).toBe(false);
@@ -76,10 +76,12 @@ describe("borders", () => {
 
 describe("the date", () => {
   it("is written as cameras did it", () => {
-    expect(stampText("2026-12-24", "ymd")).toBe("'26 12 24");
-    expect(stampText("2005-01-09", "ymd")).toBe("'05  1  9");
-    expect(stampText("2005-01-09", "mdy")).toBe(" 1  9 '05");
-    expect(stampText("2005-01-19", "dmy")).toBe("19  1 '05");
+    const text = (...wanted: Parameters<typeof stampText>) =>
+      stampText(...wanted).replaceAll("\u2009", "|");
+    expect(text("2026-12-24", "ymd")).toBe("'26|12|24");
+    expect(text("2005-01-09", "ymd")).toBe("'05| 1| 9");
+    expect(text("2005-01-09", "mdy")).toBe(" 1| 9|'05");
+    expect(text("2005-01-19", "dmy")).toBe("19| 1|'05");
   });
 
   it("is in all sample photos", () => {

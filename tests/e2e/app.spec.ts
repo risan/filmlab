@@ -476,8 +476,8 @@ test("a border and a date from the Edit panel are on the large picture and in th
   const whole = await height();
   await choose(page, "Border", "White");
   await expect(layers).toHaveCount(1);
-  // The photo gets smaller, so the border is on the screen as well: 24 parts of 26.5.
-  await expect.poll(async () => (await height()) / whole).toBeCloseTo(24 / 26.5, 2);
+  // The photo gets smaller, so the border is on the screen as well: 24 parts of 25.5.
+  await expect.poll(async () => (await height()) / whole).toBeCloseTo(24 / 25.5, 2);
 
   // Its camera wrote 2 January 2026 into it. The original has no date, whatever is compared.
   await choose(page, "Date", "Day of the photo");
