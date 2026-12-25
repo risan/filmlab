@@ -70,11 +70,13 @@ export async function workOffline(restored: Promise<unknown>): Promise<void> {
     const isFirstVisit = serviceWorker.controller === null;
     // The one from before still works when this fails.
     serviceWorker.register("/sw.js").catch(() => {});
-    const { active } = await serviceWorker.ready;
+    const registration = await serviceWorker.ready;
+    // Always the one of now, because a new one takes over at once.
+    const send = (message: unknown) => registration.active!.postMessage(message);
 
     if (isInstalled) {
       // Without the worker, photos from the share menu would go to the server. The browser must not delete it by itself.
-      void navigator.storage.persist();
+      navigator.storage.persist().catch(() => {});
     }
 
     const version: Version = JSON.parse(list);
@@ -91,7 +93,7 @@ export async function workOffline(restored: Promise<unknown>): Promise<void> {
       if (now !== told || used.size > before) {
         told = now;
         // Otherwise, the photos of another tab are the ones that are here at the next visit.
-        active!.postMessage({
+        send({
           used: [...used, ...version.looks],
           needs: isKeeper() ? needs : undefined,
         });
@@ -102,9 +104,20 @@ export async function workOffline(restored: Promise<unknown>): Promise<void> {
     });
 
     // Whoever comes back gets everything, about 6 MB. A first visit only stores what it uses.
-    if ((isInstalled || !isFirstVisit) && !connection?.saveData) {
-      active!.postMessage({ all: version });
-    }
+    const sendAll = () => {
+      if ((isInstalled || !isFirstVisit) && !connection?.saveData) {
+        send({ all: version });
+      }
+    };
+    sendAll();
+    // The one from before can stop in the middle of its work.
+    serviceWorker.addEventListener("controllerchange", () => {
+      sendAll();
+      void restored.then(() => {
+        told = "";
+        tell();
+      });
+    });
   } catch {
     // As above.
   }

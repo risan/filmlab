@@ -354,10 +354,10 @@ async function install() {
 /** Puts photos from another app where the page finds them, see src/shared-photos.ts. */
 async function takeShared(request) {
   try {
-    const files = (await request.formData())
-      .getAll("photos")
-      // A form without a chosen file sends an empty one.
-      .filter((file) => file instanceof File && file.size > 0);
+    const sent = (await request.formData()).getAll("photos");
+    // A form without a chosen file sends an empty one.
+    const files = sent.filter((file) => file instanceof File && file.size > 0);
+    const isRight = files.length > 0 && files.length === sent.length;
     const cache = await caches.open(SHARED);
     const share = `${SHARE}/${Date.now()}-${crypto.randomUUID()}`;
 
@@ -370,7 +370,7 @@ async function takeShared(request) {
       await cache.put(`${share}/${String(i).padStart(4, "0")}`, new Response(file, { headers }));
     }
 
-    return Response.redirect(`/?shared=${files.length > 0 ? "yes" : "failed"}`, 303);
+    return Response.redirect(`/?shared=${isRight ? "yes" : "failed"}`, 303);
   } catch {
     return Response.redirect("/?shared=failed", 303);
   }

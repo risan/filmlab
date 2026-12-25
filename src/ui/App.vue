@@ -233,10 +233,11 @@ onMounted(async () => {
   const restored = keepPhotos();
   void workOffline(restored);
   const hasPhotos = await restored;
+  hasStarted = true;
+  // Before other photos come, because a look is for the photo on screen.
+  followLink();
   // After those of the last visit, so that they are the ones on screen.
   const hasShared = await openShared();
-  hasStarted = true;
-  followLink();
 
   if (!hasPhotos && !hasShared) {
     await addSamples();

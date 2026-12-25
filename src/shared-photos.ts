@@ -1,4 +1,4 @@
-import { addFiles, clearMessage, isKeeper, notify } from "./store";
+import { addFiles, clearMessage, isKeeper, messageAction, notify } from "./store";
 
 /** The same names as in public/sw.js, which puts the photos there. */
 const CACHE = "filmlab-shared";
@@ -27,8 +27,11 @@ async function takePhotos(): Promise<number> {
     return 0;
   }
 
-  // It can offer to remove all photos, and means those of the last visit.
-  clearMessage();
+  // It can offer to remove all photos, and means those of the last visit. Any other message stays.
+  if (messageAction.value?.label === "Remove all") {
+    clearMessage();
+  }
+
   addFiles(files);
   // Now, so that a photo that is too large for this phone cannot end the page again and again.
   await Promise.all(requests.map((request) => cache.delete(request)));

@@ -40,6 +40,8 @@ class Site {
   /** Another answer for the page itself. */
   page?: { status: number; html: string };
   requests: string[] = [];
+  /** At the start of the worker, so the browser takes it for a new one. */
+  worker = "";
   /** Only now, because Playwright builds the site after it has read this file. */
   readonly id = readVersion();
   /** What has a hash in its name. */
@@ -119,6 +121,10 @@ class Site {
       }
 
       body = Buffer.from(text);
+    }
+
+    if (path === "/sw.js") {
+      body = Buffer.from(this.worker + body.toString());
     }
 
     // Like a real server, so the worker has to give the page on as it was before.
@@ -643,9 +649,13 @@ async function shareTo(page: Page, share: ShareTarget, site: Site, names: string
       <input type="file" name="${share.params.files[0]!.name}" multiple />
       <button>Share</button>
     </form>`);
-  await page
-    .locator("input")
-    .setInputFiles(names.map((name) => ({ name, mimeType: "image/webp", buffer })));
+  await page.locator("input").setInputFiles(
+    names.map((name) => ({
+      name,
+      mimeType: "image/webp",
+      buffer: name === "empty.webp" ? Buffer.alloc(0) : buffer,
+    })),
+  );
   await page.getByRole("button", { name: "Share" }).click();
 }
 
@@ -683,9 +693,14 @@ test("photos from the share menu of the phone open next to those that are here, 
   await expect(page.getByRole("button", { name: /^Photo \d/ })).toHaveCount(3);
   await isDrawn(page, "Photo 3, second.webp");
 
+  await shareTo(page, share, site, ["third.webp", "empty.webp"]);
+  await expect(page.getByText("Not all shared photos arrived.")).toBeVisible();
+  await isDrawn(page, "Photo 4, third.webp");
+  await settle(page);
+
   await shareTo(page, share, site, []);
   await expect(page.getByText("Not all shared photos arrived.")).toBeVisible();
-  await expect(page.getByRole("button", { name: /^Photo \d/ })).toHaveCount(3);
+  await expect(page.getByRole("button", { name: /^Photo \d/ })).toHaveCount(4);
 });
 
 test("shared photos that were left behind open at the next visit, only once", async ({
@@ -722,6 +737,25 @@ test("says when shared photos did not arrive", async ({ page, site }) => {
   await expect(page.getByText("Not all shared photos arrived.")).toBeVisible();
   await waitForPhoto(page);
   expect(page.url()).toBe(site.url);
+});
+
+test("a new worker hears what the photos in an open page need", async ({ page, site }) => {
+  await visit(page, site);
+  await addPhotos(page, "photo.dng");
+  const needs = () =>
+    page.evaluate(async () => {
+      const cache = await caches.open("filmlab");
+
+      return (await (await cache.match("/stored-needs"))?.text()) ?? "";
+    });
+  await expect.poll(needs).toContain("libraw");
+  await settle(page);
+  site.worker = "// The next one\n";
+  await page.evaluate(async () => {
+    await (await caches.open("filmlab")).delete("/stored-needs");
+    await (await navigator.serviceWorker.ready).update();
+  });
+  await expect.poll(needs, { timeout: 15_000 }).toContain("libraw");
 });
 
 test("a message of the server is shown to those who have nothing stored", async ({
