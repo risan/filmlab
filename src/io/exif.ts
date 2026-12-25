@@ -92,6 +92,11 @@ function fromWebp(view: DataView): DataView | undefined {
   while (offset + 8 <= end) {
     const length = view.getUint32(offset + 4, true);
 
+    // What lies behind the picture does not belong to it.
+    if (offset + 8 + length > end) {
+      return undefined;
+    }
+
     if (text(view, offset, 4) === "EXIF") {
       return withoutHeader(new DataView(view.buffer, view.byteOffset + offset + 8, length));
     }

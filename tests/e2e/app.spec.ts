@@ -3,12 +3,14 @@ import { readFileSync } from "node:fs";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { addExif, readExif } from "../../src/io/exif";
 import {
+  addLargePhoto,
   addPhotos,
   choose,
   colorAt,
   comparison,
   difference,
   fixture,
+  linesOf,
   openApp,
   openTab,
   securityHeaders,
@@ -647,7 +649,36 @@ test("broken files are named with the reason and do not stop the others", async 
   );
 });
 
+/** Stands in for the script of Pagepulse, and gives the names that were counted. */
+async function countedNames(page: Page): Promise<() => Promise<string[]>> {
+  await page.addInitScript(() => {
+    const names: string[] = [];
+    window.cfAnalytics = { click: (name) => void names.push(name) };
+    (window as never as { countedNames: string[] }).countedNames = names;
+  });
+
+  return () => page.evaluate(() => (window as never as { countedNames: string[] }).countedNames);
+}
+
+test("counts photos of the visitor and saves, but no samples and no other files", async ({
+  page,
+}) => {
+  const counted = await countedNames(page);
+  await openApp(page);
+  await page
+    .getByTestId("photo-files")
+    .setInputFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("x") });
+  await expect(page.getByText("notes.txt is not a photo.")).toBeVisible();
+  expect(await counted()).toEqual([]);
+  await addPhotos(page, "photo.webp");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  expect(await counted()).toEqual(["Add photos"]);
+  await save(page, "Save photo");
+  expect(await counted()).toEqual(["Add photos", "Save photo"]);
+});
+
 test("photos can be dropped and pasted, but not behind the save window", async ({ page }) => {
+  const counted = await countedNames(page);
   await openApp(page);
   const send = (type: "drop" | "paste", name: string) =>
     page.evaluate(
@@ -676,6 +707,7 @@ test("photos can be dropped and pasted, but not behind the save window", async (
   await send("drop", "late.jpg");
   await send("paste", "late.jpg");
   await expect(page.getByRole("button", { name: /^Photo \d/ })).toHaveCount(2);
+  expect(await counted()).toEqual(["Add photos", "Add photos"]);
 });
 
 test("presets are saved, exported, imported and kept after a reload", async ({ page }) => {
@@ -2027,7 +2059,9 @@ test("a look can be sent as a link, and opened without losing the own one", asyn
       value: { writeText: async (text: string) => void (document.title = text) },
     });
   });
-  await page.getByRole("button", { name: "Copy a link to this look" }).click();
+  const copy = page.getByRole("button", { name: "Copy a link to this look" });
+  await expect(copy).toHaveAttribute("data-pagepulse-click", "Share look");
+  await copy.click();
   await expect(page.getByText("Copied a link to this look.")).toBeVisible();
   const link = await page.title();
   expect(link).toMatch(/^http:\/\/\[::1\]:4198\/#look=3&name=Summer/);
@@ -2179,6 +2213,182 @@ test("compares films on large pictures, and uses the one that is chosen", async 
   });
   await comparison(page, 3);
   expect(watch.problems).toEqual([]);
+});
+
+/** Every step of the zoom is a drawing of its own, and here they are made without a graphics card. */
+const SLOWLY = { timeout: 20_000 };
+
+test("zooms into the same detail on all compared films", async ({ page }) => {
+  await page.setViewportSize({ width: 920, height: 560 });
+  const watch = await openApp(page);
+  await addLargePhoto(page);
+  await page.getByRole("button", { name: "Compare films" }).click();
+  const dialog = await comparison(page, 2);
+  // Film and grain make the lines weaker, but whole, they are nearly gone.
+  const least = async () => Math.min(...(await linesOf(page, 2)));
+  const most = async () => Math.max(...(await linesOf(page, 2)));
+  expect(await most()).toBeLessThan(25);
+  await dialog.getByRole("button", { name: "Zoom in" }).click();
+  await expect.poll(least, SLOWLY).toBeGreaterThan(40);
+
+  // Somebody who looks closely does not choose a film by accident.
+  const picture = dialog.locator(".picture").first();
+  await picture.click();
+  await expect(dialog).toBeVisible();
+  const { x, y, width, height } = (await picture.boundingBox())!;
+  await page.mouse.move(x + width / 2, y + height / 2);
+  await page.mouse.down();
+  await page.mouse.move(x + width / 2 + 280, y + height / 2, { steps: 5 });
+  await page.mouse.up();
+  await expect.poll(most, SLOWLY).toBeLessThan(25);
+  // The keys bring the lines back.
+  const steps = Math.round(280 / (width * 0.2));
+  await dialog.getByRole("button", { name: "Show the whole photo" }).focus();
+
+  for (let i = 0; i < steps; i++) {
+    await page.keyboard.press("ArrowRight");
+  }
+
+  await expect.poll(least, SLOWLY).toBeGreaterThan(40);
+
+  // Another film shows the same place. The keys still work, although the list has the focus.
+  await choose(page, "Film 2", "Velvia 50");
+  await expect.poll(least, SLOWLY).toBeGreaterThan(40);
+  await page.keyboard.press("z");
+  await expect(dialog.getByRole("button", { name: "Zoom in" })).toBeVisible();
+  await page.keyboard.press("z");
+  await expect(dialog.getByRole("button", { name: "Show the whole photo" })).toBeVisible();
+  // The button that had the focus goes away.
+  await dialog.getByRole("button", { name: "Add a film" }).click();
+  await dialog
+    .getByRole("button", { name: /^Remove/ })
+    .last()
+    .click();
+  await page.keyboard.press("z");
+  await expect(dialog.getByRole("button", { name: "Zoom in" })).toBeVisible();
+  await page.keyboard.press("z");
+  await expect(dialog.getByRole("button", { name: "Show the whole photo" })).toBeVisible();
+
+  // The press began on a detail, so it does not choose a film, although the whole photo is there at its end.
+  await page.mouse.move(x + width / 2, y + height / 2);
+  await page.mouse.down();
+  await page.mouse.wheel(0, 3000);
+  await expect(dialog.getByRole("button", { name: "Zoom in" })).toBeVisible();
+  await page.mouse.up();
+  await expect(dialog).toBeVisible();
+
+  await page.mouse.move(x + width / 2, y + height / 2);
+  await page.mouse.wheel(0, 3000);
+  await expect(dialog.getByRole("button", { name: "Zoom in" })).toBeVisible();
+  await comparison(page, 2);
+  await page.mouse.wheel(0, -1200);
+  await expect(dialog.getByRole("button", { name: "Show the whole photo" })).toBeVisible();
+  await dialog.getByRole("button", { name: "Show the whole photo" }).focus();
+  await page.keyboard.press("z");
+  await comparison(page, 2);
+  // The mouse moved while it was down, so this was no press.
+  await page.mouse.down();
+  await page.mouse.move(x + width / 2 + 40, y + height / 2, { steps: 3 });
+  await page.mouse.up();
+  await expect(dialog).toBeVisible();
+  await dialog.locator(".picture").nth(1).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole("heading", { name: "Fujifilm Velvia 50" })).toBeVisible();
+  expect(watch.problems).toEqual([]);
+});
+
+test("pictures can go away while a close-up is on its way", async ({ page }) => {
+  await page.setViewportSize({ width: 920, height: 560 });
+  const watch = await openApp(page);
+  await addLargePhoto(page);
+  await page.getByRole("button", { name: "Compare films" }).click();
+  const dialog = await comparison(page, 2);
+  await dialog.getByRole("button", { name: "Add a film" }).click();
+  await dialog.getByRole("button", { name: "Add a film" }).click();
+  await comparison(page, 4);
+  const picture = dialog.locator(".picture").first();
+  const { x, y, width, height } = (await picture.boundingBox())!;
+  const zoomOf = () =>
+    picture
+      .locator("canvas")
+      .first()
+      .evaluate((canvas) => new DOMMatrix(getComputedStyle(canvas).transform).a);
+  await page.mouse.move(x + width / 2, y + height / 2);
+
+  // Very small steps add up, up to the largest zoom.
+  for (let i = 0; i < 6; i++) {
+    await page.mouse.wheel(0, -4);
+  }
+
+  await expect.poll(zoomOf).toBeGreaterThan(1.03);
+  await page.mouse.wheel(0, -4000);
+
+  await expect.poll(zoomOf).toBeGreaterThan(20);
+  const largest = await zoomOf();
+  await dialog
+    .getByRole("button", { name: /^Remove/ })
+    .last()
+    .click();
+  await dialog
+    .getByRole("button", { name: /^Remove/ })
+    .last()
+    .click();
+  // Two pictures are larger, so they reach the same size of a pixel earlier.
+  await expect.poll(zoomOf).toBeLessThan(largest * 0.95);
+  await linesOf(page, 2);
+
+  // The graphics card does not finish until it may. The histogram of the viewer reads smaller pictures.
+  await page.evaluate(() => {
+    const { prototype } = WebGL2RenderingContext;
+    const { clientWaitSync, readPixels } = prototype;
+    const state = Object.assign(window, { held: true, reads: 0, broken: false });
+    prototype.clientWaitSync = function (...values) {
+      return state.held ? this.TIMEOUT_EXPIRED : clientWaitSync.apply(this, values);
+    };
+    prototype.readPixels = function (...values: unknown[]) {
+      const isLarge = (values[2] as number) > 256;
+      state.reads += Number(isLarge);
+
+      if (state.broken && isLarge) {
+        throw new Error("The graphics card gave up");
+      }
+
+      (readPixels as (...all: unknown[]) => void).apply(this, values);
+    };
+  });
+  const reads = () => page.evaluate(() => (window as unknown as { reads: number }).reads);
+  const box = (await picture.boundingBox())!;
+  expect(box.width).toBeGreaterThan(256);
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 + 30, box.y + box.height / 2);
+  await expect.poll(reads).toBe(2);
+  // Both pictures wait for this one now.
+  await page.mouse.move(box.x + box.width / 2 + 60, box.y + box.height / 2);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await page.mouse.up();
+  await page.evaluate(async () => {
+    Object.assign(window, { held: false });
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  });
+  expect(await reads(), "nothing is drawn for a closed window").toBe(2);
+  await page.getByRole("button", { name: "Compare films" }).click();
+  await comparison(page, 2);
+  expect(watch.problems).toEqual([]);
+
+  // A close-up that fails leaves the whole picture alone, and the next one works again.
+  await page.evaluate(() => Object.assign(window, { broken: true }));
+  await dialog.getByRole("button", { name: "Zoom in" }).click();
+  await expect.poll(() => watch.problems.length).toBeGreaterThan(1);
+  const [whole, closeUp] = [picture.locator("canvas").first(), picture.locator("canvas").last()];
+  await expect(whole).toHaveAttribute("aria-busy", "false");
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+  await expect(closeUp).toBeHidden();
+  expect(await whole.evaluate((canvas: HTMLCanvasElement) => canvas.width)).toBeGreaterThan(256);
+  await page.evaluate(() => Object.assign(window, { broken: false }));
+  await page.keyboard.press("ArrowRight");
+  await expect(closeUp).toBeVisible();
 });
 
 test("comparing films shows the crop, and says when a film cannot be loaded", async ({ page }) => {

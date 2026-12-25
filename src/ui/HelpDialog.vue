@@ -34,7 +34,8 @@ defineExpose({ open: () => dialog.value!.showModal() });
       <li>Add your photos. You can also drop them anywhere, or paste them.</li>
       <li>
         Choose a film. Every photo gets the same look, unless you choose “This photo only”. You can
-        compare films on a large picture, and copy the look of one photo to others.
+        compare films on a large picture, zoom in there to see their grain, and copy the look of one
+        photo to others.
       </li>
       <li>
         Change what you like under Edit, then save. There you can also add a border or a date. The

@@ -25,6 +25,7 @@ import {
   picking,
   restored,
   setEngine,
+  sharper,
 } from "./engine-host";
 import AppIcon from "./kit/AppIcon.vue";
 import type { IconName } from "./kit/icons";
@@ -103,6 +104,9 @@ onMounted(() => {
     };
     created.onRestore = () => {
       restored.value++;
+    };
+    created.onFullSize = () => {
+      sharper.value++;
     };
     created.onError = (error) => {
       console.error(error);

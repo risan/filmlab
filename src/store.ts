@@ -13,6 +13,7 @@ import {
   serializePresets,
   type Preset,
 } from "./presets";
+import { countClick } from "./visits";
 
 /** The crop of a photo, with the shape that it keeps. Undo and other photos must not mix those up. */
 export interface ShapedCrop extends Crop {
@@ -594,6 +595,7 @@ export function addFiles(files: Iterable<File>, sample = false): void {
   }
 
   if (!sample) {
+    countClick("Add photos");
     removeSamples();
   }
 
