@@ -498,12 +498,13 @@ test("a border and a date from the Edit panel are on the large picture and in th
   // With keys as well, which are no shortcuts of the app in there.
   const day = page.getByRole("button", { name: /^Day \d/ });
   await day.click();
-  await page.getByRole("dialog", { name: "Day" }).getByRole("button", { name: /^5 / }).focus();
-
-  for (const key of ["h", "ArrowRight", "Enter"]) {
-    await page.keyboard.press(key);
-  }
-
+  const inCalendar = (name: RegExp) =>
+    page.getByRole("dialog", { name: "Day" }).getByRole("button", { name });
+  await expect(inCalendar(/^5 /)).toBeFocused();
+  await page.keyboard.press("h");
+  await page.keyboard.press("ArrowRight");
+  await expect(inCalendar(/^6 /)).toBeFocused();
+  await page.keyboard.press("Enter");
   await expect(day).toHaveText("6 July 1998");
   await expect(day).toBeFocused();
   await chooseDay(page, "1998-07-05");
