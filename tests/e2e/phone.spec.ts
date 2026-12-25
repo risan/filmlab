@@ -752,8 +752,14 @@ test("two fingers zoom into both compared pictures, and one finger moves them", 
   await fingers("touchMove", -100, 100);
   await fingers("touchMove", -120, 80);
   await expect.poll(zoomOf).toBeGreaterThan(start * 1.2);
-  const after = await between(-20);
-  after.forEach((place, i) => expect(place).toBeCloseTo(before[i]!, 3));
+  // The zoom is already right after the first movement, the place only after the second.
+  await expect
+    .poll(async () => {
+      const after = await between(-20);
+
+      return Math.max(...after.map((place, i) => Math.abs(place - before[i]!)));
+    })
+    .toBeLessThan(0.0005);
   await fingers("touchEnd");
   await dialog.getByRole("button", { name: "Show the whole photo" }).tap();
 
