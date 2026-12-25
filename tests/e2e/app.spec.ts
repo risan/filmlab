@@ -2327,12 +2327,36 @@ test("pictures can go away while a close-up is on its way", async ({ page }) => 
   await expect.poll(zoomOf).toBeLessThan(largest * 0.95);
   await linesOf(page, 2);
 
+  // The graphics card does not finish until it may. The histogram of the viewer reads smaller pictures.
+  await page.evaluate(() => {
+    const { prototype } = WebGL2RenderingContext;
+    const { clientWaitSync, readPixels } = prototype;
+    const state = Object.assign(window, { held: true, reads: 0 });
+    prototype.clientWaitSync = function (...values) {
+      return state.held ? this.TIMEOUT_EXPIRED : clientWaitSync.apply(this, values);
+    };
+    prototype.readPixels = function (...values: unknown[]) {
+      state.reads += Number((values[2] as number) > 256);
+      (readPixels as (...all: unknown[]) => void).apply(this, values);
+    };
+  });
+  const reads = () => page.evaluate(() => (window as unknown as { reads: number }).reads);
+  const box = (await picture.boundingBox())!;
+  expect(box.width).toBeGreaterThan(256);
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await page.mouse.down();
-  await page.mouse.move(x + width / 2 + 60, y + height / 2, { steps: 6 });
+  await page.mouse.move(box.x + box.width / 2 + 30, box.y + box.height / 2);
+  await expect.poll(reads).toBe(2);
+  // Both pictures wait for this one now.
+  await page.mouse.move(box.x + box.width / 2 + 60, box.y + box.height / 2);
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
   await page.mouse.up();
-  // Whatever was on its way has ended by the time all of this is drawn.
+  await page.evaluate(async () => {
+    Object.assign(window, { held: false });
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  });
+  expect(await reads(), "nothing is drawn for a closed window").toBe(2);
   await page.getByRole("button", { name: "Compare films" }).click();
   await comparison(page, 2);
   expect(watch.problems).toEqual([]);

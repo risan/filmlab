@@ -713,6 +713,25 @@ test("two fingers zoom into both compared pictures, and one finger moves them", 
       type,
       touchPoints: places.map((x, id) => ({ x: middle.x + x, y: middle.y, id })),
     });
+  const zoomOf = () =>
+    dialog
+      .getByRole("img", { name: /^Your photo on/ })
+      .first()
+      .evaluate((canvas) => new DOMMatrix(getComputedStyle(canvas).transform).a);
+
+  // Slowly, with both fingers on their way to the left. The gap grows from 200 to 240 pixels.
+  await fingers("touchStart", -80);
+  await fingers("touchStart", -80, 120);
+
+  for (let i = 1; i <= 20; i++) {
+    await fingers("touchMove", -80 - i * 4, 120 - i * 2);
+  }
+
+  await expect.poll(zoomOf).toBeCloseTo(1.2, 1);
+  expect(await zoomOf()).toBeGreaterThan(1.17);
+  await fingers("touchEnd");
+  await dialog.getByRole("button", { name: "Show the whole photo" }).tap();
+
   await fingers("touchStart", -10);
   await fingers("touchStart", -10, 10);
 

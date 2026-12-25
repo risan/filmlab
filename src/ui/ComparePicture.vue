@@ -30,6 +30,10 @@ const STILL = 6;
 type Point = { x: number; y: number };
 const pointers = new Map<number, Point>();
 let pressed: Point = { x: 0, y: 0 };
+/** Where two fingers began, and what the picture showed then. */
+let pinch: { place: Place; one: Point; two: Point } | undefined;
+const gap = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
+const middle = (a: Point, b: Point): Point => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
 /** Somebody who looks at details must not leave the window by accident. */
 let canChoose = false;
 /** Nothing may be drawn any more. A drawing that is on its way ends later than this picture. */
@@ -118,6 +122,17 @@ function press(event: PointerEvent): void {
   pressed = { x: event.clientX, y: event.clientY };
   pointers.set(event.pointerId, pressed);
   (event.currentTarget as Element).setPointerCapture(event.pointerId);
+  startPinch();
+}
+
+function release(event: PointerEvent): void {
+  pointers.delete(event.pointerId);
+  startPinch();
+}
+
+function startPinch(): void {
+  const [one, two] = [...pointers.values()];
+  pinch = one && two && { place: place.value, one, two };
 }
 
 function drag(event: PointerEvent): void {
@@ -128,30 +143,35 @@ function drag(event: PointerEvent): void {
   }
 
   const now = { x: event.clientX, y: event.clientY };
-  const [other] = [...pointers].filter(([id]) => id !== event.pointerId).map(([, at]) => at);
   pointers.set(event.pointerId, now);
 
   if (Math.hypot(now.x - pressed.x, now.y - pressed.y) > STILL) {
     canChoose = false;
   }
 
-  if (other) {
-    const gap = (point: Point) => Math.hypot(point.x - other.x, point.y - other.y);
-    const middle = (point: Point) => ({ x: (point.x + other.x) / 2, y: (point.y + other.y) / 2 });
-    zoomBy(gap(now) / Math.max(1, gap(last)), middle(last), middle(now));
+  if (pinch) {
+    // Always from the start: each finger has events of its own, and between them the gap can shrink for a moment.
+    const [one, two] = [...pointers.values()] as [Point, Point];
+    zoomBy(
+      gap(one, two) / Math.max(1, gap(pinch.one, pinch.two)),
+      middle(pinch.one, pinch.two),
+      middle(one, two),
+      pinch.place,
+    );
   } else {
     zoomBy(1, last, now);
   }
 }
 
 /** Both points are on the page. */
-function zoomBy(factor: number, from: Point, to = from): void {
+function zoomBy(factor: number, from: Point, to = from, start = place.value): void {
   const { left, top } = canvas.value!.parentElement!.getBoundingClientRect();
   const share = ({ x, y }: Point) => ({ x: (x - left) / width, y: (y - top) / height });
-  const zoom = Math.min(most, place.value.zoom * factor);
-  place.value = zoomedAt(place.value, zoom, share(from), share(to));
+  const zoom = Math.min(most, start.zoom * factor);
+  place.value = zoomedAt(start, zoom, share(from), share(to));
 }
 
+/** Browsers give pixels, as long as nobody asks for the unit. */
 function wheel({ deltaY, clientX, clientY }: WheelEvent): void {
   zoomBy(Math.exp(-deltaY * 0.002), { x: clientX, y: clientY });
 }
@@ -190,8 +210,8 @@ onBeforeUnmount(() => {
       @click="choose"
       @pointerdown="press"
       @pointermove="drag"
-      @pointerup="pointers.delete($event.pointerId)"
-      @pointercancel="pointers.delete($event.pointerId)"
+      @pointerup="release"
+      @pointercancel="release"
       @wheel.prevent="wheel"
     >
       <canvas

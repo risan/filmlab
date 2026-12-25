@@ -109,9 +109,17 @@ const KEYS: Record<string, () => void> = {
 
 function shortcut(event: KeyboardEvent): void {
   const action = KEYS[event.key.toLowerCase()];
+  const isTyping = event.isComposing || event.target instanceof HTMLInputElement;
 
   // A list that is open keeps its keys for itself.
-  if (action && !event.defaultPrevented && !event.ctrlKey && !event.metaKey && !event.altKey) {
+  if (
+    action &&
+    !isTyping &&
+    !event.defaultPrevented &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.altKey
+  ) {
     event.preventDefault();
     action();
   }

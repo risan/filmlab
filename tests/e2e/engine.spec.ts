@@ -1723,6 +1723,60 @@ test("a close-up gets the full size whenever it has more pixels, and gives it ba
     await engine.drawOpen(target, DEFAULTS, size, () => true, place);
     const little = viewer.open.detail !== undefined;
 
+    // This RAW photo is developed at half size first, with 2001 pixels.
+    await engine.show({ id: "half", file: await harness.raw(4001, 603, "stripes"), seed: 1 });
+    await harness.lookAtScreen();
+    const isDeveloped = new Promise<void>((resolve) => {
+      engine.onFullSize = resolve;
+    });
+    const narrow = { width: 300, height: 45 };
+    const closer = { ...place, zoom: 2300 / 300 };
+    await engine.drawOpen(target, DEFAULTS, narrow, () => true, closer);
+    await isDeveloped;
+    await engine.drawOpen(target, DEFAULTS, narrow, () => true, closer);
+    const half = viewer.open.detail !== undefined;
+
+    // The window closes while the photo is still being decoded.
+    await show("late", 2700, 1800);
+    const decode = window.createImageBitmap.bind(window) as (
+      ...values: unknown[]
+    ) => Promise<ImageBitmap>;
+    let goOn = () => {};
+    const isHeld = new Promise<void>((resolve) => {
+      goOn = resolve;
+    });
+    let begun = 0;
+    let closed = 0;
+    window.createImageBitmap = (async (...values: unknown[]) => {
+      begun++;
+      await isHeld;
+      const bitmap = await decode(...values);
+      const close = bitmap.close.bind(bitmap);
+      bitmap.close = () => {
+        closed++;
+        close();
+      };
+
+      return bitmap;
+    }) as typeof window.createImageBitmap;
+    await engine.drawOpen(target, DEFAULTS, size, () => true, place);
+
+    for (let i = 0; i < 100 && begun === 0; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+
+    engine.setComparing(false);
+    await harness.lookAtScreen();
+    goOn();
+
+    for (let i = 0; i < 100 && closed < begun; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+
+    window.createImageBitmap = decode as typeof window.createImageBitmap;
+    const late = { begun: begun > 0, open: begun - closed, full: viewer.full !== undefined };
+    engine.setComparing(true);
+
     // As after a RAW photo was decoded for the comparison, of which the viewer would need too much at once.
     const file = await show("raw", 6000, 4000);
     [canvas.width, canvas.height] = [1800, 1200];
@@ -1736,9 +1790,21 @@ test("a close-up gets the full size whenever it has more pixels, and gives it ba
     engine.setComparing(false);
     await harness.lookAtScreen();
 
-    return { little, during, after: [viewer.full, viewer.open.detail].filter(Boolean).length };
+    return {
+      little,
+      half,
+      late,
+      during,
+      after: [viewer.full, viewer.open.detail].filter(Boolean).length,
+    };
   });
-  expect(result).toEqual({ little: true, during: true, after: 0 });
+  expect(result).toEqual({
+    little: true,
+    half: true,
+    late: { begun: true, open: 0, full: false },
+    during: true,
+    after: 0,
+  });
 });
 
 test("a comparison never shows another photo or crop than the one it was asked for", async ({
