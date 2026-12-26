@@ -20,8 +20,9 @@ const CHART = {
 type Colors = Record<keyof typeof CHART, [a: number, b: number]>;
 
 /**
- * a* and b* of that chart on real film (No. 49 does not name its chart, but the colours fit), read from Fujifilm's own graphs in FUJIFILM RESEARCH & DEVELOPMENT:
- * slides from No. 49 (2004), figure 2, and Super 400, which X-TRA 400 followed, from No. 44 (1999), figure 6.
+ * a* and b* of that chart on real film, read from Fujifilm's own graphs in FUJIFILM RESEARCH & DEVELOPMENT: slides
+ * from No. 49 (2004), figure 2, except Provia 400X, and Super 400, which X-TRA 400 followed, from No. 44 (1999),
+ * figure 6. No. 49 does not name its chart, but the colours fit.
  * https://www.fujifilm.com/jp/ja/about/rd/report/049
  */
 const MEASURED: { film: string; paper?: string; limit: number; colors: Colors }[] = [
@@ -47,6 +48,21 @@ const MEASURED: { film: string; paper?: string; limit: number; colors: Colors }[
       blue: [22.4, -57.8],
       cyan: [-18.5, -37],
       green: [-40, 37],
+    },
+  },
+  {
+    // Not measured but derived. Provia 400F in No. 46 (2001), figure 16, yellow to green: 1.9 69.5, 55.8 42.8, 44.4 -8,
+    // 20.8 -52.4, -14.3 -32.8, -31.3 27.3. Then turned and scaled as 400X differs at that hue from the two older films
+    // in No. 52 (2007), figure 3; mean of the two.
+    film: "fujifilm_provia_400x",
+    limit: 4.5,
+    colors: {
+      yellow: [4, 74.1],
+      red: [55.4, 40.8],
+      magenta: [45.5, -13.7],
+      blue: [25.8, -57.9],
+      cyan: [-16.1, -32.2],
+      green: [-34, 38.2],
     },
   },
   {
@@ -105,7 +121,7 @@ const mean = (values: number[]) => values.reduce((sum, value) => sum + value, 0)
 const strength = (colors: [a: number, b: number][]) =>
   mean(colors.map(([a, b]) => Math.hypot(a, b)));
 
-it.each(MEASURED)("shows a colour chart as measured on $film", ({ film, paper, limit, colors }) => {
+it.each(MEASURED)("shows a colour chart like $film", ({ film, paper, limit, colors }) => {
   const errors = shown(film, paper).map(([a, b], i) => {
     const real = colors[NAMES[i]!];
 
@@ -116,7 +132,8 @@ it.each(MEASURED)("shows a colour chart as measured on $film", ({ film, paper, l
 });
 
 it("keeps the slides as strong as measured, from Velvia 100 down to Astia 100F", () => {
-  const slides = MEASURED.filter(({ paper }) => !paper);
+  // Provia 400X comes from other figures, so its order among these four was not measured.
+  const slides = MEASURED.filter(({ film, paper }) => !paper && film !== "fujifilm_provia_400x");
   const ours = slides.map(({ film }) => strength(shown(film)));
 
   for (const [i, { colors }] of slides.entries()) {

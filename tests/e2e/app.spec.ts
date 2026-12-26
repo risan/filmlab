@@ -553,6 +553,26 @@ test("a border and a date from the Edit panel are on the large picture and in th
   await expect(handle).toBeVisible();
 });
 
+test("the calendar closes when its button scrolls away, not for a scroll before it opened", async ({
+  page,
+}) => {
+  await openApp(page);
+  await openFinish(page);
+  await choose(page, "Date", "Another day");
+  await page.getByRole("button", { name: /^Day \d/ }).click();
+  const calendar = page.getByRole("dialog", { name: "Day" });
+  await expect(calendar).toBeVisible();
+  const panel = page.locator(".panel");
+
+  // As a slow device tells about it, too late.
+  await panel.evaluate((element) => element.dispatchEvent(new Event("scroll")));
+  await page.waitForTimeout(300);
+  await expect(calendar).toBeVisible();
+
+  await panel.evaluate((element) => element.scrollBy(0, -100));
+  await expect(calendar).toBeHidden();
+});
+
 test("the border and the date fit the large picture in every view, and leave the original alone", async ({
   page,
 }) => {

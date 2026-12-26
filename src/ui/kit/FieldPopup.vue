@@ -7,6 +7,8 @@ const { trigger } = defineProps<{ trigger: HTMLElement | null }>();
 const GAP = 4;
 const box = useTemplateRef<HTMLDivElement>("box");
 const place = ref<Record<string, string>>({});
+/** Where the button was when this got its place. */
+let buttonTop = 0;
 
 /** Below the button, or above it when there is more room. The keyboard of a phone can cover a part of the page. */
 function findPlace(): void {
@@ -14,6 +16,7 @@ function findPlace(): void {
   const { offsetTop, height } = window.visualViewport!;
   const [first, last] = [offsetTop + GAP, offsetTop + height - GAP];
   const [end, start] = [Math.min(top - GAP, last), Math.max(bottom + GAP, first)];
+  buttonTop = top;
   const isBelow = last - start >= Math.min(end - first, 320);
 
   place.value = {
@@ -65,10 +68,15 @@ function close(): void {
   box.value?.hidePopover();
 }
 
-/** When the panel scrolls, the button moves away from what it opened. */
+/**
+ * When the panel scrolls, the button moves away from what it opened. On a slow device the news of a scroll that was
+ * over before this opened comes late, and then the button is still in its place.
+ */
 function scrolled({ target }: Event): void {
   if (target instanceof Element && target.contains(trigger)) {
-    close();
+    if (Math.abs(trigger!.getBoundingClientRect().top - buttonTop) > 1) {
+      close();
+    }
   } else if (!(target instanceof Element)) {
     followButton();
   }
