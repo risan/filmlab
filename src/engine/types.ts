@@ -17,6 +17,8 @@ export interface FilmInfo {
   filters: Record<string, Vec3>;
   /** Only of a digital camera: from the light of its signal to linear Rec. 709. */
   screen?: Mat3;
+  /** A digital camera whose colours are a measured table, after `screen`. */
+  table?: true;
 }
 
 export interface PaperInfo {
@@ -40,6 +42,8 @@ export interface FilmData {
   base: Float32Array;
   /** Log spectral sensitivity of each layer, 81 x 3. */
   sensitivity: Float32Array;
+  /** Colours that a digital camera shows, over the lightness, a* and b* of the scene. See camera-table.ts. */
+  table?: Uint16Array;
 }
 
 export interface PaperData {

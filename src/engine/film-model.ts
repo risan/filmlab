@@ -5,6 +5,7 @@
  * Only the parts that work on single colours live here. They are baked into small tables; the GPU applies
  * the tables to every pixel and adds what happens between pixels (blur, halation, grain).
  */
+import { tableColor } from "./camera-table";
 import {
   adaptation,
   apply,
@@ -692,17 +693,31 @@ function slideLut(
 /** Of a video screen, ITU-R BT.1886. */
 const VIDEO_GAMMA = 2.4;
 
-/** The film data holds the signal of each colour after the camera's tone curve. What is left is its colour matrix. */
-function cameraLut(screen: Mat3, curves: FilmCurves, settings: Settings, size: number): LutResult {
-  const show = (signal: Vec3): Vec3 => {
-    const light = signal.map((value) => value ** VIDEO_GAMMA) as Vec3;
+/**
+ * What a digital camera shows for the signal of each colour, in linear Rec. 709. The film data holds the signal after the
+ * camera's tone curve.
+ */
+export function cameraPicture({ info, table }: FilmData): (signal: Vec3) => Vec3 {
+  return (signal) => {
+    const light = apply(info.screen!, signal.map((value) => value ** VIDEO_GAMMA) as Vec3);
+
+    if (table) {
+      return tableColor(table, light);
+    }
 
     // No signal goes below zero, or deep blue would have a negative brightness and turn black. Screens of computers get
     // the video signal as it is, so it is read as sRGB here.
-    return apply(screen, light).map((value) =>
-      decodeSrgb(Math.max(value, 0) ** (1 / VIDEO_GAMMA)),
-    ) as Vec3;
+    return light.map((value) => decodeSrgb(Math.max(value, 0) ** (1 / VIDEO_GAMMA))) as Vec3;
   };
+}
+
+function cameraLut(
+  film: FilmData,
+  curves: FilmCurves,
+  settings: Settings,
+  size: number,
+): LutResult {
+  const show = cameraPicture(film);
   const write = displayWriter(xyToXyz(D65_XY), { black: 0, white: 1 }, settings);
   const lut = new Float32Array(size ** 3 * 4);
   const target = new Float64Array(3);
@@ -1001,7 +1016,7 @@ function makeLut(
   const paper = paperFor(film.info, settings);
 
   if (film.info.type === "digital") {
-    return cameraLut(film.info.screen!, curves, settings, size);
+    return cameraLut(film, curves, settings, size);
   }
 
   if (!paper) {

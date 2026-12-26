@@ -90,6 +90,8 @@ const NOTES: Record<string, string> = {
   kodak_aerochrome_1443:
     "The real film saw infrared light, which plants reflect strongly and a phone does not record. Here it is guessed: what is green counts as a plant, so other green things turn red as well.",
 };
+const XT4_NOTE =
+  "The colours are not from Fujifilm, and Fujifilm did not make or approve this look. JackalCOB, who owns this camera, let it develop thousands of known colours and measured what came out. A phone sees colours a little differently than this camera, so the result is close, not identical.";
 const FOR_LAMPS = new Set([
   "cinestill_800t",
   "kodak_vision3_200t",
@@ -207,7 +209,10 @@ function filmPage(film: FilmCard, data: FilmData, styles: string): Page {
   const name = escape(film.fullName);
   const isCamera = data.info.type === "digital";
   const kind = KINDS[film.group];
-  const speed = SPEEDS[film.id] ?? `ISO ${/\d{2,}/.exec(film.name)![0]}`;
+  const isXt4 = film.id.startsWith("fujifilm_xt4");
+  const speed = isXt4
+    ? "ISO 160 to 12800"
+    : (SPEEDS[film.id] ?? `ISO ${/\d{2,}/.exec(film.name)![0]}`);
   const facts = [
     ["Maker", film.maker],
     ["Kind", kind.name],
@@ -217,6 +222,7 @@ function filmPage(film: FilmCard, data: FilmData, styles: string): Page {
       : [["Made for", FOR_LAMPS.has(film.id) ? "Artificial light" : "Daylight"]]),
     ...(data.info.type !== "negative" ? [] : [["Shown here as", usualOutput(data.info)]]),
   ];
+  const note = isXt4 ? XT4_NOTE : NOTES[film.id];
   const pairs = SAMPLES.map(({ id, about, width, height }, i) => {
     const size = `width="${width}" height="${height}"${i > 0 ? ' loading="lazy"' : ""}`;
 
@@ -265,7 +271,7 @@ function filmPage(film: FilmCard, data: FilmData, styles: string): Page {
       </section>
       <section>
         <h2>${isCamera ? "Camera" : "Film"} data</h2>
-        <p>Film Lab calculates its colours from these curves.${NOTES[film.id] ? ` ${NOTES[film.id]}` : ""}</p>
+        <p>Film Lab calculates its colours from ${data.info.table ? "a table, and this is its curve for grays" : "these curves"}.${note ? ` ${note}` : ""}</p>
         <div class="charts">
         ${filmCharts(data, { ...DEFAULTS, film: film.id })
           .map(drawing)

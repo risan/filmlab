@@ -90,8 +90,9 @@ defineExpose({ open: () => dialog.value!.showModal() });
       for CineStill: 800T is built from Kodak Vision3 500T, the film it is made from. CineStill
       400D, Lomography 100, both LomoChrome films, Superia 200 and Phoenix 200 are less exact than
       the others. For Instax Mini, the strength of the colours is an estimate. The Hasselblad look
-      is fitted to colours that a photographer measured. Aerochrome is a guess: it saw infrared
-      light, which phones do not record, so here everything green turns red.{{ " " }}
+      is fitted to colours that a photographer measured, and the Fujifilm X-T4 looks are measured on
+      that camera. Aerochrome is a guess: it saw infrared light, which phones do not record, so here
+      everything green turns red.{{ " " }}
       <a href="/films/" target="_blank" rel="noopener">See all films with pictures and data</a>.
     </p>
     <h3>Who made it</h3>
@@ -135,6 +136,16 @@ defineExpose({ open: () => dialog.value!.showModal() });
           >measured by Thomas Hammoudi</a
         >
         (data CC BY 4.0)
+      </li>
+      <li>
+        <b>Fujifilm X-T4 colours:</b>{{ " " }}
+        <a
+          href="https://github.com/storytold/lightcraft/pull/2445"
+          target="_blank"
+          rel="noopener noreferrer"
+          >measured by JackalCOB for LightCraft</a
+        >
+        (data MIT)
       </li>
       <li>
         <b>Changed here:</b> rewritten for the browser, a lab scan, more films, new grain and dye

@@ -1,5 +1,7 @@
 import type { Series } from "./chart";
+import { encodeSrgb } from "./engine/color";
 import {
+  cameraPicture,
   couplerMatrix,
   CURVE_SIZE,
   filmCurves,
@@ -61,14 +63,22 @@ export function filmCharts(film: FilmData, settings: Settings): FilmChart[] {
   };
 
   if (film.info.type === "digital") {
+    const show = cameraPicture(film);
+    const grays = curveSamples.map((i) =>
+      show([final[i * 3]!, final[i * 3 + 1]!, final[i * 3 + 2]!]),
+    );
+
     return [
       {
         title: "Tone curve",
-        about:
-          "How bright the camera shows more light, the same for red, green and blue. Zero is middle gray.",
+        about: "How bright the camera shows a gray thing with more light. Zero is middle gray.",
         x: exposures,
         series: [
-          { name: "Signal", color: "var(--ink)", values: curveSamples.map((i) => final[i * 3]!) },
+          {
+            name: "Signal",
+            color: "var(--ink)",
+            values: grays.map(([, green]) => encodeSrgb(green)),
+          },
         ],
         xLabel: "Log exposure",
         yLabel: "Video signal",

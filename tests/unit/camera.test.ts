@@ -216,3 +216,93 @@ it("shows colours close to those measured on Hasselblad's own pictures", () => {
     expect(typical(other), other).toBeGreaterThan(15);
   }
 });
+
+/** What the tables of the X-T4 give for these colours, calculated by a separate program from tools/data/fujifilm_xt4.json. */
+const XT4_COLORS: Vec3[] = [
+  [0.02, 0.02, 0.02],
+  [0.184, 0.184, 0.184],
+  [0.6, 0.6, 0.6],
+  [0.4, 0.21, 0.14],
+  [0.11, 0.19, 0.34],
+  [0.1, 0.15, 0.05],
+  [0.6, 0.45, 0.2],
+  [0.35, 0.1, 0.2],
+];
+
+it.each([
+  [
+    "standard",
+    [
+      [18, 19, 18],
+      [119, 119, 119],
+      [204, 204, 204],
+      [178, 125, 97],
+      [91, 130, 171],
+      [73, 95, 38],
+      [205, 178, 119],
+      [169, 92, 129],
+    ],
+  ],
+  [
+    "vivid",
+    [
+      [4, 4, 4],
+      [119, 119, 119],
+      [199, 199, 200],
+      [179, 125, 85],
+      [90, 128, 180],
+      [67, 103, 0],
+      [202, 174, 101],
+      [174, 83, 137],
+    ],
+  ],
+  [
+    "muted",
+    [
+      [10, 11, 10],
+      [119, 119, 119],
+      [207, 208, 208],
+      [177, 129, 107],
+      [89, 132, 161],
+      [75, 89, 47],
+      [206, 182, 139],
+      [163, 98, 125],
+    ],
+  ],
+  [
+    "cinema",
+    [
+      [29, 30, 30],
+      [119, 119, 119],
+      [200, 200, 200],
+      [165, 126, 104],
+      [101, 132, 159],
+      [80, 93, 57],
+      [195, 176, 132],
+      [153, 96, 124],
+    ],
+  ],
+  [
+    "snapshot",
+    [
+      [16, 18, 16],
+      [119, 119, 117],
+      [231, 220, 217],
+      [190, 130, 97],
+      [103, 138, 171],
+      [55, 80, 54],
+      [222, 191, 147],
+      [177, 98, 104],
+    ],
+  ],
+])("shows the colours of the X-T4's table: %s", (look, expected) => {
+  const result = simulate(XT4_COLORS, { film: `fujifilm_xt4_${look}` }, 33);
+
+  for (const [i, color] of XT4_COLORS.entries()) {
+    // The camera cuts off what a screen cannot show. The app moves such colours to the nearest ones instead.
+    for (const k of [0, 1, 2].filter((channel) => expected[i]![channel]! > 0)) {
+      const difference = result[i]![k]! * 255 - expected[i]![k]!;
+      expect(Math.abs(difference), `${color} ${k}`).toBeLessThan(4);
+    }
+  }
+});

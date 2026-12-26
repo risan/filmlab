@@ -1,4 +1,5 @@
 import manifest from "./data/manifest.json";
+import { TABLE_VALUES } from "./camera-table";
 import type { CoreData, FilmData, FilmInfo, PaperData, PaperInfo } from "./types";
 
 /** Folder of the data files. It changes with them, so an old open page can never read new files. */
@@ -50,6 +51,7 @@ class Reader {
     }
   }
 
+  /** Numbers of 16 bits, or half floats. */
   halves(count: number): Uint16Array<ArrayBuffer> {
     const values = new Uint16Array(this.buffer.slice(this.offset, this.offset + count * 2));
     this.offset += count * 2;
@@ -68,6 +70,7 @@ export function parseFilm(info: FilmInfo, buffer: ArrayBuffer): FilmData {
     dyes: reader.floats(WAVELENGTHS * 3),
     base: reader.floats(WAVELENGTHS),
     sensitivity: reader.floats(WAVELENGTHS * 3),
+    ...(info.table && { table: reader.halves(TABLE_VALUES) }),
   };
   reader.finish();
 
