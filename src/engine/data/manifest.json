@@ -1,4 +1,4 @@
-{"version": "358f4d94270f", "tcSize": 64, "grainSamples": 64,
+{"version": "4a5ccaab8053", "tcSize": 64, "grainSamples": 64,
 "papers": [
   {"id": "kodak_portra_endura", "name": "Kodak Professional Portra Endura", "mono": false, "light": "D50"},
   {"id": "kodak_endura_premier", "name": "Kodak Professional Endura Premier", "mono": false, "light": "D50"},
@@ -76,5 +76,5 @@
   {"id": "fujifilm_eterna_500", "name": "Fujifilm Eterna 500", "type": "negative", "mono": false, "use": "cine", "antihalation": "strong", "couplers": [0.2761, 0.2588, 0.1894, 0.1887, 0.266, 0.2334, 0.1454, 0.1504, 0.2648], "filters": {"kodak_portra_endura": [0.0, 34.793, 50.536], "kodak_endura_premier": [0.0, 43.46, 59.292], "kodak_supra_endura": [0.0, 35.191, 50.192], "kodak_ultra_endura": [0.0, 43.229, 59.319], "kodak_ektacolor_edge": [0.0, 37.388, 53.325], "fujifilm_crystal_archive_typeii": [0.0, 50.425, 69.668], "kodak_2383": [0.0, 48.267, 69.928], "kodak_2393": [0.0, 47.977, 69.103]}},
   {"id": "fujifilm_eterna_vivid_500", "name": "Fujifilm Eterna Vivid 500", "type": "negative", "mono": false, "use": "cine", "antihalation": "strong", "couplers": [0.2761, 0.2588, 0.1894, 0.1887, 0.266, 0.2334, 0.1454, 0.1504, 0.2648], "filters": {"kodak_portra_endura": [0.0, 31.738, 50.397], "kodak_endura_premier": [0.0, 40.374, 59.14], "kodak_supra_endura": [0.0, 32.137, 50.058], "kodak_ultra_endura": [0.0, 40.142, 59.165], "kodak_ektacolor_edge": [0.0, 34.303, 53.186], "fujifilm_crystal_archive_typeii": [0.0, 47.422, 69.474], "kodak_2383": [0.0, 45.349, 69.81], "kodak_2393": [0.0, 44.984, 68.961]}},
   {"id": "arri_alexa", "name": "ARRI Alexa", "type": "digital", "mono": false, "use": "cine", "antihalation": "strong", "couplers": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], "filters": {}, "screen": [1.485007, -0.401216, -0.083791, -0.033732, 1.282887, -0.249155, 0.010776, -0.122018, 1.111242]},
-  {"id": "hasselblad_x2d", "name": "Hasselblad X2D II", "type": "digital", "mono": false, "use": "still", "antihalation": "strong", "couplers": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], "filters": {}, "screen": [1.387375, -0.319679, -0.067695, -0.015189, 0.982612, 0.032577, 0.013154, -0.04056, 1.027406]}
+  {"id": "hasselblad_x2d", "name": "Hasselblad X2D II", "type": "digital", "mono": false, "use": "still", "antihalation": "strong", "couplers": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], "filters": {}, "screen": [1.38874, -0.347605, -0.041136, -0.008256, 0.983839, 0.024418, 0.005161, -0.00654, 1.00138]}
 ]}

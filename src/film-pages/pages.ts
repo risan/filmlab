@@ -51,7 +51,7 @@ const KINDS: Record<FilmCard["group"], { name: string; about: string }> = {
   },
   Digital: {
     name: "Digital camera",
-    about: "Not a film. This is the picture that the camera shows on a normal screen.",
+    about: "Not a film. This is how the maker turns the light in the camera into a picture.",
   },
 };
 /** The speed is part of nearly every name, as its first number with more than one digit. Not of these. */
@@ -86,7 +86,7 @@ const NOTES: Record<string, string> = {
   arri_alexa:
     "The curve and the colours are from ARRI's own papers about the first Alexa, not from ARRI's colour files.",
   hasselblad_x2d:
-    "Hasselblad has not published its colours. They were measured by a photographer, Thomas Hammoudi, on photos from this camera. Strong greens come out a little paler here than from Hasselblad.",
+    "Hasselblad has not published its colours. A photographer, Thomas Hammoudi, measured what Hasselblad's own program Phocus makes of photos from this camera. Strong blue-greens and some deep blues are less exact here than other colours.",
   kodak_aerochrome_1443:
     "The real film saw infrared light, which plants reflect strongly and a phone does not record. Here it is guessed: what is green counts as a plant, so other green things turn red as well.",
 };

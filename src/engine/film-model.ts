@@ -697,9 +697,10 @@ function cameraLut(screen: Mat3, curves: FilmCurves, settings: Settings, size: n
   const show = (signal: Vec3): Vec3 => {
     const light = signal.map((value) => value ** VIDEO_GAMMA) as Vec3;
 
-    // Screens of computers get the video signal as it is, so it is read as sRGB here.
-    return apply(screen, light).map(
-      (value) => Math.sign(value) * decodeSrgb(Math.abs(value) ** (1 / VIDEO_GAMMA)),
+    // No signal goes below zero, or deep blue would have a negative brightness and turn black. Screens of computers get
+    // the video signal as it is, so it is read as sRGB here.
+    return apply(screen, light).map((value) =>
+      decodeSrgb(Math.max(value, 0) ** (1 / VIDEO_GAMMA)),
     ) as Vec3;
   };
   const write = displayWriter(xyToXyz(D65_XY), { black: 0, white: 1 }, settings);

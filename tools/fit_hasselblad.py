@@ -10,9 +10,13 @@ matrix to the screen. Photos of the same scene are never on both sides of the te
 """
 
 import json
+import os
 import sys
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
+
+# Every fold has a process of its own. This has to be set before numpy is loaded.
+os.environ |= {"OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1"}
 
 import numpy as np
 from scipy.interpolate import PchipInterpolator
@@ -27,12 +31,21 @@ VIDEO_GAMMA = 2.4
 MIDDLE_GRAY = 0.184
 # Stops of light below and above a full sensor, where the curve has its points.
 STOPS = np.linspace(-11, 2, 22)
+# Of each photo, any areas, and some more of each strong hue. Without these, deep blue would turn green: it is rare.
 AREAS = 90
+STRONG_AREAS = 25
+HUES = range(0, 360, 30)
 FOLDS = 5
+# Stops above a gray card where the measurements get rare. From here the curve bends softly to white, a choice of Film Lab.
+SOFT_END = 2.5
+
+
+def hue_and_chroma(lab):
+    return np.degrees(np.arctan2(lab[:, 2], lab[:, 1])) % 360, np.hypot(lab[:, 1], lab[:, 2])
 
 
 def load(folder):
-    light, shown, photo, scene = [], [], [], []
+    light, shown, usual, photo, scene = [], [], [], [], []
     to_rgb = XYZ_TO_SENSOR @ RGB_TO_XYZ
     to_rgb = np.linalg.inv(to_rgb / to_rgb.sum(1, keepdims=True))
     random = np.random.default_rng(1)
@@ -49,24 +62,34 @@ def load(folder):
             if len(rows) < 300 or columns["iso"][i] >= 6400:
                 continue
 
-            rows = random.choice(rows, AREAS, replace=False)
             white = columns["wb_as_shot"][i, :3] / columns["wb_as_shot"][i, 1]
             # The camera asks the program to brighten some photos by one or two stops.
             sensor = columns["cam_rgb"][rows] * white * 2 ** columns["baseline_exposure"][i]
-            photos.append((int(title[1:]), sensor @ to_rgb.T, columns["phocus_xyz"][rows] @ D50_TO_D65.T))
+            lab = xyz2lab(columns["phocus_xyz"][rows] @ D50_TO_D65.T)
+            hue, chroma = hue_and_chroma(lab)
+            picks = [random.choice(len(rows), AREAS, replace=False)]
+
+            for start in HUES:
+                for low, high in ((15, 35), (35, np.inf)):
+                    strong = np.flatnonzero((hue // 30 == start // 30) & (chroma >= low) & (chroma < high))
+                    picks.append(random.permutation(strong)[:STRONG_AREAS])
+
+            pick = np.concatenate(picks)
+            photos.append((int(title[1:]), (sensor @ to_rgb.T)[pick], lab[pick], np.arange(len(pick)) < AREAS))
 
     photos.sort(key=lambda photo: photo[0])
     current = 0
 
-    for i, (number, rgb, xyz) in enumerate(photos):
+    for i, (number, rgb, lab, any_area) in enumerate(photos):
         # Photos with nearly the same number were taken one after the other.
         current += i > 0 and number - photos[i - 1][0] > 15
         light.append(rgb)
-        shown.append(xyz2lab(xyz))
-        photo.append(np.full(AREAS, i))
-        scene.append(np.full(AREAS, current))
+        shown.append(lab)
+        usual.append(any_area)
+        photo.append(np.full(len(lab), i))
+        scene.append(np.full(len(lab), current))
 
-    return tuple(np.concatenate(values) for values in (light, shown, photo, scene))
+    return tuple(np.concatenate(values) for values in (light, shown, usual, photo, scene))
 
 
 def matrix(values):
@@ -135,25 +158,39 @@ def errors_without(fold, light, shown, photo, scene):
 
 
 def main():
-    data = load(Path(sys.argv[1]))
-    light, shown, photo, scene = data
+    light, shown, usual, photo, scene = load(Path(sys.argv[1]))
+    errors = np.zeros(len(light))
 
     with ProcessPoolExecutor(FOLDS + 1) as pool:
-        tests = [pool.submit(errors_without, fold, *data) for fold in range(FOLDS)]
+        tests = [pool.submit(errors_without, fold, light, shown, photo, scene) for fold in range(FOLDS)]
         values = pool.submit(fit, light, shown, photo).result()
-        errors = np.concatenate([test.result() for test in tests])
+
+        for fold, test in enumerate(tests):
+            errors[scene % FOLDS == fold] = test.result()
 
     print(f"{photo.max() + 1} photos of {scene.max() + 1} scenes")
-    print(f"difference on scenes that the fit has not seen: {np.median(errors):.2f}, 90 % below {np.percentile(errors, 90):.2f} (CIEDE2000)")
+    print("differences on scenes that the fit has not seen (CIEDE2000): median, 90 % below")
+    print(f"any area: {np.median(errors[usual]):.2f} {np.percentile(errors[usual], 90):.2f}")
+    hue, chroma = hue_and_chroma(shown)
 
-    stops = np.linspace(STOPS[0], STOPS[-1], 261)
-    video = np.minimum(signal(values[12:], 2**stops), 1)
-    gray = np.interp(1.055 * MIDDLE_GRAY ** (1 / 2.4) - 0.055, video, stops)
+    for start in HUES:
+        strong = (chroma > 25) & (hue // 30 == start // 30)
+        scenes = len(np.unique(scene[strong]))
+        print(f"strong colours, hue {start} to {start + 30}: {np.median(errors[strong]):.1f} {np.percentile(errors[strong], 90):.1f}, from {scenes} scenes")
+
+    # Far below the first point, where the curve has reached black.
+    stops = np.linspace(-20, STOPS[-1] + 5, 541)
+    video = signal(values[12:], 2**stops)
+    stops -= np.interp(1.055 * MIDDLE_GRAY ** (1 / 2.4) - 0.055, video, stops)
+    start = np.searchsorted(stops, SOFT_END)
+    left = 1 - video[start]
+    slope = (video[start] - video[start - 1]) / (stops[start] - stops[start - 1])
+    video[start:] = 1 - left * np.exp((stops[start] - stops[start:]) * slope / left)
     result = {
         "source": "Measured by Thomas Hammoudi, https://github.com/ThomasHMD/hncs-lightroom-profile, CC BY 4.0. Fitted by Film Lab.",
         "rgb_to_camera": matrix(values[:6]).round(6).tolist(),
         "camera_to_rgb": matrix(values[6:12]).round(6).tolist(),
-        "stops_from_gray": (stops - gray).round(4).tolist(),
+        "stops_from_gray": stops.round(4).tolist(),
         "video": video.round(5).tolist(),
     }
     Path(sys.argv[2]).write_text(json.dumps(result) + "\n")

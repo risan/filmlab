@@ -144,8 +144,60 @@ const HASSELBLAD: [light: Vec3, shown: Vec3][] = [
   ],
 ];
 
+it("shows grays and colours of the Hasselblad as they were fitted", () => {
+  const fitted = JSON.parse(readFileSync("tools/data/hasselblad_x2d.json", "utf8")) as {
+    rgb_to_camera: number[][];
+    camera_to_rgb: number[][];
+    stops_from_gray: number[];
+    video: number[];
+  };
+  const { stops_from_gray: stops, video } = fitted;
+  const curve = (light: number) => {
+    const wanted = Math.log2(Math.max(light, 1e-6) / 0.184);
+    const next = Math.max(
+      1,
+      stops.findIndex((stop) => stop >= wanted),
+    );
+    const part = (wanted - stops[next - 1]!) / (stops[next]! - stops[next - 1]!);
+
+    return video[next - 1]! + part * (video[next]! - video[next - 1]!);
+  };
+  const colors: Vec3[] = [
+    ...[0, 0.01, 0.05, 0.184, 0.5, 0.9].map((value): Vec3 => [value, value, value]),
+    [0.4, 0.21, 0.14],
+    [0.11, 0.19, 0.34],
+    [0.1, 0.15, 0.05],
+    [0.6, 0.45, 0.2],
+    [0.35, 0.2, 0.25],
+  ];
+  const result = simulate(colors, { film: "hasselblad_x2d" }, 33);
+
+  for (const [i, color] of colors.entries()) {
+    const light = apply(fitted.rgb_to_camera.flat() as Mat3, color).map(
+      (value) => curve(value) ** 2.4,
+    ) as Vec3;
+    const expected = apply(fitted.camera_to_rgb.flat() as Mat3, light);
+
+    for (const k of [0, 1, 2]) {
+      const difference = result[i]![k]! - Math.max(expected[k]!, 0) ** (1 / 2.4);
+      expect(Math.abs(difference), `${color} ${k}`).toBeLessThan(0.008);
+    }
+  }
+});
+
+it.each(["arri_alexa", "hasselblad_x2d"])("keeps deep blue light blue on %s", (film) => {
+  const light = [0.03, 0.1, 0.244, 0.5, 1].map((value): Vec3 => [0, 0, value]);
+  let last = 0;
+
+  for (const [red, green, blue] of simulate(light, { film }, 33)) {
+    expect(blue).toBeGreaterThan(last + 0.1);
+    expect(Math.max(red, green)).toBeLessThan(0.4 * blue);
+    last = blue;
+  }
+});
+
 it("shows colours close to those measured on Hasselblad's own pictures", () => {
-  const average = (film: string) => {
+  const typical = (film: string) => {
     const result = simulate(
       HASSELBLAD.map(([light]) => light),
       { film },
@@ -155,12 +207,12 @@ it("shows colours close to those measured on Hasselblad's own pictures", () => {
       Math.hypot(...shown.map((value, k) => value - result[i]![k]! * 255)),
     );
 
-    return errors.reduce((sum, error) => sum + error) / errors.length;
+    return errors.toSorted((a, b) => a - b)[errors.length / 2]!;
   };
 
-  expect(average("hasselblad_x2d")).toBeLessThan(15);
+  expect(typical("hasselblad_x2d")).toBeLessThan(9);
   // Other neutral looks are much further away.
   for (const other of ["arri_alexa", "fujifilm_provia_100f"]) {
-    expect(average(other), other).toBeGreaterThan(20);
+    expect(typical(other), other).toBeGreaterThan(15);
   }
 });
