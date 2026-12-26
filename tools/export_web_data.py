@@ -139,11 +139,19 @@ COUPLER_LIMIT = 0.84
 # A digital cinema camera, from two papers by ARRI: "ALEXA Log C Curve - Usage in VFX" (2017) has the Log C formula,
 # here for its base sensitivity of EI 800, and the matrix from XYZ to its wide gamut. The tone-map curve is a graph in
 # "ALEXA Color Processing" (2011).
-CAMERA = "arri_alexa"
 LOG_C = {"a": 5.555556, "b": 0.052272, "c": 0.247190, "d": 0.385537, "e": 5.367655, "f": 0.092809, "cut": 0.010591}
 XYZ_TO_WIDE_GAMUT = np.array([
     [1.789066, -0.482534, -0.200076], [-0.639849, 1.396400, 0.194432], [-0.041532, 0.082335, 0.878868],
 ])
+# From tone-mapped wide gamut to Rec. 709, by ARRI. It gives calmer colours than the exact one on purpose.
+WIDE_GAMUT_TO_SCREEN = [
+    [1.485007, -0.401216, -0.083791], [-0.033732, 1.282887, -0.249155], [0.010776, -0.122018, 1.111242],
+]
+# From linear Rec. 709, for the camera that fit_hasselblad.py measured with it.
+RGB_TO_XYZ = np.array([
+    [0.4124564, 0.3575761, 0.1804375], [0.2126729, 0.7151522, 0.0721750], [0.0193339, 0.1191920, 0.9503041],
+])
+CAMERA_LIGHT = MIDGRAY * 10 ** np.linspace(-3, 4, 256)
 INFRARED_FILM = "kodak_aerochrome_1443"
 # Leaves reflect several times more infrared than red light; estimate.
 LEAF_INFRARED = 8
@@ -377,23 +385,19 @@ def export_film(stock):
     }
 
 
-def export_camera():
-    """A digital camera in the shape of a film: the signal on a video screen takes the place of density."""
+def export_camera(stock, name, use, matrix, signal, screen):
+    """A digital camera in the shape of a film: the signal on a video screen takes the place of density.
+
+    `matrix` goes from XYZ to the colours of the camera, and `signal` is its curve over CAMERA_LIGHT, where a gray card is
+    MIDGRAY. `screen` goes from the light of that signal to Rec. 709.
+    """
     grid = np.linspace(0, 1, TC_SIZE)
     xy = _quad2tri(np.stack(np.meshgrid(grid, grid, indexing="ij"), axis=-1))
     xyz = np.concatenate([xy, 1 - xy.sum(-1, keepdims=True)], axis=-1)
     # The app multiplies this with X + Y + Z. A gray card must expose every colour to exactly 1.
-    light = np.maximum(xyz @ XYZ_TO_WIDE_GAMUT.T, 0) / MIDGRAY
-    linear = MIDGRAY * 10 ** np.linspace(-3, 4, 256)
-    log_c = np.where(
-        linear > LOG_C["cut"],
-        LOG_C["c"] * np.log10(LOG_C["a"] * linear + LOG_C["b"]) + LOG_C["d"],
-        LOG_C["e"] * linear + LOG_C["f"],
-    )
-    tones = json.loads((OWN / "arri_tone_curve.json").read_text())
-    signal = np.interp(log_c, tones["log_c"], tones["video"])
+    light = np.maximum(xyz @ np.asarray(matrix).T, 0) / MIDGRAY
     # It has no grain, no dyes, no base and no published sensitivity.
-    (NEXT / f"{CAMERA}.bin").write_bytes(b"".join([
+    (NEXT / f"{stock}.bin").write_bytes(b"".join([
         np.ascontiguousarray(light, dtype="<f2").tobytes(),
         floats(np.repeat(signal[:, None], 3, axis=1)),
         floats(np.zeros((GRAIN_SAMPLES, 3))),
@@ -401,9 +405,29 @@ def export_camera():
     ]))
 
     return {
-        "id": CAMERA, "name": "ARRI Alexa", "type": "digital", "mono": False, "use": "cine", "antihalation": "strong",
-        "couplers": [0.0] * 9, "filters": {},
+        "id": stock, "name": name, "type": "digital", "mono": False, "use": use, "antihalation": "strong",
+        "couplers": [0.0] * 9, "filters": {}, "screen": np.ravel(screen).tolist(),
     }
+
+
+def arri_alexa():
+    log_c = np.where(
+        CAMERA_LIGHT > LOG_C["cut"],
+        LOG_C["c"] * np.log10(LOG_C["a"] * CAMERA_LIGHT + LOG_C["b"]) + LOG_C["d"],
+        LOG_C["e"] * CAMERA_LIGHT + LOG_C["f"],
+    )
+    tones = json.loads((OWN / "arri_tone_curve.json").read_text())
+    signal = np.interp(log_c, tones["log_c"], tones["video"])
+
+    return export_camera("arri_alexa", "ARRI Alexa", "cine", XYZ_TO_WIDE_GAMUT, signal, WIDE_GAMUT_TO_SCREEN)
+
+
+def hasselblad_x2d():
+    look = json.loads((OWN / "hasselblad_x2d.json").read_text())
+    signal = np.interp(np.log2(CAMERA_LIGHT / MIDGRAY), look["stops_from_gray"], look["video"])
+    matrix = np.array(look["rgb_to_camera"]) @ np.linalg.inv(RGB_TO_XYZ)
+
+    return export_camera("hasselblad_x2d", "Hasselblad X2D II", "still", matrix, signal, look["camera_to_rgb"])
 
 
 def export_core():
@@ -546,7 +570,7 @@ def main():
         return
 
     NEXT.mkdir(parents=True, exist_ok=True)
-    papers, films = export_core(), [*(export_film(stock) for stock in FILMS), export_camera()]
+    papers, films = export_core(), [*(export_film(stock) for stock in FILMS), arri_alexa(), hasselblad_x2d()]
     data = b"".join(path.read_bytes() for path in sorted(NEXT.glob("*.bin")))
     version = hashlib.sha256(data).hexdigest()[:12]
 

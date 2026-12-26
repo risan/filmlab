@@ -2249,8 +2249,8 @@ test("favourite films stay on this device, also after a reload", async ({ page }
     .getByRole("group", { name: "Kind of film" })
     .locator("svg")
     .evaluateAll((all) => all.map((svg) => svg.innerHTML.replaceAll(/<!--.*?-->/g, "").trim()));
-  expect(pictures.filter(Boolean)).toHaveLength(7);
-  expect(new Set(pictures).size).toBe(7);
+  expect(pictures.filter(Boolean)).toHaveLength(8);
+  expect(new Set(pictures).size).toBe(8);
   await kind("Favourites").click();
   await expect(page.getByText("No favourites yet.")).toBeVisible();
   await expect(heart).toHaveAttribute("aria-pressed", "false");

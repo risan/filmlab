@@ -49,10 +49,10 @@ const KINDS: Record<FilmCard["group"], { name: string; about: string }> = {
     name: "Cinema film",
     about: "It is made for film cameras, and printed on another film for the projector.",
   },
-};
-const CAMERA = {
-  name: "Digital cinema camera",
-  about: "Not a film. This is the picture that the camera shows on a normal screen.",
+  Digital: {
+    name: "Digital camera",
+    about: "Not a film. This is how the maker turns the light in the camera into a picture.",
+  },
 };
 /** The speed is part of nearly every name, as its first number with more than one digit. Not of these. */
 const SPEEDS: Record<string, string> = {
@@ -69,6 +69,7 @@ const SPEEDS: Record<string, string> = {
   kodak_portra_800_push2: "ISO 800, developed for 3200",
   fujifilm_instax_mini: "ISO 800",
   arri_alexa: "ISO 800",
+  hasselblad_x2d: "ISO 50 to 25600",
 };
 const LESS_EXACT = "The data of this film is less exact than that of the others.";
 const NOTES: Record<string, string> = {
@@ -84,6 +85,8 @@ const NOTES: Record<string, string> = {
     "Nobody has published how strong its colours are, so that part is an estimate. The curves are from Fujifilm.",
   arri_alexa:
     "The curve and the colours are from ARRI's own papers about the first Alexa, not from ARRI's colour files.",
+  hasselblad_x2d:
+    "Hasselblad has not published its colours. A photographer, Thomas Hammoudi, measured what Hasselblad's own program Phocus makes of photos from this camera. Strong blue-greens, light blues and some deep blues are less exact here than other colours.",
   kodak_aerochrome_1443:
     "The real film saw infrared light, which plants reflect strongly and a phone does not record. Here it is guessed: what is green counts as a plant, so other green things turn red as well.",
 };
@@ -203,7 +206,7 @@ function drawing({ title, about, x, series, xLabel, yLabel, xTicks }: FilmChart)
 function filmPage(film: FilmCard, data: FilmData, styles: string): Page {
   const name = escape(film.fullName);
   const isCamera = data.info.type === "digital";
-  const kind = isCamera ? CAMERA : KINDS[film.group];
+  const kind = KINDS[film.group];
   const speed = SPEEDS[film.id] ?? `ISO ${/\d{2,}/.exec(film.name)![0]}`;
   const facts = [
     ["Maker", film.maker],
@@ -270,7 +273,7 @@ function filmPage(film: FilmCard, data: FilmData, styles: string): Page {
         </div>
       </section>
       <section>
-        <h2>${film.group === "Instant" ? "Slide films" : `More ${film.group.toLowerCase()} films`}</h2>
+        <h2>${isCamera ? "More digital cameras" : film.group === "Instant" ? "Slide films" : `More ${film.group.toLowerCase()} films`}</h2>
         ${cards(more)}
         <p><a href="/films/">See all films</a></p>
       </section>`,

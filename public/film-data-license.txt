@@ -1,7 +1,7 @@
 The film and paper data of Film Lab, in the folder stocks, is licensed under CC BY-SA 4.0:
 https://creativecommons.org/licenses/by-sa/4.0/
 
-It is derived from these profiles, all under the same licence:
+It is derived from this data, under the same licence where no other is named:
 
 spektrafilm by Andrea Volpato, https://github.com/andreavolpato/spektrafilm
   Portra 160, 400, 800 (also pushed), Gold 200, UltraMax 400, Ektar 100, C200, Superia X-TRA 400, Pro 400H,
@@ -23,6 +23,10 @@ spektrafilm-rs contributors, taken from Negs
 Film Lab, https://github.com/risan/filmlab, made from the makers' data sheets
   Velvia 50, T-MAX 400, Fomapan 100 and 400, Delta 100, XP2 Super, Instax Mini; CineStill 800T, based on spektrafilm's
   Vision3 500T; ARRI Alexa, from formulas and a graph that ARRI published
+
+Thomas Hammoudi, https://github.com/ThomasHMD/hncs-lightroom-profile, measurements under CC BY 4.0:
+https://creativecommons.org/licenses/by/4.0/
+  Hasselblad X2D II, a curve and two matrices that Film Lab fitted to these measurements
 
 Changes: converted to a compact binary format; exposure tables computed per film and reduced in size, with the
 average of two methods to guess spectra; base density subtracted from the curves; grain set per film from published

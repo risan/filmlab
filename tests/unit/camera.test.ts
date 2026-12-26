@@ -72,3 +72,147 @@ it("shows grays and colours like ARRI's own formulas", () => {
     }
   }
 });
+
+/**
+ * Light in a scene (a gray card is 0.184), and the colour that Hasselblad's program makes of it. One area for each kind of
+ * hue and four grays, picked at random from the measurements of Thomas Hammoudi (CC BY 4.0). See tools/fit_hasselblad.py.
+ */
+const HASSELBLAD: [light: Vec3, shown: Vec3][] = [
+  [
+    [0.6258, 0.032, 0.0596],
+    [217, 14, 63],
+  ],
+  [
+    [0.1266, 0.0672, 0.0601],
+    [100, 65, 54],
+  ],
+  [
+    [0.1482, 0.0927, 0.0331],
+    [100, 70, 32],
+  ],
+  [
+    [0.1529, 0.1659, 0.1137],
+    [105, 110, 82],
+  ],
+  [
+    [0.0741, 0.1071, 0.0429],
+    [62, 83, 36],
+  ],
+  [
+    [0.1241, 0.4528, 0.3599],
+    [86, 193, 147],
+  ],
+  [
+    [0.0916, 0.1715, 0.1823],
+    [50, 119, 116],
+  ],
+  [
+    [0.0705, 0.4695, 1.0126],
+    [0, 196, 237],
+  ],
+  [
+    [0.087, 0.1989, 0.482],
+    [62, 133, 196],
+  ],
+  [
+    [0.0519, 0.0661, 0.1147],
+    [47, 66, 91],
+  ],
+  [
+    [0.0206, 0.0079, 0.0785],
+    [20, 17, 67],
+  ],
+  [
+    [0.2937, 0.0699, 0.1436],
+    [168, 64, 107],
+  ],
+  [
+    [0.0241, 0.0149, 0.0085],
+    [23, 14, 7],
+  ],
+  [
+    [0.0812, 0.0863, 0.0997],
+    [67, 75, 81],
+  ],
+  [
+    [0.3414, 0.3499, 0.3847],
+    [155, 161, 165],
+  ],
+  [
+    [0.561, 0.5269, 0.5587],
+    [205, 204, 205],
+  ],
+];
+
+it("shows grays and colours of the Hasselblad as they were fitted", () => {
+  const fitted = JSON.parse(readFileSync("tools/data/hasselblad_x2d.json", "utf8")) as {
+    rgb_to_camera: number[][];
+    camera_to_rgb: number[][];
+    stops_from_gray: number[];
+    video: number[];
+  };
+  const { stops_from_gray: stops, video } = fitted;
+  const curve = (light: number) => {
+    const wanted = Math.log2(Math.max(light, 1e-6) / 0.184);
+    const next = Math.max(
+      1,
+      stops.findIndex((stop) => stop >= wanted),
+    );
+    const part = (wanted - stops[next - 1]!) / (stops[next]! - stops[next - 1]!);
+
+    return video[next - 1]! + part * (video[next]! - video[next - 1]!);
+  };
+  const colors: Vec3[] = [
+    ...[0, 0.01, 0.05, 0.184, 0.5, 0.9].map((value): Vec3 => [value, value, value]),
+    [0.4, 0.21, 0.14],
+    [0.11, 0.19, 0.34],
+    [0.1, 0.15, 0.05],
+    [0.6, 0.45, 0.2],
+    [0.35, 0.2, 0.25],
+  ];
+  const result = simulate(colors, { film: "hasselblad_x2d" }, 33);
+
+  for (const [i, color] of colors.entries()) {
+    const light = apply(fitted.rgb_to_camera.flat() as Mat3, color).map(
+      (value) => curve(value) ** 2.4,
+    ) as Vec3;
+    const expected = apply(fitted.camera_to_rgb.flat() as Mat3, light);
+
+    for (const k of [0, 1, 2]) {
+      const difference = result[i]![k]! - Math.max(expected[k]!, 0) ** (1 / 2.4);
+      expect(Math.abs(difference), `${color} ${k}`).toBeLessThan(0.008);
+    }
+  }
+});
+
+it.each(["arri_alexa", "hasselblad_x2d"])("keeps deep blue light blue on %s", (film) => {
+  const light = [0.03, 0.1, 0.244, 0.5, 1].map((value): Vec3 => [0, 0, value]);
+  let last = 0;
+
+  for (const [red, green, blue] of simulate(light, { film }, 33)) {
+    expect(blue).toBeGreaterThan(last + 0.1);
+    expect(Math.max(red, green)).toBeLessThan(0.4 * blue);
+    last = blue;
+  }
+});
+
+it("shows colours close to those measured on Hasselblad's own pictures", () => {
+  const typical = (film: string) => {
+    const result = simulate(
+      HASSELBLAD.map(([light]) => light),
+      { film },
+      33,
+    );
+    const errors = HASSELBLAD.map(([, shown], i) =>
+      Math.hypot(...shown.map((value, k) => value - result[i]![k]! * 255)),
+    );
+
+    return errors.toSorted((a, b) => a - b)[errors.length / 2]!;
+  };
+
+  expect(typical("hasselblad_x2d")).toBeLessThan(9);
+  // Other neutral looks are much further away.
+  for (const other of ["arri_alexa", "fujifilm_provia_100f"]) {
+    expect(typical(other), other).toBeGreaterThan(15);
+  }
+});
