@@ -71,6 +71,28 @@ describe("film model behaviour", () => {
     }
   });
 
+  it("turns plants red and leaves the sky blue on Aerochrome", () => {
+    const leaves: Vec3[] = [
+      [0.1, 0.15, 0.05],
+      [0.02, 0.05, 0.02],
+    ];
+    const sky: Vec3 = [0.11, 0.19, 0.34];
+    const redFlower: Vec3 = [0.45, 0.04, 0.05];
+    const film = "kodak_aerochrome_1443";
+    const [leaf, darkLeaf, blue, yellow] = simulate([...leaves, sky, redFlower], { film });
+
+    for (const [red, green, violet] of [leaf!, darkLeaf!]) {
+      expect(red - Math.max(green, violet)).toBeGreaterThan(0.2);
+    }
+
+    expect(blue![2] - Math.max(blue![0], blue![1])).toBeGreaterThan(0.1);
+    expect(Math.min(yellow![0], yellow![1]) - yellow![2]).toBeGreaterThan(0.3);
+
+    // What is only a little green is no plant.
+    const [plain, greenish] = simulate([...grays(0.184), [0.18, 0.19, 0.18]], { film });
+    expect(greenish![0]).toBeLessThan(plain![0] + 0.02);
+  });
+
   it("keeps black and white film gray, whatever is set for colour film", () => {
     const colors: Vec3[] = [
       [0.7, 0.2, 0.03],

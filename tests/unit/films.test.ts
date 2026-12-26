@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { DARKROOM, EDIT, FILM, shownControls } from "../../src/controls";
 import { paperFor, papersFor, tablesKey, usedSettings } from "../../src/engine/film-model";
@@ -17,7 +18,7 @@ const CONTROLS = [...FILM, ...[...EDIT, ...DARKROOM].flatMap((group) => group.co
 
 it("shows every film in one group, with a name and a text of its own", () => {
   const [, , ...kinds] = FILM_GROUPS;
-  expect(kinds.map((kind) => filmsIn(kind).length)).toEqual([24, 11, 10, 8]);
+  expect(kinds.map((kind) => filmsIn(kind).length)).toEqual([30, 13, 12, 8]);
   expect(
     kinds
       .flatMap((kind) => filmsIn(kind))
@@ -40,6 +41,20 @@ it("shows every film in one group, with a name and a text of its own", () => {
     { films: filmsIn("Favourites", favourites) },
   ]);
   expect(filmsIn("Favourites", favourites).map(({ id }) => id)).toEqual(favourites);
+});
+
+it("tells search engines the right number of films", () => {
+  const html = readFileSync("index.html", "utf8");
+  const total = FILM_CARDS.length;
+  expect([...html.matchAll(/(\d+) films/g)].map(([, count]) => Number(count))).toEqual([
+    total,
+    total,
+  ]);
+  // They come after a list of four films, and of five.
+  expect([...html.matchAll(/and (\d+) more/g)].map(([, count]) => Number(count))).toEqual([
+    total - 4,
+    total - 5,
+  ]);
 });
 
 it("has one slider for every number", () => {

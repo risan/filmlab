@@ -27,7 +27,9 @@ from spektrafilm.runtime.params_builder import digest_params
 from spektrafilm.runtime.stages.filming import FilmingStage
 from spektrafilm.utils import spectral_upsampling
 from spektrafilm.utils.gamut_compression import InputGamutCompressSpec, OutputGamutCompressSpec
-from spektrafilm.utils.spectral_upsampling import _illuminant_to_xy, compute_reflectance_tc_lut, get_lut_spectra
+from spektrafilm.utils.spectral_upsampling import (
+    _illuminant_to_xy, _quad2tri, compute_reflectance_tc_lut, get_lut_spectra,
+)
 
 ROOT = Path(__file__).parent.parent
 OWN = ROOT / "tools" / "data"
@@ -53,13 +55,16 @@ FILMS = [
     "kodak_kodacolor_100", "fujifilm_c200", "fujifilm_xtra_400", "fujifilm_superia_200", "fujifilm_superia_1600",
     "fujifilm_reala_100", "fujifilm_pro_400h", "fujifilm_pro_160s", "fujifilm_pro_160c", "fujifilm_pro_800z",
     "cinestill_800t", "cinestill_400d", "lomography_color_100", "harman_phoenix_200",
+    "fujifilm_reala_ace", "fujifilm_pro_160ns", "agfa_portrait_xps_160", "konica_professional_160",
+    "lomography_lomochrome_metropolis", "lomography_lomochrome_turquoise",
     # Slide
     "fujifilm_velvia_50", "fujifilm_velvia_100", "fujifilm_velvia_100f", "fujifilm_provia_100f",
     "fujifilm_provia_400x", "fujifilm_astia_100f", "fujifilm_sensia_100", "kodak_ektachrome_100",
-    "kodak_kodachrome_25", "kodak_kodachrome_64", "kodak_kodachrome_200",
+    "kodak_kodachrome_25", "kodak_kodachrome_64", "kodak_kodachrome_200", "agfa_agfachrome_100",
+    "kodak_aerochrome_1443",
     # Black and white
     "kodak_tri_x_400", "kodak_tmax_100", "kodak_tmax_400", "ilford_hp5_plus", "ilford_fp4_plus",
-    "ilford_delta_3200", "fujifilm_acros_100_ii", "foma_fomapan_100", "foma_fomapan_400", "kodak_doublex",
+    "ilford_delta_3200", "ilford_delta_100", "ilford_xp2_super", "fujifilm_acros_100_ii", "foma_fomapan_100", "foma_fomapan_400", "kodak_doublex",
     # Cinema
     "kodak_vision3_50d", "kodak_vision3_250d", "kodak_vision3_200t", "kodak_vision3_500t", "kodak_verita_200d",
     "fujifilm_eterna_250d", "fujifilm_eterna_500", "fujifilm_eterna_vivid_500",
@@ -71,6 +76,12 @@ PAPERS = [
 ]
 # Names that the profiles have in Negs, where they differ from ours.
 IN_NEGS = {"kodak_tri_x_400": "kodak_trix400_d76_8min"}
+# Names in Negs that say too much, or leave out the maker.
+NAMES = {
+    "kodak_aerochrome_1443": "Kodak Aerochrome III 1443",
+    "lomography_lomochrome_metropolis": "Lomography LomoChrome Metropolis",
+    "lomography_lomochrome_turquoise": "Lomography LomoChrome Turquoise",
+}
 # Minutes of development, for profiles that offer several without naming the usual one.
 DEVELOPMENT = {"kodak_doublex": 6.5}
 
@@ -91,6 +102,8 @@ GRANULARITY = {
     "kodak_portra_800": from_print_grain_index(48),
     "kodak_tmax_400": [10.0], "foma_fomapan_100": [13.5], "foma_fomapan_400": [17.5],
     "kodak_verita_200d": [10.0, 14.2, 20.2],
+    # Ilford gives none. Estimates from films of the same kind: T-MAX 100 has 8, FP4 Plus 10 and T-MAX 400 10.
+    "ilford_delta_100": [9.0], "ilford_xp2_super": [10.0],
 }
 # Data sheets give the granularity at a density of 1.0. For these cinema films Kodak prints it over the whole curve
 # instead, and the number is that of the strongest grain.
@@ -104,6 +117,10 @@ NEGATIVE_COUPLERS = 0.6
 # Without fitted couplers Velvia 50 would be paler than Provia. In scans of the same scene it is 5 to 15 % stronger.
 VELVIA_50_COUPLERS = np.array([[0, 0, 0.07], [0.29, 0, 0.31], [0.11, 0.45, 0]])
 COUPLER_LIMIT = 0.84
+INFRARED_FILM = "kodak_aerochrome_1443"
+# Leaves reflect several times more infrared than red light; estimate.
+LEAF_INFRARED = 8
+XYZ_TO_RGB = np.array([[3.2406, -1.5372, -0.4986], [-0.9689, 1.8758, 0.0415], [0.0557, -0.2040, 1.0570]])
 MAX_FIT_ERROR = 0.01
 GRAIN_SAMPLES = 64
 APERTURE_AREA = np.pi * 24**2
@@ -123,9 +140,38 @@ def load(stock):
     source = own if own.exists() else NEGS / "profiles" / f"{IN_NEGS.get(stock, stock)}.json"
 
     profile = json.loads(source.read_text())
-    profile["info"]["name"] = profile["info"]["name"].removesuffix(" (experimental)")
+    profile["info"]["name"] = NAMES.get(stock, profile["info"]["name"].removesuffix(" (experimental)"))
 
     return profile
+
+
+def infrared_sensitivity(wavelengths):
+    """What the layers see through the yellow filter that Kodak asks for: infrared, red and green light.
+
+    Negs' profile uses green light in place of infrared, and blue in place of green. Most things reflect about as much
+    infrared as red light, so the infrared layer gets that, and `infrared` adds what leaves reflect. The guessed
+    spectra cannot be trusted at 700 nm and more: there, a blue sky would be bright.
+    """
+    red, green = (np.exp(-0.5 * ((wavelengths - peak) / 20) ** 2) for peak in (640, 545))
+    layers = np.stack([red, red, green], axis=1)
+
+    return np.log10(np.maximum(layers, 1e-9))
+
+
+def infrared(size):
+    """How much more infrared a colour of each chromaticity reflects than red light.
+
+    A phone photo does not hold infrared. The excess green index, 2g - r - b, finds plants in normal aerial photos.
+    """
+    grid = np.linspace(0, 1, size)
+    xy = _quad2tri(np.stack(np.meshgrid(grid, grid, indexing="ij"), axis=-1))
+    xyz = np.concatenate([xy, 1 - xy.sum(-1, keepdims=True)], axis=-1)
+    red, green, blue = np.moveaxis(np.maximum(xyz @ XYZ_TO_RGB.T, 0), -1, 0)
+    excess = (2 * green - red - blue) / (red + green + blue)
+    # Every point of the table around gray has to stay at 1, or grays would turn pink.
+    leaf = np.clip((excess - 0.08) / 0.32, 0, 1)
+
+    return 1 + (LEAF_INFRARED - 1) * leaf**2 * (3 - 2 * leaf)
 
 
 def array(values):
@@ -173,6 +219,11 @@ def floats(values):
 
 def exposure_lut(profile, sensitivity):
     """Layer exposures for every chromaticity, on spektrafilm's square chromaticity grid."""
+    is_infrared = profile["info"]["stock"] == INFRARED_FILM
+
+    if is_infrared:
+        sensitivity = infrared_sensitivity(array(profile["data"]["wavelengths"]))
+
     lut = compute_reflectance_tc_lut(
         SPECTRA,
         np.nan_to_num(10**sensitivity),
@@ -183,6 +234,9 @@ def exposure_lut(profile, sensitivity):
     coords = np.stack(np.meshgrid(grid, grid, indexing="ij"))
     small = np.stack([map_coordinates(lut[..., k], coords, order=3, mode="nearest") for k in range(3)], axis=-1)
     x, y = _illuminant_to_xy("D65")
+
+    if is_infrared:
+        small[..., 0] *= infrared(TC_SIZE)
 
     # The app multiplies this with X + Y + Z. A gray card must expose every layer to exactly 1.
     return np.maximum(small, 0) * y / MIDGRAY
@@ -389,7 +443,8 @@ def export_reference():
         profile = load(film)
         info = profile["info"]
 
-        if is_mono(profile):
+        # spektrafilm knows nothing about infrared.
+        if is_mono(profile) or film == INFRARED_FILM:
             continue
 
         # spektrafilm only uses fitted curves. Where they are not good enough, there is nothing to compare with.

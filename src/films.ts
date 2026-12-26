@@ -22,6 +22,8 @@ export const MAKERS = [
   "Foma",
   "Lomography",
   "Harman",
+  "Agfa",
+  "Konica",
 ] as const;
 
 export type Maker = (typeof MAKERS)[number];
@@ -63,6 +65,13 @@ const ABOUT: Record<string, string> = {
   fujifilm_pro_800z: "Portrait film for low light. Discontinued.",
   cinestill_400d: "Soft, warm daylight film with a red glow around bright light.",
   lomography_color_100: "Simple daylight film with calm colour.",
+  fujifilm_reala_ace: "Reala as sold in Japan. Clear colour with more contrast.",
+  fujifilm_pro_160ns:
+    "The last version of Pro 160S, sold only in Japan. Natural and a little warmer.",
+  agfa_portrait_xps_160: "Portrait film of the 1990s from Germany. Gentle and slightly warm.",
+  konica_professional_160: "Portrait film from Japan with soft, warm colour. Discontinued.",
+  lomography_lomochrome_metropolis: "Washed-out colour, like an old street photo.",
+  lomography_lomochrome_turquoise: "Swaps colours: blue skies turn orange, warm things turn blue.",
   harman_phoenix_200: "Experimental film with hard contrast and strange colour.",
   fujifilm_velvia_100f: "The most accurate Velvia, still very colourful.",
   fujifilm_provia_400x: "Fast slide film with fine grain. Discontinued.",
@@ -72,6 +81,9 @@ const ABOUT: Record<string, string> = {
   kodak_kodachrome_25: "The slowest Kodachrome, with the finest grain.",
   kodak_kodachrome_200: "Fast Kodachrome for news and sport, with more grain.",
   kodak_kodachrome_64: "The slide film of old magazines. Rich reds, dense shadows.",
+  agfa_agfachrome_100: "Slide film from Germany. Earthy, with deep reds and golden light.",
+  kodak_aerochrome_1443:
+    "Infrared film for photos from planes. Green plants turn red and pink, skies deep blue.",
   fujifilm_velvia_100: "A little calmer than Velvia 50, with strong reds.",
   kodak_tri_x_400: "The classic of news and street photography. Gritty, with deep blacks.",
   kodak_tmax_100: "Very fine grain and smooth grays.",
@@ -79,6 +91,8 @@ const ABOUT: Record<string, string> = {
   ilford_hp5_plus: "Flexible and forgiving, with soft grays and visible grain.",
   ilford_fp4_plus: "Fine grain and rich middle tones.",
   ilford_delta_3200: "For very little light. Large, rough grain.",
+  ilford_delta_100: "Modern film with fine grain and clear contrast.",
+  ilford_xp2_super: "Black and white film that any colour lab can develop. Smooth, light tones.",
   fujifilm_acros_100_ii: "Extremely fine grain and clean, bright tones.",
   foma_fomapan_100: "Made in Czechia. An older look, with clear contrast.",
   foma_fomapan_400: "Made in Czechia. Strong grain and contrast, lighter reds.",
@@ -115,6 +129,8 @@ const NAMES: Record<string, string> = {
   fujifilm_reala_100: "Reala 100",
   fujifilm_xtra_400: "Superia X-TRA 400",
   ilford_delta_3200: "Delta 3200",
+  konica_professional_160: "Professional 160",
+  kodak_aerochrome_1443: "Aerochrome",
   kodak_doublex: "Double-X 5222",
   kodak_portra_800_push1: "Portra 800, push 1",
   kodak_portra_800_push2: "Portra 800, push 2",

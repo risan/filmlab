@@ -30,7 +30,7 @@ test("the page about a film shows its pictures, and opens the app with that film
   page.on("pageerror", (error) => problems.push(error.message));
   const outside = await protect(page, baseURL!);
   await page.goto("/films/");
-  await expect(page.locator(".films li")).toHaveCount(53);
+  await expect(page.locator(".films li")).toHaveCount(63);
   await page.getByRole("link", { name: "Kodak Gold 200" }).click();
   await expect(page).toHaveTitle(/^Kodak Gold 200 film simulation/);
 
@@ -100,7 +100,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     const paper = () =>
       page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor);
     await page.goto("/films/");
-    await expect(page.locator(".films li")).toHaveCount(53);
+    await expect(page.locator(".films li")).toHaveCount(63);
     expect(await width()).toBe(320);
     const [brightness] = /\d+/.exec(await paper())!;
     expect(Number(brightness) > 128).toBe(colorScheme === "light");
