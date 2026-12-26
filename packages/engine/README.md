@@ -48,5 +48,6 @@ The film data and the decoders for RAW and HEIC are only downloaded when a photo
 ## Licence
 
 The code is GPL-3.0-or-later: **a program that you give to others with this package inside must be free software under
-the GPL as well.** The film data is CC BY-SA 4.0, except the tables of the Fujifilm X-T4, which are MIT. `dist/licenses.txt` holds all licences and credits. Film names are
-trademarks of their owners, and this project is not connected to any maker of films or cameras.
+the GPL as well.** The film data is CC BY-SA 4.0, except the tables of the Fujifilm X-T4, which are
+MIT. `dist/licenses.txt` holds all licences and credits. Film and camera names are trademarks of their owners, and this
+project is not connected to any maker of films or cameras.
