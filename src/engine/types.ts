@@ -15,6 +15,8 @@ export interface FilmInfo {
   couplers: Mat3;
   /** Enlarger filters (cyan, magenta, yellow) that print gray as gray, per paper. */
   filters: Record<string, Vec3>;
+  /** Only of a digital camera: from the light of its signal to linear Rec. 709. */
+  screen?: Mat3;
 }
 
 export interface PaperInfo {

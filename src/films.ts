@@ -11,6 +11,7 @@ export const FILM_GROUPS = [
   "Instant",
   "Black and white",
   "Cinema",
+  "Digital",
 ] as const;
 
 export type FilmGroup = (typeof FILM_GROUPS)[number];
@@ -26,6 +27,7 @@ export const MAKERS = [
   "Agfa",
   "Konica",
   "ARRI",
+  "Hasselblad",
 ] as const;
 
 export type Maker = (typeof MAKERS)[number];
@@ -110,6 +112,7 @@ const ABOUT: Record<string, string> = {
   fujifilm_instax_mini: "Instant prints: high contrast, soft detail and slightly purple blacks.",
   arri_alexa:
     "The digital camera of many films and series. Soft highlights, calm colour, no grain.",
+  hasselblad_x2d: "The large digital camera from Sweden. Clean, natural colour, no grain.",
 };
 
 const POPULAR = [
@@ -127,6 +130,7 @@ const POPULAR = [
   "ilford_hp5_plus",
   "fujifilm_instax_mini",
   "arri_alexa",
+  "hasselblad_x2d",
 ];
 const NAMES: Record<string, string> = {
   cinestill_800t: "CineStill 800T",
@@ -145,6 +149,10 @@ const NAMES: Record<string, string> = {
 };
 
 function groupOf(film: FilmInfo): FilmCard["group"] {
+  if (film.type === "digital") {
+    return "Digital";
+  }
+
   if (film.mono) {
     return "Black and white";
   }
@@ -160,7 +168,7 @@ function groupOf(film: FilmInfo): FilmCard["group"] {
   return film.type === "positive" ? "Slide" : "Colour negative";
 }
 
-/** How many there are. One of the cards is a digital camera. */
+/** How many there are. Digital cameras have a card too. */
 export const FILM_COUNT = FILMS.filter((film) => film.type !== "digital").length;
 
 export const FILM_CARDS: FilmCard[] = FILMS.map((film) => {

@@ -19,7 +19,7 @@ const CONTROLS = [...FILM, ...[...EDIT, ...DARKROOM].flatMap((group) => group.co
 
 it("shows every film in one group, with a name and a text of its own", () => {
   const [, , ...kinds] = FILM_GROUPS;
-  expect(kinds.map((kind) => filmsIn(kind).length)).toEqual([30, 13, 1, 12, 9]);
+  expect(kinds.map((kind) => filmsIn(kind).length)).toEqual([30, 13, 1, 12, 8, 2]);
   expect(
     kinds
       .flatMap((kind) => filmsIn(kind))
@@ -28,7 +28,7 @@ it("shows every film in one group, with a name and a text of its own", () => {
   ).toEqual(FILM_CARDS.map((film) => film.id).toSorted());
   expect(new Set(FILM_CARDS.map((film) => film.fullName)).size).toBe(FILM_CARDS.length);
   expect(new Set(FILM_CARDS.map((film) => film.about)).size).toBe(FILM_CARDS.length);
-  expect(new Set(filmsIn("Popular").map((film) => film.id)).size).toBe(14);
+  expect(new Set(filmsIn("Popular").map((film) => film.id)).size).toBe(15);
 
   // The headings of the makers must not lose a film.
   for (const group of FILM_GROUPS) {
@@ -47,7 +47,7 @@ it("shows every film in one group, with a name and a text of its own", () => {
 it("tells search engines the right number of films", () => {
   const html = readFileSync("index.html", "utf8");
   const total = FILM_COUNT;
-  expect(total).toBe(FILM_CARDS.length - 1);
+  expect(total).toBe(FILM_CARDS.length - 2);
   expect([...html.matchAll(/(\d+) films/g)].map(([, count]) => Number(count))).toEqual([
     total,
     total,
@@ -80,6 +80,7 @@ it.each([
   ["fujifilm_velvia_50", null],
   ["fujifilm_instax_mini", null],
   ["arri_alexa", null],
+  ["hasselblad_x2d", null],
 ])("scans or prints %s in its usual way", (film, usual) => {
   expect(paperFor(filmInfo(film), DEFAULTS)).toBe(usual);
   // A paper of the other kind, left over from another film.

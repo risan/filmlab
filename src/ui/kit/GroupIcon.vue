@@ -66,6 +66,14 @@ defineProps<{ group: FilmGroup }>();
       <circle cx="8" cy="8" r="6.3" fill="#1a1a1a" stroke="#8c8c8c" />
       <path fill="#f5f5f5" d="M8 2.2a5.8 5.8 0 0 0 0 11.6Z" />
     </template>
+    <template v-else-if="group === 'Digital'">
+      <path
+        fill="#4a4f59"
+        d="M5.4 3.6 6.4 2h3.2l1 1.6h3a1.4 1.4 0 0 1 1.4 1.4v7.4a1.4 1.4 0 0 1-1.4 1.4H2.4A1.4 1.4 0 0 1 1 12.4V5a1.4 1.4 0 0 1 1.4-1.4Z"
+      />
+      <circle cx="8" cy="8.6" r="3.6" fill="#d8dde6" />
+      <circle cx="8" cy="8.6" r="2.2" fill="#2f6fd0" />
+    </template>
     <template v-else>
       <path fill="#7d8aa0" d="M1.5 7h13v5.8a1.4 1.4 0 0 1-1.4 1.4H2.9a1.4 1.4 0 0 1-1.4-1.4Z" />
       <path

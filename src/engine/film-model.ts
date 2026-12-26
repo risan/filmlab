@@ -689,20 +689,16 @@ function slideLut(
   return { lut, grayOffsetEv };
 }
 
-/** From tone-mapped ALEXA wide gamut to Rec. 709, by ARRI. It gives calmer colours than the exact one on purpose. */
-const CAMERA_TO_REC709 = [
-  1.485007, -0.401216, -0.083791, -0.033732, 1.282887, -0.249155, 0.010776, -0.122018, 1.111242,
-] as Mat3;
 /** Of a video screen, ITU-R BT.1886. */
 const VIDEO_GAMMA = 2.4;
 
 /** The film data holds the signal of each colour after the camera's tone curve. What is left is its colour matrix. */
-function cameraLut(curves: FilmCurves, settings: Settings, size: number): LutResult {
+function cameraLut(screen: Mat3, curves: FilmCurves, settings: Settings, size: number): LutResult {
   const show = (signal: Vec3): Vec3 => {
     const light = signal.map((value) => value ** VIDEO_GAMMA) as Vec3;
 
     // Screens of computers get the video signal as it is, so it is read as sRGB here.
-    return apply(CAMERA_TO_REC709, light).map(
+    return apply(screen, light).map(
       (value) => Math.sign(value) * decodeSrgb(Math.abs(value) ** (1 / VIDEO_GAMMA)),
     ) as Vec3;
   };
@@ -1004,7 +1000,7 @@ function makeLut(
   const paper = paperFor(film.info, settings);
 
   if (film.info.type === "digital") {
-    return cameraLut(curves, settings, size);
+    return cameraLut(film.info.screen!, curves, settings, size);
   }
 
   if (!paper) {
