@@ -54,9 +54,9 @@ it("tells search engines the right number of films", () => {
   ]);
 
   for (const file of ["README.md", "package.json"]) {
-    expect(readFileSync(`packages/engine/${file}`, "utf8")).toMatch(
-      new RegExp(`${total} (real )?films`),
-    );
+    const text = readFileSync(`packages/engine/${file}`, "utf8");
+    expect(text).toMatch(new RegExp(`${total} (real )?films`));
+    expect(text).toContain(`${filmsIn("Digital").length} looks of digital cameras`);
   }
 
   // They come after a list of four films, and of five.

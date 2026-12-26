@@ -2,7 +2,8 @@
 
 Gives photos the look of 64 real films, in the browser. This is the engine of
 [Film Lab](https://filmlab.risanb.com). It simulates how film reacts to light, from the data that the film makers
-publish. Photos are never sent anywhere.
+publish. It also has 11 looks of digital cameras: nine of the Fujifilm X-T4, and one each of ARRI and Hasselblad. They
+come from published formulas or from measurements. Photos are never sent anywhere.
 
 ```sh
 npm install @risan/filmlab
@@ -16,7 +17,9 @@ image.src = URL.createObjectURL(picture);
 ```
 
 - `file` is a `File` or `Blob`: JPEG, HEIC, WebP, PNG, AVIF or RAW. RAW files need their name, so pass a `File`.
-- The second value is the look. `FILMS` lists the films, `DEFAULTS` holds all settings and `RANGES` their limits.
+- The second value is the look. `DEFAULTS` holds all settings and `RANGES` their limits.
+- `FILMS` lists the films and the camera looks. Those of cameras have the `type` `"digital"`. Choose either with `film`.
+  Settings that only make sense for film, such as grain, halation and dust, do nothing with a camera look.
 - The third value is how to save it, all optional: `format` (`"jpeg"`, `"png"` or `"tiff"`), `quality` (1 to 100),
   `longSide` in pixels, `removePlace` (`false` keeps the GPS location of a JPEG), `crop` and `seed`.
 - `seed` is a number that decides the pattern of the grain and the dust. It is 1 when left out, so the same call always gives the
@@ -47,5 +50,7 @@ The film data and the decoders for RAW and HEIC are only downloaded when a photo
 ## Licence
 
 The code is GPL-3.0-or-later: **a program that you give to others with this package inside must be free software under
-the GPL as well.** The film data is CC BY-SA 4.0. `dist/licenses.txt` holds all licences and credits. Film names are
-trademarks of their owners, and this project is not connected to any film maker.
+the GPL as well.** The film data is CC BY-SA 4.0, except the tables of the Fujifilm X-T4, which are MIT. The decoders
+for RAW and HEIC inside this package keep their own licences, such as the LGPL. `dist/licenses.txt` holds all licences
+and credits. Film and camera names are trademarks of their owners, and this project is not connected to any maker of
+films or cameras.

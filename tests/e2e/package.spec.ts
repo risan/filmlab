@@ -42,6 +42,8 @@ test("the package for npm works in another project, and gives the same picture",
     for (const part of [
       "GNU GENERAL PUBLIC LICENSE",
       "CC BY-SA 4.0",
+      "ArtCraft Team and the LightCraft contributors",
+      "Thomas Hammoudi",
       "LibRaw LLC",
       "Parts of the Adobe DNG SDK 1.4",
       "typed-cstruct",
