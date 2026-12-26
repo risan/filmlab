@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import type { Mat3, Vec3 } from "../../src/engine/types";
-import { films, lab, simulate } from "./simulate";
+import { lab, simulate } from "./simulate";
 
 /** From linear sRGB to XYZ for D50, the light that slides and prints are measured in (Bradford adaptation). */
 const TO_D50: Mat3 = [
@@ -127,12 +127,4 @@ it("keeps the slides as strong as measured, from Velvia 100 down to Astia 100F",
   expect(ours).toEqual(ours.toSorted((a, b) => b - a));
   // Fujifilm measured 10 %.
   expect(ours[2]! / ours[3]!).toBeGreaterThan(1.05);
-});
-
-it("gives the two slides without measurements what fits the four measured ones", () => {
-  const [provia, sensia] = ["fujifilm_provia_400x", "fujifilm_sensia_100"].map(
-    (id) => films.get(id)!.info.couplers,
-  );
-  expect(provia).toEqual(sensia);
-  expect(provia).toEqual([0.164, 0.059, 0.203, 0, 0.139, 0.015, 0.157, 0.105, 0.094]);
 });

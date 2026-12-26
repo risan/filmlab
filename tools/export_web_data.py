@@ -125,11 +125,6 @@ FUJIFILM_SLIDE_COUPLERS = {
     "fujifilm_provia_100f": [[0.15, 0.14, 0.24], [0, 0.18, 0.1], [0.17, 0.16, 0.11]],
     "fujifilm_astia_100f": [[0.16, 0.06, 0.19], [0, 0.16, 0], [0.16, 0.09, 0.07]],
 }
-# One set for those four together. It also fits a film that is left out of the fit, so it serves the two without
-# measurements.
-FUJIFILM_SLIDE_COUPLERS |= dict.fromkeys(
-    ("fujifilm_provia_400x", "fujifilm_sensia_100"), [[0.164, 0.059, 0.203], [0, 0.139, 0.015], [0.157, 0.105, 0.094]]
-)
 COUPLER_LIMIT = 0.84
 INFRARED_FILM = "kodak_aerochrome_1443"
 # Leaves reflect several times more infrared than red light; estimate.
