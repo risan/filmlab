@@ -86,7 +86,7 @@ const NOTES: Record<string, string> = {
   arri_alexa:
     "The curve and the colours are from ARRI's own papers about the first Alexa, not from ARRI's colour files.",
   hasselblad_x2d:
-    "Hasselblad has not published its colours. A photographer, Thomas Hammoudi, measured what Hasselblad's own program Phocus makes of photos from this camera. Strong blue-greens and some deep blues are less exact here than other colours.",
+    "Hasselblad has not published its colours. A photographer, Thomas Hammoudi, measured what Hasselblad's own program Phocus makes of photos from this camera. Strong blue-greens, light blues and some deep blues are less exact here than other colours.",
   kodak_aerochrome_1443:
     "The real film saw infrared light, which plants reflect strongly and a phone does not record. Here it is guessed: what is green counts as a plant, so other green things turn red as well.",
 };
