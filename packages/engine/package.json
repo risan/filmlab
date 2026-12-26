@@ -1,7 +1,7 @@
 {
   "name": "@risan/filmlab",
-  "version": "0.1.2",
-  "description": "Film simulation for photos in the browser: 64 films, simulated from published data",
+  "version": "0.2.0",
+  "description": "Film simulation for photos in the browser: 64 films and 11 looks of digital cameras, from published data and measurements",
   "keywords": [
     "film",
     "film-simulation",
@@ -12,7 +12,7 @@
     "webgl"
   ],
   "homepage": "https://filmlab.risanb.com",
-  "license": "GPL-3.0-or-later AND CC-BY-SA-4.0",
+  "license": "GPL-3.0-or-later AND CC-BY-SA-4.0 AND MIT",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/risan/filmlab.git",

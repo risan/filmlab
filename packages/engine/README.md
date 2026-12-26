@@ -2,7 +2,8 @@
 
 Gives photos the look of 64 real films, in the browser. This is the engine of
 [Film Lab](https://filmlab.risanb.com). It simulates how film reacts to light, from the data that the film makers
-publish. Photos are never sent anywhere.
+publish. It also has 11 looks of digital cameras: nine of the Fujifilm X-T4, and one each of ARRI and Hasselblad. They
+come from published formulas or from measurements. Photos are never sent anywhere.
 
 ```sh
 npm install @risan/filmlab
@@ -47,5 +48,5 @@ The film data and the decoders for RAW and HEIC are only downloaded when a photo
 ## Licence
 
 The code is GPL-3.0-or-later: **a program that you give to others with this package inside must be free software under
-the GPL as well.** The film data is CC BY-SA 4.0. `dist/licenses.txt` holds all licences and credits. Film names are
-trademarks of their owners, and this project is not connected to any film maker.
+the GPL as well.** The film data is CC BY-SA 4.0, except the tables of the Fujifilm X-T4, which are MIT. `dist/licenses.txt` holds all licences and credits. Film names are
+trademarks of their owners, and this project is not connected to any maker of films or cameras.
