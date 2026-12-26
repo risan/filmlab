@@ -116,6 +116,19 @@ COLOR_NEGATIVE_GRAIN = {"particle_scale_sublayers": [1.0, 0.15, 0.05], "density_
 NEGATIVE_COUPLERS = 0.6
 # Without fitted couplers Velvia 50 would be paler than Provia. In scans of the same scene it is 5 to 15 % stronger.
 VELVIA_50_COUPLERS = np.array([[0, 0, 0.07], [0.29, 0, 0.31], [0.11, 0.45, 0]])
+# Fitted to a*, b* of the six strong ColorChecker colours that Fujifilm measured on these slides: FUJIFILM RESEARCH &
+# DEVELOPMENT 49 (2004), figure 2. spektrafilm's values made Astia as strong as Velvia, and skies purple.
+FUJIFILM_SLIDE_COUPLERS = {
+    "fujifilm_velvia_100": [[0.16, 0.04, 0.21], [0.01, 0.15, 0], [0.18, 0.12, 0.10]],
+    "fujifilm_velvia_100f": [[0.16, 0.06, 0.21], [0, 0.14, 0.03], [0.17, 0.11, 0.09]],
+    "fujifilm_provia_100f": [[0.16, 0.12, 0.21], [0, 0.17, 0.05], [0.18, 0.13, 0.09]],
+    "fujifilm_astia_100f": [[0.16, 0.07, 0.21], [0, 0.16, 0], [0.17, 0.09, 0.08]],
+}
+# One set for those four together. It also fits a film that is left out of the fit, so it serves the two without
+# measurements.
+FUJIFILM_SLIDE_COUPLERS |= dict.fromkeys(
+    ("fujifilm_provia_400x", "fujifilm_sensia_100"), [[0.164, 0.059, 0.203], [0, 0.139, 0.015], [0.157, 0.105, 0.094]]
+)
 COUPLER_LIMIT = 0.84
 INFRARED_FILM = "kodak_aerochrome_1443"
 # Leaves reflect several times more infrared than red light; estimate.
@@ -283,6 +296,9 @@ def emulsion(stock):
 def coupler_preset(stock):
     if stock == "fujifilm_velvia_50":
         return VELVIA_50_COUPLERS
+
+    if stock in FUJIFILM_SLIDE_COUPLERS:
+        return np.array(FUJIFILM_SLIDE_COUPLERS[stock])
 
     info = load(emulsion(stock))["info"]
     defaults = COUPLER_PRESETS["defaults"]["color"][info["type"]]

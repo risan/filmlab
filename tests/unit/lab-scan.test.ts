@@ -1,7 +1,6 @@
 import { expect, it } from "vitest";
-import { apply, decodeSrgb, RGB_TO_XYZ } from "../../src/engine/color";
 import type { Vec3 } from "../../src/engine/types";
-import { simulate } from "./simulate";
+import { lab, simulate } from "./simulate";
 
 /**
  * Patches of a colour chart in linear sRGB, and what a Noritsu lab scanner made of them on Portra 400 at one stop
@@ -20,19 +19,6 @@ const PATCHES: [name: string, light: Vec3, under: Vec3, normal: Vec3, over: Vec3
   ["white", [0.789, 0.774, 0.753], [235, 234, 229], [240, 239, 235], [239, 238, 233]],
   ["gray", [0.192, 0.19, 0.187], [158, 158, 145], [175, 173, 163], [160, 164, 152]],
 ];
-
-/** CIE Lab for D65. */
-function lab(color: Vec3): Vec3 {
-  const xyz = apply(RGB_TO_XYZ.srgb, color.map(decodeSrgb) as Vec3);
-  const white = apply(RGB_TO_XYZ.srgb, [1, 1, 1]);
-  const [x, y, z] = xyz.map((value, k) => {
-    const share = value / white[k]!;
-
-    return share > 216 / 24389 ? Math.cbrt(share) : ((24389 / 27) * share + 16) / 116;
-  }) as Vec3;
-
-  return [116 * y - 16, 500 * (x - y), 200 * (y - z)];
-}
 
 // The filters are the brightness and colour balance that the lab chose for each scan.
 it.each([
