@@ -52,7 +52,7 @@ export function tableColor(table: Uint16Array, light: Vec3): Vec3 {
     }
   }
 
-  // The tables give Adobe RGB. Like the camera, cut off what a normal screen cannot show.
+  // The tables give Adobe RGB. Cut off what a normal screen cannot show, as the camera does.
   const adobe = shown.map((value) => Math.min(Math.max(value, 0), 1) ** ADOBE_GAMMA) as Vec3;
 
   return apply(ADOBE_TO_RGB, adobe).map((value) => Math.min(Math.max(value, 0), 1)) as Vec3;

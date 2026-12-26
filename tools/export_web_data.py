@@ -154,11 +154,11 @@ RGB_TO_XYZ = np.array([
 REC2020_TO_XYZ = np.array([
     [0.6369580, 0.1446169, 0.1688810], [0.2627002, 0.6779981, 0.0593017], [0.0, 0.0280727, 1.0609851],
 ])
-# In the order of the file: Provia, Velvia, Astia, Classic Chrome, PRO Neg. Hi and Std, Eterna, Classic Neg., Eterna Bleach
-# Bypass. Those are trademarks of Fujifilm, so the looks have plain names.
-XT4_NAMES = [
-    "Standard", "Vivid", "Soft", "Muted", "Strong Portrait", "Portrait", "Cinema", "Snapshot", "Bleach Bypass",
-]
+# The film simulations are trademarks of Fujifilm, so the looks have plain names.
+XT4_NAMES = {
+    "provia": "Standard", "velvia": "Vivid", "astia": "Soft", "classic-chrome": "Muted", "pro-neg-hi": "Strong Portrait",
+    "pro-neg-std": "Portrait", "eterna": "Cinema", "classic-neg": "Snapshot", "eterna-bleach-bypass": "Bleach Bypass",
+}
 CAMERA_LIGHT = MIDGRAY * 10 ** np.linspace(-3, 4, 256)
 INFRARED_FILM = "kodak_aerochrome_1443"
 # Leaves reflect several times more infrared than red light; estimate.
@@ -447,18 +447,25 @@ def fujifilm_xt4():
     They start from the colour that the camera's sensor saw, in CIELAB. Here that is the colour of the scene, so a wide
     colour space takes the place of the camera's. The app knows the grid of the tables.
     """
-    looks = json.loads((OWN / "fujifilm_xt4.json").read_text())["looks"]
-    signal = np.minimum(CAMERA_LIGHT, 1) ** (1 / 2.4)
+    source = json.loads((OWN / "fujifilm_xt4.json").read_text())
     rec2020 = np.linalg.inv(REC2020_TO_XYZ)
     screen = np.linalg.inv(RGB_TO_XYZ) @ REC2020_TO_XYZ
+    films = []
 
-    return [
-        export_camera(
+    for look in source["looks"]:
+        name = XT4_NAMES[look["id"]]
+        table = np.frombuffer(bytes.fromhex(look["nodes"]), ">u2")
+        # The tables count from the most light that the sensor can hold. Find the light that they show as middle gray.
+        grays = table.reshape(17, 29, 29, 3)[:, 14, 14, 1] * source["node_step"] + source["node_offset"]
+        lightness = np.interp(MIDGRAY ** (256 / 563), grays, np.linspace(0, 100, 17))
+        middle = ((lightness + 16) / 116) ** 3
+        signal = np.minimum(CAMERA_LIGHT / MIDGRAY * middle, 1) ** (1 / 2.4)
+        films.append(export_camera(
             f"fujifilm_xt4_{name.lower().replace(' ', '_')}", f"Fujifilm X-T4 {name}", "still", rec2020, signal, screen,
-            np.frombuffer(bytes.fromhex(look["nodes"]), ">u2"),
-        )
-        for look, name in zip(looks, XT4_NAMES, strict=True)
-    ]
+            table,
+        ))
+
+    return films
 
 
 def export_core():

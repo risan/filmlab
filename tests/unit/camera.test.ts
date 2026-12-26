@@ -1,8 +1,10 @@
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 import { apply, encodeSrgb } from "../../src/engine/color";
+import { DEFAULTS } from "../../src/engine/settings";
 import type { Mat3, Vec3 } from "../../src/engine/types";
-import { simulate } from "./simulate";
+import { type FilmChart, filmCharts } from "../../src/film-charts";
+import { films, simulate } from "./simulate";
 
 /** All from ARRI's papers. See tools/export_web_data.py and tools/digitize_arri.py. */
 const tones = JSON.parse(readFileSync("tools/data/arri_tone_curve.json", "utf8")) as {
@@ -299,10 +301,39 @@ it.each([
   const result = simulate(XT4_COLORS, { film: `fujifilm_xt4_${look}` }, 33);
 
   for (const [i, color] of XT4_COLORS.entries()) {
-    // The camera cuts off what a screen cannot show. The app moves such colours to the nearest ones instead.
-    for (const k of [0, 1, 2].filter((channel) => expected[i]![channel]! > 0)) {
+    for (const k of [0, 1, 2]) {
       const difference = result[i]![k]! * 255 - expected[i]![k]!;
       expect(Math.abs(difference), `${color} ${k}`).toBeLessThan(4);
     }
+  }
+});
+
+it("gives each look of the X-T4 the table of its film simulation, with middle gray at zero", () => {
+  const { looks } = JSON.parse(readFileSync("tools/data/fujifilm_xt4.json", "utf8")) as {
+    looks: { id: string; nodes: string }[];
+  };
+  const names = {
+    provia: "standard",
+    velvia: "vivid",
+    astia: "soft",
+    "classic-chrome": "muted",
+    "pro-neg-hi": "strong_portrait",
+    "pro-neg-std": "portrait",
+    eterna: "cinema",
+    "classic-neg": "snapshot",
+    "eterna-bleach-bypass": "bleach_bypass",
+  };
+  expect(looks.map(({ id }) => id).toSorted()).toEqual(Object.keys(names).toSorted());
+
+  for (const { id, nodes } of looks) {
+    const film = films.get(`fujifilm_xt4_${names[id as keyof typeof names]}`)!;
+    const table = Buffer.from(nodes, "hex").swap16();
+    expect(Buffer.from(film.table!.buffer).equals(table), id).toBe(true);
+
+    const [{ x, series }] = filmCharts(film, { ...DEFAULTS, film: film.info.id }) as [FilmChart];
+    const next = x.findIndex((exposure) => exposure > 0);
+    const [before, after] = [series[0]!.values[next - 1]!, series[0]!.values[next]!];
+    const gray = before + ((after - before) * -x[next - 1]!) / (x[next]! - x[next - 1]!);
+    expect(gray, id).toBeCloseTo(encodeSrgb(0.184), 1.7);
   }
 });

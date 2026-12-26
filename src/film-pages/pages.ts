@@ -245,7 +245,7 @@ function filmPage(film: FilmCard, data: FilmData, styles: string): Page {
   const more = [
     ...others.filter(({ maker }) => maker === film.maker),
     ...others.filter(({ maker }) => maker !== film.maker),
-  ].slice(0, MORE);
+  ].slice(0, isCamera ? undefined : MORE);
 
   return page(
     {
@@ -279,7 +279,7 @@ function filmPage(film: FilmCard, data: FilmData, styles: string): Page {
         </div>
       </section>
       <section>
-        <h2>${isCamera ? "More digital cameras" : film.group === "Instant" ? "Slide films" : `More ${film.group.toLowerCase()} films`}</h2>
+        <h2>${isCamera ? "More camera looks" : film.group === "Instant" ? "Slide films" : `More ${film.group.toLowerCase()} films`}</h2>
         ${cards(more)}
         <p><a href="/films/">See all films</a></p>
       </section>`,

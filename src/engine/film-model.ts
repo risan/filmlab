@@ -612,6 +612,8 @@ function displayWriter(
   settings: Settings,
   /** Colour of the darkest tone, for a brightness of 1. */
   black = paperWhite,
+  /** Of colours that already fit a screen. The strongest ones then stay as they are. */
+  fits = false,
 ): ColorWriter {
   const { toLms, toLab, fromLab, toRgb } = oklabMatrices();
   const toDisplayLms = multiply(toLms, adaptation(paperWhite, xyToXyz(D65_XY), "cat02"));
@@ -632,7 +634,7 @@ function displayWriter(
     const chroma = (Math.hypot(lab[1], lab[2]) * saturation * lightness) / Math.max(before, 1e-6);
     const hue = Math.atan2(lab[2], lab[1]);
     const most = Math.max(limit(lightness, hue), 1e-9);
-    const fitted = knee(chroma / most, 0, 6) * most;
+    const fitted = fits ? Math.min(chroma, most) : knee(chroma / most, 0, 6) * most;
     const cone = apply(fromLab, [lightness, fitted * Math.cos(hue), fitted * Math.sin(hue)]);
     const rgb = apply(toRgb, [cone[0] ** 3, cone[1] ** 3, cone[2] ** 3]);
     target[index] = encodeSrgb(rgb[0]);
@@ -718,7 +720,8 @@ function cameraLut(
   size: number,
 ): LutResult {
   const show = cameraPicture(film);
-  const write = displayWriter(xyToXyz(D65_XY), { black: 0, white: 1 }, settings);
+  const white = xyToXyz(D65_XY);
+  const write = displayWriter(white, { black: 0, white: 1 }, settings, white, !!film.table);
   const lut = new Float32Array(size ** 3 * 4);
   const target = new Float64Array(3);
   const step = DENSITY_HEADROOM / (size - 1);
