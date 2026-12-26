@@ -20,7 +20,7 @@ import {
   xyToXyz,
   type SourceSpace,
 } from "./color";
-import { AUTO_PAPER, MIXER_KEYS, type NumericKey, type Settings } from "./settings";
+import { AUTO_PAPER, FORMATS, MIXER_KEYS, type NumericKey, type Settings } from "./settings";
 import { EXPOSURE_STEPS, filmInfo, GRAIN_SAMPLES, LAB_SCAN, PAPERS, WAVELENGTHS } from "./stocks";
 import type {
   CoreData,
@@ -56,6 +56,8 @@ interface Traits {
    * them for white things.
    */
   lamps: number;
+  /** How far light and dyes spread, compared with other films. */
+  spread: number;
 }
 
 /** Light that goes through the film, bounces off its back and returns. */
@@ -87,11 +89,24 @@ const bounces = (amount: Vec3, sigma: number): Halation => ({
 const NO_BACKING: Traits = {
   halation: { amount: [0.03, 0.0035, 0.00035], narrow: 150, wide: 200, wideShare: 2.2 },
   lamps: 9,
+  spread: 1,
 };
+
+const NO_HALATION = bounces([0, 0, 0], 65);
+/** Fujifilm gives 12 lines per millimetre for Instax. With this spread, a tenth of their contrast is left. */
+const INSTANT_SPREAD = 3.6;
+/** Long side of an Instax Mini picture in millimetres. The print is the film itself, so it has no other sizes. */
+const INSTANT_WIDTH = 62;
 
 export function filmTraits(film: FilmInfo): Traits {
   if (film.antihalation === "no") {
     return NO_BACKING;
+  }
+
+  if (film.type === "digital" || film.use === "instant") {
+    const spread = film.use === "instant" ? INSTANT_SPREAD : 1;
+
+    return { halation: NO_HALATION, lamps: 0, spread };
   }
 
   const amount: Vec3 = film.antihalation === "strong" ? [0.015, 0.005, 0] : [0.08, 0.02, 0];
@@ -100,8 +115,16 @@ export function filmTraits(film: FilmInfo): Traits {
     amount.fill(0.01);
   }
 
-  return { halation: bounces(amount, film.use === "cine" ? 50 : 65), lamps: 0 };
+  return { halation: bounces(amount, film.use === "cine" ? 50 : 65), lamps: 0, spread: 1 };
 }
+
+/** Films come in several sizes. Instant film has one, and a digital camera has nothing that depends on it. */
+export const hasFormats = (film: FilmInfo): boolean =>
+  film.type !== "digital" && film.use !== "instant";
+
+/** Long side of the picture on the film, in millimetres. */
+export const filmWidth = (settings: Settings): number =>
+  filmInfo(settings.film).use === "instant" ? INSTANT_WIDTH : FORMATS[settings.format]!.width;
 
 /** What a lab does with this film when nobody asks for anything else. */
 export function usualPaper(film: FilmInfo): string {
@@ -117,9 +140,9 @@ export function papersFor(film: FilmInfo): PaperInfo[] {
   return PAPERS.filter((paper) => paper.mono === film.mono);
 }
 
-/** The paper in use, LAB_SCAN when the negative is scanned instead, or null for slides. */
+/** The paper in use, LAB_SCAN when the negative is scanned instead, or null for what needs neither. */
 export function paperFor(film: FilmInfo, settings: Settings): string | null {
-  if (film.type === "positive") {
+  if (film.type !== "negative") {
     return null;
   }
 
@@ -139,6 +162,29 @@ const COLOR_CONTROLS = [
   "grainColor",
   "halationWarmth",
 ] as const satisfies NumericKey[];
+/** Instant film shows no grain, and its data says nothing about couplers and halation. */
+const FILM_ROLL_CONTROLS = [
+  "grain",
+  "grainSize",
+  "grainColor",
+  "development",
+  "couplers",
+  "couplerRadius",
+  "halation",
+  "halationSize",
+  "halationWarmth",
+] as const satisfies NumericKey[];
+/** What only happens to film. */
+const ANALOG_CONTROLS = [
+  "redSpeed",
+  "greenSpeed",
+  "blueSpeed",
+  "softness",
+  "levels",
+  "leak",
+  "leakPlace",
+  "dust",
+] as const satisfies NumericKey[];
 const FILTERS = ["filterCyan", "filterMagenta", "filterYellow"] as const satisfies NumericKey[];
 
 /** Controls without a meaning for this film and what is made of it. */
@@ -149,6 +195,14 @@ export function unusedControls(settings: Settings): Set<NumericKey> {
 
   if (film.mono) {
     [...COLOR_CONTROLS, ...FILTERS, ...MIXER_KEYS].forEach((key) => unused.add(key));
+  }
+
+  if (!hasFormats(film)) {
+    FILM_ROLL_CONTROLS.forEach((key) => unused.add(key));
+  }
+
+  if (film.type === "digital") {
+    ANALOG_CONTROLS.forEach((key) => unused.add(key));
   }
 
   if (paper === null || paper === LAB_SCAN) {
@@ -165,7 +219,7 @@ export function unusedControls(settings: Settings): Set<NumericKey> {
 }
 
 /**
- * The settings as the film sees them. What was set for another film and has no meaning now is at zero, so it
+ * The settings as the film sees them. What was set for another film and has no meaning now is neutral, so it
  * changes nothing and costs nothing.
  */
 export function usedSettings(settings: Settings): Settings {
@@ -175,7 +229,8 @@ export function usedSettings(settings: Settings): Settings {
   };
 
   for (const key of unusedControls(settings)) {
-    used[key] = 0;
+    // This one is a share of the usual development.
+    used[key] = key === "development" ? 100 : 0;
   }
 
   return used;
@@ -550,7 +605,13 @@ function scanLevels(settings: Settings, darkest: number, lightest: number): Leve
 type ColorWriter = (xyz: Float64Array, target: Float32Array, index: number) => void;
 
 /** Last step for one colour: scan levels, tone and saturation sliders, fit into the display's colour space. */
-function displayWriter(paperWhite: Vec3, levels: Levels, settings: Settings): ColorWriter {
+function displayWriter(
+  paperWhite: Vec3,
+  levels: Levels,
+  settings: Settings,
+  /** Colour of the darkest tone, for a brightness of 1. */
+  black = paperWhite,
+): ColorWriter {
   const { toLms, toLab, fromLab, toRgb } = oklabMatrices();
   const toDisplayLms = multiply(toLms, adaptation(paperWhite, xyToXyz(D65_XY), "cat02"));
   const limit = chromaLimiter();
@@ -560,9 +621,7 @@ function displayWriter(paperWhite: Vec3, levels: Levels, settings: Settings): Co
   const range = levels.white - levels.black;
 
   return (xyz, target, index) => {
-    const corrected = [0, 1, 2].map(
-      (k) => (xyz[k]! - levels.black * paperWhite[k]!) / range,
-    ) as Vec3;
+    const corrected = [0, 1, 2].map((k) => (xyz[k]! - levels.black * black[k]!) / range) as Vec3;
     const lms = apply(toDisplayLms, corrected);
     const lab = apply(toLab, [Math.cbrt(lms[0]), Math.cbrt(lms[1]), Math.cbrt(lms[2])]);
     const before = Math.max(lab[0], 0);
@@ -601,11 +660,18 @@ function slideLut(
 ): LutResult {
   const top = densityMaximum(film);
   const viewer = new Viewer(core, core.lights.D50, film.base, film.dyes);
-  const levels = scanLevels(settings, viewer.xyz(top)[1], viewer.xyz([0, 0, 0])[1]);
+  const darkest = viewer.xyz(top);
+  const levels = scanLevels(settings, darkest[1], viewer.xyz([0, 0, 0])[1]);
   const grayAt = (ev: number) => viewer.xyz(grayDensity(curves, ev))[1];
   const target = levels.black + grayAt(0) * (levels.white - levels.black);
   const grayOffsetEv = solve(target, -3, 3, grayAt) + settings.brightness;
-  const write = displayWriter(viewer.white, levels, settings);
+  // The black of an instant print is purple. Taking away gray there would make it stronger. Slides have a black so close
+  // to gray that they keep the simpler way.
+  const black =
+    film.info.use === "instant"
+      ? (darkest.map((value) => value / darkest[1]) as Vec3)
+      : viewer.white;
+  const write = displayWriter(viewer.white, levels, settings, black);
   const steps = top.map((value) => (value * DENSITY_HEADROOM) / (size - 1)) as Vec3;
   const view = viewer.lookup(dyeTables(film.dyes, steps, size));
   const lut = new Float32Array(size ** 3 * 4);
@@ -621,6 +687,43 @@ function slideLut(
   }
 
   return { lut, grayOffsetEv };
+}
+
+/** From tone-mapped ALEXA wide gamut to Rec. 709, by ARRI. It gives calmer colours than the exact one on purpose. */
+const CAMERA_TO_REC709 = [
+  1.485007, -0.401216, -0.083791, -0.033732, 1.282887, -0.249155, 0.010776, -0.122018, 1.111242,
+] as Mat3;
+/** Of a video screen, ITU-R BT.1886. */
+const VIDEO_GAMMA = 2.4;
+
+/** The film data holds the signal of each colour after the camera's tone curve. What is left is its colour matrix. */
+function cameraLut(curves: FilmCurves, settings: Settings, size: number): LutResult {
+  const show = (signal: Vec3): Vec3 => {
+    const light = signal.map((value) => value ** VIDEO_GAMMA) as Vec3;
+
+    // Screens of computers get the video signal as it is, so it is read as sRGB here.
+    return apply(CAMERA_TO_REC709, light).map(
+      (value) => Math.sign(value) * decodeSrgb(Math.abs(value) ** (1 / VIDEO_GAMMA)),
+    ) as Vec3;
+  };
+  const write = displayWriter(xyToXyz(D65_XY), { black: 0, white: 1 }, settings);
+  const lut = new Float32Array(size ** 3 * 4);
+  const target = new Float64Array(3);
+  const step = DENSITY_HEADROOM / (size - 1);
+
+  for (let b = 0, index = 0; b < size; b++) {
+    for (let g = 0; g < size; g++) {
+      for (let r = 0; r < size; r++, index += 4) {
+        target.set(apply(RGB_TO_XYZ.srgb, show([r * step, g * step, b * step])));
+        write(target, lut, index);
+      }
+    }
+  }
+
+  // ARRI shows a gray card at 40% of the signal, for dark rooms. Here it gets as bright as on a slide.
+  const grayAt = (ev: number) => show(grayDensity(curves, ev))[1];
+
+  return { lut, grayOffsetEv: solve(MIDDLE_GRAY, -3, 3, grayAt) + settings.brightness };
 }
 
 /** Film as three sensors behind it see it: for each wavelength, the light that reaches them through the base. */
@@ -885,8 +988,8 @@ export function tablesKey(settings: Settings, size: number): string {
 }
 
 export function filmGamma(film: FilmInfo, settings: Settings): number {
-  // Slides are not printed, so their contrast slider changes the development instead.
-  const slideContrast = film.type === "positive" ? contrastFactor(settings.contrast) : 1;
+  // Only negatives are printed. For all others, the contrast slider changes the development instead.
+  const slideContrast = film.type !== "negative" ? contrastFactor(settings.contrast) : 1;
 
   return (settings.development / 100) * slideContrast;
 }
@@ -899,6 +1002,10 @@ function makeLut(
   size: number,
 ): LutResult {
   const paper = paperFor(film.info, settings);
+
+  if (film.info.type === "digital") {
+    return cameraLut(curves, settings, size);
+  }
 
   if (!paper) {
     return slideLut(film, core, curves, settings, size);

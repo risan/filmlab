@@ -23,6 +23,11 @@ describe("borders", () => {
     // 88 x 107 mm, a little higher than wide.
     expect((2400 + 2 * instant.x) / (2400 + instant.top + instant.bottom)).toBeCloseTo(0.8, 1);
     expect(instant.bottom).toBeGreaterThan(4 * instant.top);
+    // 54 x 86 mm around 46 x 62 mm.
+    const instax = makeFrame({ ...choice, border: "instax" })!.margins(2300, 3100);
+    expect((2300 + 2 * instax.x) / 50).toBeCloseTo(54, 0);
+    expect((3100 + instax.top + instax.bottom) / 50).toBeCloseTo(86, 0);
+    expect(instax.bottom / instax.top).toBeCloseTo(17 / 7, 1);
   });
 
   /** What a frame draws, as the names and arguments of all calls. */

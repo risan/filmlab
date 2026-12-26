@@ -4,7 +4,7 @@ import type { FilmGroup } from "../../films";
 defineProps<{ group: FilmGroup }>();
 </script>
 
-<!-- What each kind of film looks like: a negative is orange, and a slide sits in a frame. -->
+<!-- What each kind of film looks like: a negative is orange, a slide sits in a frame, and an instant print has a wide edge. -->
 <template>
   <svg class="kind" viewBox="0 0 16 16" aria-hidden="true">
     <template v-if="group === 'Popular'">
@@ -47,6 +47,20 @@ defineProps<{ group: FilmGroup }>();
         fill="#2b8f58"
         d="M3.6 10.7V9.6l2.7-2.3 2.1 1.9 1.6-1.2 2.4 1.8v.9a.5.5 0 0 1-.5.5H4.1a.5.5 0 0 1-.5-.5Z"
       />
+    </template>
+    <template v-else-if="group === 'Instant'">
+      <rect
+        x="2.6"
+        y=".9"
+        width="10.8"
+        height="14.2"
+        rx="1.2"
+        fill="#ffffff"
+        stroke="#a39e92"
+        stroke-width=".8"
+      />
+      <rect x="4.2" y="2.9" width="7.6" height="8" fill="#6cb8dd" />
+      <path fill="#e8a24a" d="M4.2 10.9V9.2l2.2-2 2 1.7 1.3-1 2.1 1.6v1.4Z" />
     </template>
     <template v-else-if="group === 'Black and white'">
       <circle cx="8" cy="8" r="6.3" fill="#1a1a1a" stroke="#8c8c8c" />

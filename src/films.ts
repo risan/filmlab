@@ -8,6 +8,7 @@ export const FILM_GROUPS = [
   "Favourites",
   "Colour negative",
   "Slide",
+  "Instant",
   "Black and white",
   "Cinema",
 ] as const;
@@ -24,6 +25,7 @@ export const MAKERS = [
   "Harman",
   "Agfa",
   "Konica",
+  "ARRI",
 ] as const;
 
 export type Maker = (typeof MAKERS)[number];
@@ -105,6 +107,9 @@ const ABOUT: Record<string, string> = {
   fujifilm_eterna_250d: "Fujifilm's cinema film for daylight. Soft and slightly green.",
   fujifilm_eterna_500: "Fujifilm's cinema film for dim light. Low contrast, calm colour.",
   fujifilm_eterna_vivid_500: "Eterna with stronger contrast and colour.",
+  fujifilm_instax_mini: "Instant prints: high contrast, soft detail and slightly purple blacks.",
+  arri_alexa:
+    "The digital camera of many films and series. Soft highlights, calm colour, no grain.",
 };
 
 const POPULAR = [
@@ -120,6 +125,8 @@ const POPULAR = [
   "kodak_kodachrome_64",
   "kodak_tri_x_400",
   "ilford_hp5_plus",
+  "fujifilm_instax_mini",
+  "arri_alexa",
 ];
 const NAMES: Record<string, string> = {
   cinestill_800t: "CineStill 800T",
@@ -146,8 +153,15 @@ function groupOf(film: FilmInfo): FilmCard["group"] {
     return "Cinema";
   }
 
+  if (film.use === "instant") {
+    return "Instant";
+  }
+
   return film.type === "positive" ? "Slide" : "Colour negative";
 }
+
+/** How many there are. One of the cards is a digital camera. */
+export const FILM_COUNT = FILMS.filter((film) => film.type !== "digital").length;
 
 export const FILM_CARDS: FilmCard[] = FILMS.map((film) => {
   const [brand, ...rest] = film.name.split(" ");

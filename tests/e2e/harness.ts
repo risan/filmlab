@@ -3,6 +3,7 @@ import type { Crop } from "../../src/engine/crop";
 import { Engine } from "../../src/engine/engine";
 import { DEFAULTS, type Settings } from "../../src/engine/settings";
 import { exportPhoto, type ExportOptions } from "../../src/io/export";
+import { lookToCube } from "../../src/io/lut";
 
 type Rgb = [number, number, number];
 
@@ -73,6 +74,11 @@ const harness = {
       removePlace: true,
       ...options,
     });
+  },
+
+  /** The file for video programs, as text. */
+  async cube(change: Partial<Settings>): Promise<string> {
+    return (await lookToCube(engine, { ...DEFAULTS, ...change }, "Test")).text();
   },
 
   /** Renders a photo and keeps the pixels for measure(). */

@@ -135,7 +135,7 @@ test("the package for npm works in another project, and gives the same picture",
       };
     });
     expect(result).toMatchObject({
-      films: 63,
+      films: 65,
       raw: "image/jpeg",
       heic: "image/jpeg",
       unknown: "Unknown film: no such film",

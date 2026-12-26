@@ -2,7 +2,8 @@
 import { nextTick, ref, toRaw, useTemplateRef, watch } from "vue";
 import { DEFAULTS, type Settings } from "../engine/settings";
 import { filmCard } from "../films";
-import { download } from "../io/export";
+import { download, fileName } from "../io/export";
+import { lookToCube } from "../io/lut";
 import { lookHash } from "../look-link";
 import { BUILT_IN, serializePresets, type Preset } from "../presets";
 import {
@@ -14,6 +15,7 @@ import {
   savePreset,
   settings,
 } from "../store";
+import { engine } from "./engine-host";
 import AppIcon from "./kit/AppIcon.vue";
 import MakerBadge from "./kit/MakerBadge.vue";
 
@@ -48,9 +50,11 @@ watch(
   { deep: true },
 );
 
+const titleOfLook = () => name.value.trim() || [...presets.value, ...BUILT_IN].find(isActive)?.name;
+
 /** Phones have a list of apps and people to send a link to. Everybody else pastes it somewhere. */
 async function shareLook(): Promise<void> {
-  const title = name.value.trim() || [...presets.value, ...BUILT_IN].find(isActive)?.name;
+  const title = titleOfLook();
   const url = `${location.origin}/${lookHash(toRaw(settings.value), title)}`;
 
   try {
@@ -66,6 +70,24 @@ async function shareLook(): Promise<void> {
       await nextTick();
       linkField.value!.select();
     }
+  }
+}
+
+const isSavingColors = ref(false);
+
+async function saveColors(): Promise<void> {
+  const title = titleOfLook() ?? filmCard(settings.value.film).name;
+  isSavingColors.value = true;
+
+  try {
+    const blob = await lookToCube(engine.value!, { ...toRaw(settings.value) }, title);
+    download({ name: `${fileName(title)}.cube`, blob });
+    notify("Saved the colours of this look. Open the file in your video program as a LUT.");
+  } catch (error) {
+    console.error(error);
+    notify("The colours could not be saved. Try again.");
+  } finally {
+    isSavingColors.value = false;
   }
 }
 
@@ -113,6 +135,20 @@ async function pick(event: Event): Promise<void> {
     This browser could not copy the link. Copy it from here:
     <input ref="linkField" class="field" readonly :value="link" @focus="linkField!.select()" />
   </label>
+
+  <button
+    type="button"
+    class="button share"
+    data-pagepulse-click="Save LUT"
+    :disabled="!engine || isSavingColors"
+    @click="saveColors"
+  >
+    <AppIcon name="exportFile" />Save this look for video
+  </button>
+  <p class="hint video">
+    A colour file (LUT) for DaVinci Resolve and other video programs. It holds the colours only,
+    without grain, glow and vignette.
+  </p>
 
   <section>
     <h3>Your presets</h3>
@@ -200,6 +236,10 @@ async function pick(event: Event): Promise<void> {
 .share {
   width: 100%;
   margin-top: var(--space-2);
+}
+
+.video {
+  margin-top: var(--space-1);
 }
 
 section {

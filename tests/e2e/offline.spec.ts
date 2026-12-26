@@ -299,7 +299,7 @@ test("the second visit stores all films and decoders, also when something is mis
   site.stuck = /^\/sw\.js$/;
   await page.reload();
   await waitForPhoto(page);
-  await expect.poll(() => storedLike(page, /stocks/), { timeout: 20_000 }).toBe(64);
+  await expect.poll(() => storedLike(page, /stocks/), { timeout: 20_000 }).toBe(66);
   // It is tried again.
   site.missing = /^$/;
   await page.reload();

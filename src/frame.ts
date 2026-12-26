@@ -2,7 +2,7 @@ import { dayTaken, readExif } from "./io/exif";
 import type { Frame } from "./io/export";
 
 /** What can be around a saved picture. */
-export type Border = "none" | "white" | "wide" | "instant";
+export type Border = "none" | "white" | "wide" | "instant" | "instax";
 /** What a date can look like. */
 export type DateLook = "digits" | "dots" | "border";
 /** Year, month and day, in the orders that cameras offered. */
@@ -29,6 +29,8 @@ const SIDES: Record<Border, { x: number; top: number; bottom: number }> = {
   wide: { x: 2.25, top: 2.25, bottom: 2.25 },
   // Polaroid 600 film: 88 x 107 mm around a picture of 79 x 77 mm.
   instant: { x: 1.45, top: 1.6, bottom: 7.8 },
+  // Instax Mini: 54 x 86 mm around a picture of 46 x 62 mm.
+  instax: { x: 2.1, top: 3.65, bottom: 8.85 },
 };
 
 const PAPER = "#ffffff";

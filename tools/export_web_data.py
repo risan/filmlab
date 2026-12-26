@@ -62,6 +62,8 @@ FILMS = [
     "fujifilm_provia_400x", "fujifilm_astia_100f", "fujifilm_sensia_100", "kodak_ektachrome_100",
     "kodak_kodachrome_25", "kodak_kodachrome_64", "kodak_kodachrome_200", "agfa_agfachrome_100",
     "kodak_aerochrome_1443",
+    # Instant
+    "fujifilm_instax_mini",
     # Black and white
     "kodak_tri_x_400", "kodak_tmax_100", "kodak_tmax_400", "ilford_hp5_plus", "ilford_fp4_plus",
     "ilford_delta_3200", "ilford_delta_100", "ilford_xp2_super", "fujifilm_acros_100_ii", "foma_fomapan_100", "foma_fomapan_400", "kodak_doublex",
@@ -95,6 +97,8 @@ def from_print_grain_index(index):
     return [4.5 * 2 ** ((index - 37) / 22)]
 
 
+# Instant film passes its dyes on to a white layer, where they blur. Its grain is not published and not visible.
+INSTANT_FILM = "fujifilm_instax_mini"
 # Diffuse RMS granularity (x1000, 48 um aperture) from the data sheets, where Negs has none or an estimate.
 GRANULARITY = {
     "kodak_ektar_100": from_print_grain_index(16), "kodak_portra_160": from_print_grain_index(28),
@@ -132,6 +136,14 @@ FUJIFILM_SLIDE_COUPLERS = {
     "fujifilm_sensia_100": [[0.164, 0.059, 0.203], [0, 0.139, 0.015], [0.157, 0.105, 0.094]],
 }
 COUPLER_LIMIT = 0.84
+# A digital cinema camera, from two papers by ARRI: "ALEXA Log C Curve - Usage in VFX" (2017) has the Log C formula,
+# here for its base sensitivity of EI 800, and the matrix from XYZ to its wide gamut. The tone-map curve is a graph in
+# "ALEXA Color Processing" (2011).
+CAMERA = "arri_alexa"
+LOG_C = {"a": 5.555556, "b": 0.052272, "c": 0.247190, "d": 0.385537, "e": 5.367655, "f": 0.092809, "cut": 0.010591}
+XYZ_TO_WIDE_GAMUT = np.array([
+    [1.789066, -0.482534, -0.200076], [-0.639849, 1.396400, 0.194432], [-0.041532, 0.082335, 0.878868],
+])
 INFRARED_FILM = "kodak_aerochrome_1443"
 # Leaves reflect several times more infrared than red light; estimate.
 LEAF_INFRARED = 8
@@ -263,6 +275,9 @@ def grain_deviation(stock, profile, density, parts):
     A Poisson number of grains, each developed with some probability, gives a closed form for the noise that
     spektrafilm draws at random. It is scaled to the published granularity.
     """
+    if stock == INSTANT_FILM:
+        return np.zeros((GRAIN_SAMPLES, 3))
+
     kind, film_type = "bw" if is_mono(profile) else "color", profile["info"]["type"]
     preset = GRAIN["defaults"][kind][film_type] | GRAIN.get(IN_NEGS.get(stock, stock), {})
 
@@ -318,9 +333,10 @@ def coupler_matrix(stock, profile):
     """How strongly developed layers hold back each other: rows give, columns receive.
 
     Held back as fast as light builds it up, a layer would turn over in dark tones. Steep films get weaker
-    couplers for that reason. The app has the same limit for its sliders (COUPLER_LIMIT).
+    couplers for that reason. The app has the same limit for its sliders (COUPLER_LIMIT). Instant film has no known
+    couplers of this kind: its data sheet only says that its layers do not mix colours.
     """
-    if is_mono(profile):
+    if is_mono(profile) or stock == INSTANT_FILM:
         return np.zeros((3, 3))
 
     matrix = coupler_preset(stock)
@@ -358,6 +374,35 @@ def export_film(stock):
         "antihalation": info["antihalation"],
         "couplers": coupler_matrix(stock, profile).round(4).ravel().tolist(),
         "filters": {paper: neutral_filters(stock, paper) for paper in PAPERS[:-1]} if printable else {},
+    }
+
+
+def export_camera():
+    """A digital camera in the shape of a film: the signal on a video screen takes the place of density."""
+    grid = np.linspace(0, 1, TC_SIZE)
+    xy = _quad2tri(np.stack(np.meshgrid(grid, grid, indexing="ij"), axis=-1))
+    xyz = np.concatenate([xy, 1 - xy.sum(-1, keepdims=True)], axis=-1)
+    # The app multiplies this with X + Y + Z. A gray card must expose every colour to exactly 1.
+    light = np.maximum(xyz @ XYZ_TO_WIDE_GAMUT.T, 0) / MIDGRAY
+    linear = MIDGRAY * 10 ** np.linspace(-3, 4, 256)
+    log_c = np.where(
+        linear > LOG_C["cut"],
+        LOG_C["c"] * np.log10(LOG_C["a"] * linear + LOG_C["b"]) + LOG_C["d"],
+        LOG_C["e"] * linear + LOG_C["f"],
+    )
+    tones = json.loads((OWN / "arri_tone_curve.json").read_text())
+    signal = np.interp(log_c, tones["log_c"], tones["video"])
+    # It has no grain, no dyes, no base and no published sensitivity.
+    (NEXT / f"{CAMERA}.bin").write_bytes(b"".join([
+        np.ascontiguousarray(light, dtype="<f2").tobytes(),
+        floats(np.repeat(signal[:, None], 3, axis=1)),
+        floats(np.zeros((GRAIN_SAMPLES, 3))),
+        floats(np.zeros((81, 7))),
+    ]))
+
+    return {
+        "id": CAMERA, "name": "ARRI Alexa", "type": "digital", "mono": False, "use": "cine", "antihalation": "strong",
+        "couplers": [0.0] * 9, "filters": {},
     }
 
 
@@ -501,7 +546,7 @@ def main():
         return
 
     NEXT.mkdir(parents=True, exist_ok=True)
-    papers, films = export_core(), [export_film(stock) for stock in FILMS]
+    papers, films = export_core(), [*(export_film(stock) for stock in FILMS), export_camera()]
     data = b"".join(path.read_bytes() for path in sorted(NEXT.glob("*.bin")))
     version = hashlib.sha256(data).hexdigest()[:12]
 
@@ -510,7 +555,7 @@ def main():
 
     NEXT.rename(PUBLIC / version)
     write_manifest(version, papers, films)
-    print("exported", len(FILMS), "films,", len(PAPERS), "papers,", len(data) // 1024, "KB")
+    print("exported", len(films), "films,", len(PAPERS), "papers,", len(data) // 1024, "KB")
 
 
 if __name__ == "__main__":

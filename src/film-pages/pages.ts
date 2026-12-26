@@ -2,7 +2,15 @@ import { HEIGHT, LEFT, plot, RIGHT, BOTTOM, TOP, WIDTH } from "../chart";
 import { filmCharts, type FilmChart } from "../film-charts";
 import { DEFAULTS } from "../engine/settings";
 import type { FilmData } from "../engine/types";
-import { FILM_CARDS, FILM_GROUPS, filmPath, filmsIn, usualOutput, type FilmCard } from "../films";
+import {
+  FILM_CARDS,
+  FILM_COUNT,
+  FILM_GROUPS,
+  filmPath,
+  filmsIn,
+  usualOutput,
+  type FilmCard,
+} from "../films";
 import { lookHash } from "../look-link";
 
 /**
@@ -29,6 +37,10 @@ const KINDS: Record<FilmCard["group"], { name: string; about: string }> = {
     about:
       "The developed film is the picture itself, made to be projected or seen on a light table.",
   },
+  Instant: {
+    name: "Instant film",
+    about: "The print develops by itself in a few minutes, and there is only one of it.",
+  },
   "Black and white": {
     name: "Black and white negative film",
     about: "It has one layer that reacts to all colours, and turns them into grays.",
@@ -37,6 +49,10 @@ const KINDS: Record<FilmCard["group"], { name: string; about: string }> = {
     name: "Cinema film",
     about: "It is made for film cameras, and printed on another film for the projector.",
   },
+};
+const CAMERA = {
+  name: "Digital cinema camera",
+  about: "Not a film. This is the picture that the camera shows on a normal screen.",
 };
 /** The speed is part of nearly every name, as its first number with more than one digit. Not of these. */
 const SPEEDS: Record<string, string> = {
@@ -51,6 +67,8 @@ const SPEEDS: Record<string, string> = {
   kodak_doublex: "ISO 250 in daylight, 200 in artificial light",
   kodak_portra_800_push1: "ISO 800, developed for 1600",
   kodak_portra_800_push2: "ISO 800, developed for 3200",
+  fujifilm_instax_mini: "ISO 800",
+  arri_alexa: "ISO 800",
 };
 const LESS_EXACT = "The data of this film is less exact than that of the others.";
 const NOTES: Record<string, string> = {
@@ -62,6 +80,10 @@ const NOTES: Record<string, string> = {
   harman_phoenix_200: LESS_EXACT,
   lomography_lomochrome_metropolis: LESS_EXACT,
   lomography_lomochrome_turquoise: LESS_EXACT,
+  fujifilm_instax_mini:
+    "Nobody has published how strong its colours are, so that part is an estimate. The curves are from Fujifilm.",
+  arri_alexa:
+    "The curve and the colours are from ARRI's own papers about the first Alexa, not from ARRI's colour files.",
   kodak_aerochrome_1443:
     "The real film saw infrared light, which plants reflect strongly and a phone does not record. Here it is guessed: what is green counts as a plant, so other green things turn red as well.",
 };
@@ -180,17 +202,17 @@ function drawing({ title, about, x, series, xLabel, yLabel, xTicks }: FilmChart)
 
 function filmPage(film: FilmCard, data: FilmData, styles: string): Page {
   const name = escape(film.fullName);
-  const kind = KINDS[film.group];
-  const isSlide = data.info.type === "positive";
+  const isCamera = data.info.type === "digital";
+  const kind = isCamera ? CAMERA : KINDS[film.group];
   const speed = SPEEDS[film.id] ?? `ISO ${/\d{2,}/.exec(film.name)![0]}`;
   const facts = [
     ["Maker", film.maker],
     ["Kind", kind.name],
     ["Speed", speed],
-    ...(data.info.mono
+    ...(data.info.mono || isCamera
       ? []
       : [["Made for", FOR_LAMPS.has(film.id) ? "Artificial light" : "Daylight"]]),
-    ...(isSlide ? [] : [["Shown here as", usualOutput(data.info)]]),
+    ...(data.info.type !== "negative" ? [] : [["Shown here as", usualOutput(data.info)]]),
   ];
   const pairs = SAMPLES.map(({ id, about, width, height }, i) => {
     const size = `width="${width}" height="${height}"${i > 0 ? ' loading="lazy"' : ""}`;
@@ -206,7 +228,10 @@ function filmPage(film: FilmCard, data: FilmData, styles: string): Page {
         </figure>
       </div>`;
   });
-  const others = filmsIn(film.group).filter((other) => other !== film);
+  // There is only one instant film. Slides are the closest to it: what comes out of the camera is the picture.
+  const others = filmsIn(film.group === "Instant" ? "Slide" : film.group).filter(
+    (other) => other !== film,
+  );
   // The same maker first. The order stays the same otherwise.
   const more = [
     ...others.filter(({ maker }) => maker === film.maker),
@@ -216,7 +241,7 @@ function filmPage(film: FilmCard, data: FilmData, styles: string): Page {
   return page(
     {
       path: filmPath(film),
-      title: `${film.fullName} film simulation, free and online: Film Lab`,
+      title: `${film.fullName} ${isCamera ? "look" : "film simulation"}, free and online: Film Lab`,
       about: `See what ${film.fullName} does to three phone photos, and try it on your own. ${film.about} Free, in your browser, no upload.`,
       image: picture(film, SAMPLES[0]!.id),
     },
@@ -229,14 +254,14 @@ function filmPage(film: FilmCard, data: FilmData, styles: string): Page {
       </p>
       ${pairs.join("\n      ")}
       <section>
-        <h2>About this film</h2>
+        <h2>About this ${isCamera ? "camera" : "film"}</h2>
         <dl>
           ${facts.map(([term, value]) => `<div><dt>${term}</dt><dd>${escape(value!)}</dd></div>`).join("\n          ")}
         </dl>
         <p>${kind.about}</p>
       </section>
       <section>
-        <h2>Film data</h2>
+        <h2>${isCamera ? "Camera" : "Film"} data</h2>
         <p>Film Lab calculates its colours from these curves.${NOTES[film.id] ? ` ${NOTES[film.id]}` : ""}</p>
         <div class="charts">
         ${filmCharts(data, { ...DEFAULTS, film: film.id })
@@ -245,9 +270,9 @@ function filmPage(film: FilmCard, data: FilmData, styles: string): Page {
         </div>
       </section>
       <section>
-        <h2>More ${film.group === "Slide" ? "slide films" : film.group === "Cinema" ? "cinema films" : `${film.group.toLowerCase()} films`}</h2>
+        <h2>${film.group === "Instant" ? "Slide films" : `More ${film.group.toLowerCase()} films`}</h2>
         ${cards(more)}
-        <p><a href="/films/">See all ${FILM_CARDS.length} films</a></p>
+        <p><a href="/films/">See all films</a></p>
       </section>`,
   );
 }
@@ -258,12 +283,12 @@ function overview(styles: string): Page {
   return page(
     {
       path: "/films/",
-      title: `${FILM_CARDS.length} film simulations to try on your photos: Film Lab`,
-      about: `The same photo on ${FILM_CARDS.length} films, from Kodak Portra 400 and Fujifilm Velvia 50 to Ilford HP5 Plus and CineStill 800T. Try each one on your own photos, free in your browser.`,
+      title: `${FILM_COUNT} film simulations to try on your photos: Film Lab`,
+      about: `The same photo on ${FILM_COUNT} films, from Kodak Portra 400 and Fujifilm Velvia 50 to Ilford HP5 Plus and CineStill 800T. Try each one on your own photos, free in your browser.`,
       image: "/share.jpg",
     },
     styles,
-    `      <h1>${FILM_CARDS.length} films, one photo</h1>
+    `      <h1>${FILM_COUNT} films, one photo</h1>
       <p class="about">Compare the films, and open one to see more pictures, its data, and to try it on your own photos.</p>
       ${groups
         .map(

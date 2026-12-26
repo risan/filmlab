@@ -24,6 +24,7 @@ const BADGES: Record<Maker, { tile: string; letter: string; path: string }> = {
   Lomography: { tile: "#d6336c", letter: "#ffffff", path: "M5.5 3.8v8.4h5.5" },
   Harman: { tile: "#f26a21", letter: "#111111", path: "M5 3.8v8.4M11 3.8v8.4M5 8h6" },
   Agfa: { tile: "#e2001a", letter: "#ffffff", path: "M4.6 12.2 8 3.8l3.4 8.4M5.8 9.4h4.4" },
+  ARRI: { tile: "#1a2b4c", letter: "#ffffff", path: "M4.6 12.2 8 3.8l3.4 8.4M5.8 9.4h4.4" },
   Konica: { tile: "#0a5cab", letter: "#ffffff", path: "M5 3.8v8.4M11 3.8 5.4 9M7.5 7.2 11.3 12.2" },
 };
 </script>
