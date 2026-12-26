@@ -173,6 +173,4 @@ export async function openFinish(page: Page): Promise<void> {
   await openTab(page, "Edit");
   await page.locator("summary", { hasText: "Border and date" }).click();
   await page.getByRole("combobox", { name: "Border", exact: true }).scrollIntoViewIfNeeded();
-  // A list closes when the panel scrolls, also when the news of that comes late.
-  await page.waitForTimeout(300);
 }
