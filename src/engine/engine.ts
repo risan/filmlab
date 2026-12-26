@@ -36,7 +36,7 @@ export type CompareMode = "slider" | "beside" | "off";
 export interface Photo {
   id: string;
   file: File;
-  /** Every photo gets its own grain pattern. */
+  /** Every photo gets its own pattern of grain and dust. */
   seed: number;
   crop?: Crop;
 }

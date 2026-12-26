@@ -19,7 +19,7 @@ image.src = URL.createObjectURL(picture);
 - The second value is the look. `FILMS` lists the films, `DEFAULTS` holds all settings and `RANGES` their limits.
 - The third value is how to save it, all optional: `format` (`"jpeg"`, `"png"` or `"tiff"`), `quality` (1 to 100),
   `longSide` in pixels, `removePlace` (`false` keeps the GPS location of a JPEG), `crop` and `seed`.
-- `seed` is a number that decides the pattern of the grain. It is 1 when left out, so the same call always gives the
+- `seed` is a number that decides the pattern of the grain and the dust. It is 1 when left out, so the same call always gives the
   same picture. Film Lab itself gives every photo another seed.
 - Wrong values reject the promise with a `RangeError`. Settings outside of their limits move to the nearest limit.
 

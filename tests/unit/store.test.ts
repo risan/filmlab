@@ -296,6 +296,8 @@ describe("the look from last time", () => {
     expect(await start({ "filmlab.look": first, "filmlab.look2": second })).toEqual(second);
     const third = { ...second, curve: "0,9 255,255" };
     expect(await start({ "filmlab.look2": second, "filmlab.look3": third })).toEqual(third);
+    const fourth = { ...third, leak: 40 };
+    expect(await start({ "filmlab.look3": third, "filmlab.look4": fourth })).toEqual(fourth);
     expect(await start({})).toEqual(DEFAULTS);
   });
 });
@@ -354,7 +356,7 @@ describe("storing presets", () => {
     full = true;
     store.deletePreset(store.presets.value[0]!);
     expect(store.message.value).toContain("did not store");
-    expect(saved.get("filmlab.presets3")).toContain("Summer");
+    expect(saved.get("filmlab.presets4")).toContain("Summer");
     full = false;
     store.setPresets([{ name: "Summer", settings: { ...DEFAULTS } }]);
     store.deletePreset(store.presets.value[0]!);
@@ -378,14 +380,14 @@ describe("storing presets", () => {
     const [a, b, c] = [preset("A"), preset("B"), preset("C")];
     store.setPresets([a, b, c]);
     store.deletePreset(b);
-    saved.set("filmlab.presets3", serializePresets([a, c, preset("D")]));
-    store.followStorage({ key: "filmlab.presets3" });
+    saved.set("filmlab.presets4", serializePresets([a, c, preset("D")]));
+    store.followStorage({ key: "filmlab.presets4" });
     store.messageAction.value!.run();
     expect(names()).toEqual(["A", "B", "C", "D"]);
     // One with the same name that was made since then is the newer one.
     store.deletePreset(store.presets.value[1]!);
-    saved.set("filmlab.presets3", serializePresets([a, preset("B", 50)]));
-    store.followStorage({ key: "filmlab.presets3" });
+    saved.set("filmlab.presets4", serializePresets([a, preset("B", 50)]));
+    store.followStorage({ key: "filmlab.presets4" });
     store.messageAction.value!.run();
     expect(names()).toEqual(["A", "B"]);
     expect(store.presets.value[1]!.settings.contrast).toBe(50);

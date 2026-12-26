@@ -487,7 +487,7 @@ uniform bool uMono; // black and white film
 uniform float uDust; // share of the places for dust that have some
 uniform float uDustTone;
 uniform float uMillimetres; // size of a pixel on the film
-uniform bool uUpright; // film moves through the camera along the long side
+uniform mat3 uFilmMap; // pixel to millimetres on the film, x along its length
 uniform float uDither;
 out vec4 color;
 
@@ -544,9 +544,13 @@ vec3 blotchAt(vec2 pixel) {
   return (sum - 0.5) / length(weight) * NOISE_SCALE;
 }
 
-// How much of a pixel is under something this far away. What is thinner than a pixel gets paler.
-float covers(float away, float halfWidth) {
-  return clamp((halfWidth - away) / uMillimetres + 0.5, 0.0, 1.0) * min(1.0, 2.0 * halfWidth / uMillimetres);
+// How much of a pixel is under something this far away. What is smaller than a pixel covers only this share of it.
+float covers(float away, float halfWidth, float share) {
+  return clamp((halfWidth - away) / uMillimetres + 0.5, 0.0, min(1.0, share));
+}
+
+float lineAt(float away, float halfWidth) {
+  return covers(away, halfWidth, 2.0 * halfWidth / uMillimetres);
 }
 
 // One speck at most in each square, and far enough from its sides that no other square has to know.
@@ -563,7 +567,9 @@ float speckAt(vec2 place, float square, float largest, uint seed) {
   float angle = atan(away.y, away.x) + b.y * TURN;
   float radius = largest * mix(0.25, 1.0, b.x * b.x * b.x) * (1.0 + 0.3 * sin(2.0 * angle) + 0.15 * sin(5.0 * angle));
 
-  return covers(length(away), radius) * mix(0.5, 1.0, b.z);
+  float share = 3.14159 * radius * radius / (uMillimetres * uMillimetres);
+
+  return covers(length(away), radius, share) * mix(0.5, 1.0, b.z);
 }
 
 float hairAt(vec2 place, uint seed) {
@@ -585,30 +591,35 @@ float hairAt(vec2 place, uint seed) {
   float y = dot(away, vec2(-along.y, along.x)) - bend * x * x - 0.12 * sin(x * 3.0 + b.z * TURN);
   float slope = 2.0 * bend * x + 0.36 * cos(x * 3.0 + b.z * TURN);
 
-  return covers(abs(y) / sqrt(1.0 + slope * slope), 0.025) * smoothstep(reach, reach - 0.15, abs(x)) * 0.85;
+  return lineAt(abs(y) / sqrt(1.0 + slope * slope), 0.025) * (1.0 - smoothstep(reach - 0.15, reach, abs(x))) * 0.85;
 }
 
-// Fine lines from sand in the camera, while the film was wound on.
+// Fine lines from sand in the camera, while the film was wound on. The longest reach into the squares next to theirs.
 float scratchAt(vec2 place, uint seed) {
-  const float ROW = 2.0;
-  int row = int(floor(place.y / ROW));
-  vec3 a = random(ivec2(row, 0), seed);
-  vec3 b = random(ivec2(row, 1), seed);
+  const vec2 SQUARE = vec2(36.0, 2.0);
+  ivec2 cell = ivec2(floor(place / SQUARE));
+  float sum = 0.0;
 
-  if (a.z > uDust * 0.3) {
-    return 0.0;
+  for (int i = -1; i <= 1; i++) {
+    vec3 a = random(cell + ivec2(i, 0), seed);
+    vec3 b = random(cell + ivec2(i, 0), seed + 1u);
+
+    if (a.z > uDust * 0.25) {
+      continue;
+    }
+
+    vec2 away = place - (vec2(cell + ivec2(i, 0)) + vec2(a.y, 0.2 + 0.6 * a.x)) * SQUARE;
+    float y = away.y - 0.05 * sin(away.x * 0.35 + b.z * TURN);
+    float reach = mix(2.0, 20.0, b.x);
+    float broken = 0.6 + 0.4 * sin(away.x * 2.3 + b.y * TURN) * sin(away.x * 0.9);
+    sum = max(sum, lineAt(abs(y), 0.013) * (1.0 - smoothstep(reach * 0.6, reach, abs(away.x))) * broken * 0.7);
   }
 
-  float y = place.y - (float(row) + 0.2 + 0.6 * a.x) * ROW - 0.05 * sin(place.x * 0.35 + b.z * TURN);
-  float x = abs(place.x - a.y * 36.0);
-  float reach = mix(2.0, 20.0, b.x);
-  float broken = 0.6 + 0.4 * sin(place.x * 2.3 + b.y * TURN) * sin(place.x * 0.9);
-
-  return covers(abs(y), 0.013) * smoothstep(reach, reach * 0.6, x) * broken * 0.7;
+  return sum;
 }
 
 float dustAt(vec2 pixel) {
-  vec2 place = (uUpright ? pixel.yx : pixel) * uMillimetres;
+  vec2 place = (uFilmMap * vec3(pixel, 1.0)).xy;
 
   return max(
     max(speckAt(place, 2.5, 0.13, uSeed + 20u), speckAt(place + 50.0, 1.0, 0.045, uSeed + 30u)),

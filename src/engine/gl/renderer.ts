@@ -56,7 +56,7 @@ export interface Shot {
   overview: PhotoTexture;
   look: PhotoLook;
   /** The part of the photo that is in the picture. */
-  framing: Pick<Framing, "toPhoto" | "reach">;
+  framing: Pick<Framing, "toPhoto" | "reach" | "photo">;
   /** Changes when the photo or its crop changes. */
   id: string;
   seed: number;
@@ -481,7 +481,7 @@ export class Pipeline {
       .float("uDust", settings.dust / 100)
       .float("uDustTone", film.type === "positive" ? 0.03 : 0.95)
       .float("uMillimetres", pixel / 1000)
-      .int("uUpright", view.frameHeight > view.frameWidth ? 1 : 0)
+      .matrix("uFilmMap", filmMap(settings, shot.framing, view))
       .float("uDither", this.outputFormat === "byte" ? 1 : 0);
     this.setEdits(program, curves, shot, settings, view);
     program.draw();
@@ -875,6 +875,24 @@ function textureMap(
     0,
     1,
   ];
+}
+
+/**
+ * From pixels of the picture to millimetres on the film, with the first number along the way that the film moves
+ * through the camera. Dust stays at its place in the photo when the crop changes.
+ */
+function filmMap(
+  settings: Settings,
+  { toPhoto: m, photo }: Shot["framing"],
+  { frameWidth, frameHeight }: Frame,
+): Mat3 {
+  const scale = FORMATS[settings.format]!.width / Math.max(photo.width, photo.height);
+  const [across, down] = [photo.width * scale, photo.height * scale];
+  const x = [(m[0] * across) / frameWidth, (m[1] * across) / frameHeight, m[2] * across] as const;
+  const y = [(m[3] * down) / frameWidth, (m[4] * down) / frameHeight, m[5] * down] as const;
+
+  // The size of a small picture is rounded. Without the margin, square photos would turn their dust at some sizes.
+  return down > across * 1.02 ? [...y, ...x, 0, 0, 1] : [...x, ...y, 0, 0, 1];
 }
 
 /** Pixels around a tile that influence it. `reach` is explained at Framing. */
