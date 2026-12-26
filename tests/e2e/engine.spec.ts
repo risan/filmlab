@@ -434,6 +434,9 @@ test("every part of a photo looks the same, wherever the drawing starts", async 
       softness: 400,
       couplerRadius: 60,
       grain: 0,
+      leak: 60,
+      leakPlace: 5,
+      dust: 100,
     };
     const file = await harness.paint(1601, 64, [
       { x: 0, y: 0, width: 1601, height: 64, color: "rgb(20 20 20)" },
@@ -1299,6 +1302,85 @@ test("edits change what they say, and nothing else", async ({ page }) => {
   // Tints also work on black and white film.
   expect(result.mono.grays[3]![0] - result.mono.grays[3]![2]).toBeGreaterThan(15);
   expect(spread(result.mono.grays[0]!)).toBeLessThan(2);
+});
+
+test("light leaks in where it is told to, and burns the film from red to white", async ({
+  page,
+}) => {
+  const result = await page.evaluate(async () => {
+    const { harness } = window;
+    const file = await harness.paint(600, 400, [
+      { x: 0, y: 0, width: 600, height: 400, color: "rgb(70 70 70)" },
+    ]);
+    const develop = async (change: object) => {
+      await harness.develop(file, { ...harness.FLAT, ...change });
+      const at = (x: number, y: number) => harness.measure({ x, y, width: 8, height: 8 }).mean;
+
+      return { left: at(4, 196), right: at(588, 196), top: at(296, 4), inside: at(440, 196) };
+    };
+
+    return {
+      plain: await develop({ leakPlace: 50 }),
+      right: await develop({ leak: 60 }),
+      left: await develop({ leak: 60, leakPlace: 50 }),
+      strong: await develop({ leak: 100 }),
+      top: await develop({ leak: 60, leakPlace: 75 }),
+      slide: await develop({ leak: 60, film: "fujifilm_velvia_50" }),
+      mono: await develop({ leak: 60, film: "kodak_tri_x_400" }),
+    };
+  });
+  const { plain, right, left, strong, top, slide, mono } = result;
+  // Without an amount, the place changes nothing.
+  expect(distance(plain.left, plain.right)).toBeLessThan(1);
+  expect(right.right[0]).toBeGreaterThan(plain.right[0] + 80);
+  expect(right.right[0] - right.right[2]).toBeGreaterThan(60);
+  // Further inside it is weaker and redder.
+  expect(right.inside[1]).toBeLessThan(right.right[1] - 40);
+  expect(right.inside[0] - right.inside[1]).toBeGreaterThan(10);
+  expect(distance(right.left, plain.left)).toBeLessThan(3);
+  expect(left.left[0]).toBeGreaterThan(plain.left[0] + 80);
+  expect(distance(left.right, plain.right)).toBeLessThan(3);
+  expect(top.top[0]).toBeGreaterThan(plain.top[0] + 80);
+  expect(strong.right[2]).toBeGreaterThan(right.right[2] + 20);
+  expect(slide.right[0]).toBeGreaterThan(slide.left[0] + 80);
+  expect(mono.right[0]).toBeGreaterThan(mono.left[0] + 80);
+  expect(Math.max(...mono.right) - Math.min(...mono.right)).toBeLessThan(1);
+});
+
+test("dust is white on negatives and dark on slides, and as large in every file", async ({
+  page,
+}) => {
+  const result = await page.evaluate(async () => {
+    const { harness } = window;
+    const file = await harness.paint(1800, 1200, [
+      { x: 0, y: 0, width: 1800, height: 1200, color: "rgb(110 110 110)" },
+    ]);
+    const develop = async (change: object, longSide = 0) => {
+      const size = await harness.develop(file, { ...harness.FLAT, ...change }, { longSide });
+      const { mean, noise } = harness.measure({ x: 0, y: 0, ...size });
+
+      return { light: mean[1], noise: noise[1] };
+    };
+    const slide = "fujifilm_velvia_50";
+
+    return {
+      clean: await develop({}),
+      some: await develop({ dust: 30 }),
+      much: await develop({ dust: 100 }),
+      small: await develop({ dust: 100 }, 900),
+      cleanSlide: await develop({ film: slide }),
+      slide: await develop({ dust: 100, film: slide }),
+    };
+  });
+  const { clean, some, much, small, cleanSlide, slide } = result;
+  expect(clean.noise).toBeLessThan(1);
+  expect(some.light).toBeGreaterThan(clean.light);
+  expect(much.light).toBeGreaterThan(some.light);
+  expect(much.noise).toBeGreaterThan(3);
+  expect(slide.light).toBeLessThan(cleanSlide.light);
+  // Nearly all of the photo stays free.
+  expect(much.light - clean.light).toBeLessThan(2);
+  expect((small.light - clean.light) / (much.light - clean.light)).toBeCloseTo(1, 0.5);
 });
 
 test("clarity sees the whole photo, so tiles and sizes match", async ({ page }) => {

@@ -102,6 +102,9 @@ const BLOTCH_WIDTH = 60;
 /** Grain in the same scan is stronger than on the film itself. An enlarger does not sharpen like the scanner. */
 const SCAN_SHARPENING = 1.6;
 
+/** Light of a leak on each layer, where middle gray is 1. The base of the film lets mostly red light through. */
+const LEAK: Vec3 = [40, 12, 2];
+
 interface Physical {
   film: FilmInfo;
   /** Size of one pixel on the film, in micrometres. */
@@ -398,6 +401,8 @@ export class Pipeline {
       settings.couplers,
       settings.couplerRadius,
       settings.development,
+      settings.leak,
+      settings.leakPlace,
       film.type === "positive" ? settings.contrast : 0,
     ].join("|");
 
@@ -473,6 +478,10 @@ export class Pipeline {
       .seed("uSeed", shot.seed)
       .float("uStrength", settings.strength / 100)
       .int("uMono", film.mono ? 1 : 0)
+      .float("uDust", settings.dust / 100)
+      .float("uDustTone", film.type === "positive" ? 0.03 : 0.95)
+      .float("uMillimetres", pixel / 1000)
+      .int("uUpright", view.frameHeight > view.frameWidth ? 1 : 0)
       .float("uDither", this.outputFormat === "byte" ? 1 : 0);
     this.setEdits(program, curves, shot, settings, view);
     program.draw();
@@ -660,6 +669,13 @@ export class Pipeline {
         1 / view.frameHeight,
       )
       .float("uHalationAmount", ...halationAmounts(film, settings))
+      .float("uLeak", ...leakLight(film, settings))
+      .float("uLeakPlace", settings.leakPlace / 100)
+      .float(
+        "uShape",
+        view.frameWidth / Math.max(view.frameWidth, view.frameHeight),
+        view.frameHeight / Math.max(view.frameWidth, view.frameHeight),
+      )
       .float("uDensityMax", ...textures.tables.densityMax.map((value) => value / DENSITY_HEADROOM))
       .int("uPositive", film.type === "positive" ? 1 : 0)
       .matrix("uCouplers", [m[0], m[3], m[6], m[1], m[4], m[7], m[2], m[5], m[8]])
@@ -877,6 +893,13 @@ export function halationAmounts(film: FilmInfo, settings: Settings): Vec3 {
   const warmth = 2 ** (-settings.halationWarmth / 50);
 
   return [red * strength, green * strength * warmth, blue * strength * warmth];
+}
+
+function leakLight(film: FilmInfo, settings: Settings): Vec3 {
+  const amount = (settings.leak / 100) ** 2;
+
+  // The three layers of black and white film are one and the same.
+  return LEAK.map((value) => (film.mono ? LEAK[0] : value) * amount) as Vec3;
 }
 
 /** Share of a bell curve that falls on each pixel, for three channels. */

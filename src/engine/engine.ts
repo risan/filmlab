@@ -675,7 +675,7 @@ export class Engine {
       return undefined;
     }
 
-    const plain = { ...drawn, vignette: 0 };
+    const plain = { ...drawn, vignette: 0, dust: 0 };
 
     for (const key of Object.keys(DEFAULTS) as (keyof Settings)[]) {
       if (/^(mix|tone|vibrance)/.test(key)) {

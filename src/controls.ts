@@ -160,6 +160,17 @@ export const EDIT: ControlGroup[] = [
       },
       { key: "vignette", label: "Vignette", hint: "Left makes the corners darker, right lighter." },
       { key: "vignetteSize", label: "Vignette start", hint: "How far from the middle it begins." },
+      {
+        key: "leak",
+        label: "Light leak",
+        hint: "Light that got into an old camera and onto the film.",
+      },
+      { key: "leakPlace", label: "Leak place", hint: "Moves the leak around the photo." },
+      {
+        key: "dust",
+        label: "Dust and scratches",
+        hint: "White on negatives, dark on slides, and different on each photo.",
+      },
     ],
   },
 ];

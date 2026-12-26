@@ -264,12 +264,15 @@ vec3 densityAt(vec3 logExposure, float row) {
 }
 `;
 
-/** Adds the light that bounced off the film base, then finds how much each layer holds back the others. */
+/** Adds the light that leaked in and that bounced off the film base, then finds how much each layer holds back the others. */
 export const INHIBIT = `${HEADER}${CURVES}
 uniform sampler2D uInput;
 uniform sampler2D uHalation;
 uniform vec4 uHalationMap;
 uniform vec3 uHalationAmount;
+uniform vec3 uLeak;
+uniform float uLeakPlace;
+uniform vec2 uShape; // sides of the picture, where the long one is 1
 uniform mat3 uCouplers;
 uniform vec3 uDensityMax;
 uniform bool uPositive;
@@ -280,12 +283,34 @@ vec3 log10(vec3 value) {
   return log2(value + 1e-6) * 0.30102999566;
 }
 
+// A wide glow at the edge, and a narrow beam that reaches further into the picture.
+float leakAt(vec2 place) {
+  float angle = uLeakPlace * 6.28318530718;
+  vec2 outward = vec2(cos(angle), sin(angle));
+  vec2 middle = uShape / 2.0;
+  vec2 room = middle / max(abs(outward), 1e-4);
+  vec2 away = outward * min(room.x, room.y) - (place * uShape - middle);
+  float depth = max(0.0, dot(away, outward));
+  float side = dot(away, vec2(-outward.y, outward.x));
+  float uneven = 1.0 + 0.25 * sin(side * 11.0 + angle * 3.0) + 0.15 * sin(side * 23.0 + 1.0);
+  float glow = exp(-depth / (0.09 * uneven) - side * side / 0.18);
+  float beam = side - 0.12 - depth * 0.25;
+
+  return glow + 0.12 * exp(-depth / 0.3 - beam * beam / 0.004);
+}
+
 void main() {
   ivec2 p = ivec2(gl_FragCoord.xy);
+  vec2 place = gl_FragCoord.xy * uHalationMap.zw + uHalationMap.xy;
   vec3 light = texelFetch(uInput, p, 0).rgb;
+  vec3 bounced = texture(uHalation, place).rgb;
+  light = (light + uHalationAmount * bounced) / (1.0 + uHalationAmount);
 
-  vec3 bounced = texture(uHalation, gl_FragCoord.xy * uHalationMap.zw + uHalationMap.xy).rgb;
-  vec3 logged = log10((light + uHalationAmount * bounced) / (1.0 + uHalationAmount));
+  if (uLeak.r > 0.0) {
+    light += uLeak * leakAt(place);
+  }
+
+  vec3 logged = log10(light);
   vec3 density = densityAt(logged, 0.0);
   exposure = vec4(logged, 1.0);
   inhibition = vec4(uCouplers * (uPositive ? uDensityMax - density : density), 1.0);
@@ -459,6 +484,10 @@ uniform float uBlotchCell; // width of one blotch, in pixels
 uniform uint uSeed;
 uniform float uStrength;
 uniform bool uMono; // black and white film
+uniform float uDust; // share of the places for dust that have some
+uniform float uDustTone;
+uniform float uMillimetres; // size of a pixel on the film
+uniform bool uUpright; // film moves through the camera along the long side
 uniform float uDither;
 out vec4 color;
 
@@ -515,6 +544,78 @@ vec3 blotchAt(vec2 pixel) {
   return (sum - 0.5) / length(weight) * NOISE_SCALE;
 }
 
+// How much of a pixel is under something this far away. What is thinner than a pixel gets paler.
+float covers(float away, float halfWidth) {
+  return clamp((halfWidth - away) / uMillimetres + 0.5, 0.0, 1.0) * min(1.0, 2.0 * halfWidth / uMillimetres);
+}
+
+// One speck at most in each square, and far enough from its sides that no other square has to know.
+float speckAt(vec2 place, float square, float largest, uint seed) {
+  ivec2 cell = ivec2(floor(place / square));
+  vec3 a = random(cell, seed);
+  vec3 b = random(cell, seed + 1u);
+
+  if (a.z > uDust * 0.5) {
+    return 0.0;
+  }
+
+  vec2 away = place - (vec2(cell) + 0.15 + 0.7 * a.xy) * square;
+  float angle = atan(away.y, away.x) + b.y * TURN;
+  float radius = largest * mix(0.25, 1.0, b.x * b.x * b.x) * (1.0 + 0.3 * sin(2.0 * angle) + 0.15 * sin(5.0 * angle));
+
+  return covers(length(away), radius) * mix(0.5, 1.0, b.z);
+}
+
+float hairAt(vec2 place, uint seed) {
+  const float SQUARE = 9.0;
+  ivec2 cell = ivec2(floor(place / SQUARE));
+  vec3 a = random(cell, seed);
+  vec3 b = random(cell, seed + 1u);
+
+  if (a.z > uDust * 0.4) {
+    return 0.0;
+  }
+
+  vec2 away = place - (vec2(cell) + 0.3 + 0.4 * a.xy) * SQUARE;
+  float angle = b.x * TURN;
+  vec2 along = vec2(cos(angle), sin(angle));
+  float x = dot(away, along);
+  float reach = mix(0.5, 1.8, b.y);
+  float bend = (b.z - 0.5) * 1.2;
+  float y = dot(away, vec2(-along.y, along.x)) - bend * x * x - 0.12 * sin(x * 3.0 + b.z * TURN);
+  float slope = 2.0 * bend * x + 0.36 * cos(x * 3.0 + b.z * TURN);
+
+  return covers(abs(y) / sqrt(1.0 + slope * slope), 0.025) * smoothstep(reach, reach - 0.15, abs(x)) * 0.85;
+}
+
+// Fine lines from sand in the camera, while the film was wound on.
+float scratchAt(vec2 place, uint seed) {
+  const float ROW = 2.0;
+  int row = int(floor(place.y / ROW));
+  vec3 a = random(ivec2(row, 0), seed);
+  vec3 b = random(ivec2(row, 1), seed);
+
+  if (a.z > uDust * 0.3) {
+    return 0.0;
+  }
+
+  float y = place.y - (float(row) + 0.2 + 0.6 * a.x) * ROW - 0.05 * sin(place.x * 0.35 + b.z * TURN);
+  float x = abs(place.x - a.y * 36.0);
+  float reach = mix(2.0, 20.0, b.x);
+  float broken = 0.6 + 0.4 * sin(place.x * 2.3 + b.y * TURN) * sin(place.x * 0.9);
+
+  return covers(abs(y), 0.013) * smoothstep(reach, reach * 0.6, x) * broken * 0.7;
+}
+
+float dustAt(vec2 pixel) {
+  vec2 place = (uUpright ? pixel.yx : pixel) * uMillimetres;
+
+  return max(
+    max(speckAt(place, 2.5, 0.13, uSeed + 20u), speckAt(place + 50.0, 1.0, 0.045, uSeed + 30u)),
+    max(hairAt(place, uSeed + 40u), scratchAt(place, uSeed + 50u))
+  );
+}
+
 void main() {
   ivec2 p = ivec2(gl_FragCoord.xy);
   vec2 pixel = gl_FragCoord.xy + uOrigin;
@@ -539,6 +640,10 @@ void main() {
 
   if (uMono) {
     result = vec3(dot(result, LIGHTNESS));
+  }
+
+  if (uDust > 0.0) {
+    result = mix(result, vec3(uDustTone), dustAt(pixel));
   }
 
   result = edit(result, pixel);

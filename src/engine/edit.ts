@@ -29,6 +29,7 @@ export const EDIT_KEYS: (keyof Settings)[] = [
   "clarity",
   "vignette",
   "vignetteSize",
+  "dust",
 ];
 
 export const usesCurves = (settings: Settings): boolean =>
