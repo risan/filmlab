@@ -2,6 +2,7 @@
 import { computed, ref, toRaw, useTemplateRef, watch } from "vue";
 import { FILM, shownControls } from "../controls";
 import { DEFAULTS } from "../engine/settings";
+import { filmInfo } from "../engine/stocks";
 import { FILM_GROUPS, filmCard, filmPath, filmsByMaker, type FilmGroup } from "../films";
 import { active, change, dragging, favourites, settings, toggleFavourite } from "../store";
 import CompareDialog from "./CompareDialog.vue";
@@ -106,7 +107,9 @@ watch(
       <h2 id="film-title">{{ chosen.fullName }}</h2>
       <p class="about">
         {{ chosen.about }}
-        <a :href="filmPath(chosen)" target="_blank" rel="noopener">About this film</a>
+        <a :href="filmPath(chosen)" target="_blank" rel="noopener"
+          >About this {{ filmInfo(chosen.id).type === "digital" ? "camera" : "film" }}</a
+        >
       </p>
     </div>
     <button

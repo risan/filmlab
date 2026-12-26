@@ -241,7 +241,7 @@ function filmPage(film: FilmCard, data: FilmData, styles: string): Page {
   return page(
     {
       path: filmPath(film),
-      title: `${film.fullName} film simulation, free and online: Film Lab`,
+      title: `${film.fullName} ${isCamera ? "look" : "film simulation"}, free and online: Film Lab`,
       about: `See what ${film.fullName} does to three phone photos, and try it on your own. ${film.about} Free, in your browser, no upload.`,
       image: picture(film, SAMPLES[0]!.id),
     },

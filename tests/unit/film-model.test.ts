@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { apply, decodeSrgb, encodeSrgb, oklabMatrices, RGB_TO_XYZ } from "../../src/engine/color";
-import { buildTables } from "../../src/engine/film-model";
+import { buildTables, filmTraits, filmWidth } from "../../src/engine/film-model";
+import { tileMargin } from "../../src/engine/gl/renderer";
 import { DEFAULTS, RANGES } from "../../src/engine/settings";
 import { FILMS, LAB_SCAN, PAPERS, parseCore, parseFilm } from "../../src/engine/stocks";
 import type { Vec3 } from "../../src/engine/types";
@@ -51,6 +52,56 @@ describe("film model behaviour", () => {
       expect(bright![1]).toBeGreaterThan(plain![1]);
       expect(Math.abs(bright![1] - stop![1])).toBeLessThan(0.03);
     }
+  });
+
+  it("keeps the darkest colours of slides", () => {
+    const dark = [
+      [0, 4, 47],
+      [0, 60, 140],
+      [70, 0, 90],
+    ].map((color) => color.map((value) => decodeSrgb(value / 255)) as Vec3);
+    const shown = (film: string, levels: number) =>
+      simulate(dark, { film, levels }).map((color) =>
+        color.map((value) => Math.round(value * 255)),
+      );
+    expect(shown("kodak_kodachrome_64", 50)).toEqual([
+      [0, 4, 45],
+      [1, 30, 96],
+      [47, 5, 59],
+    ]);
+    expect(shown("kodak_kodachrome_64", 100)).toEqual([
+      [0, 7, 30],
+      [1, 27, 95],
+      [46, 5, 62],
+    ]);
+    expect(shown("fujifilm_velvia_50", 100)).toEqual([
+      [0, 4, 28],
+      [1, 5, 78],
+      [97, 6, 92],
+    ]);
+    expect(shown("fujifilm_sensia_100", 100)).toEqual([
+      [0, 4, 8],
+      [0, 40, 111],
+      [22, 5, 68],
+    ]);
+  });
+
+  it("gives instant prints one size, soft detail and no halation", () => {
+    const frame = { frameWidth: 3000, frameHeight: 2000 };
+    const instax = { ...DEFAULTS, film: "fujifilm_instax_mini" };
+    const traits = filmTraits(films.get(instax.film)!.info);
+    expect(traits.halation.amount).toEqual([0, 0, 0]);
+    expect(filmTraits(films.get("arri_alexa")!.info).halation.amount).toEqual([0, 0, 0]);
+
+    // The format of the film before has no influence.
+    for (const format of ["super16", "4x5"]) {
+      expect(filmWidth({ ...instax, format })).toBe(62);
+      expect(tileMargin({ ...instax, format }, frame)).toBe(tileMargin(instax, frame));
+    }
+
+    // On prints of the same size, its detail is much softer than that of 35 mm film.
+    const portra = tileMargin({ ...DEFAULTS, couplerRadius: 0 }, frame);
+    expect(tileMargin({ ...instax, couplerRadius: 0 }, frame)).toBeGreaterThan(1.5 * portra);
   });
 
   it("gives Velvia 50 stronger skies and reds than Provia 100F", () => {

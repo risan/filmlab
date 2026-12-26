@@ -26,14 +26,20 @@ const groups = computed(() =>
       isChanged(settings.value, keysOf(controls)) ||
       (group.tool === "paper" && chosenOutput.value !== AUTO_PAPER);
 
-    return { ...group, controls, changed };
+    // The text is about all sliders of the group. Without a roll of film, some of them are missing.
+    const isWhole = hasFormats(film.value) || controls.length === group.controls.length;
+
+    return { ...group, about: isWhole ? group.about : undefined, controls, changed };
   }).filter((group) => group.controls.length),
 );
 </script>
 
 <template>
   <h2>Darkroom</h2>
-  <p class="intro">What happens inside the film and in the lab. Every step can be changed.</p>
+  <p class="intro">
+    What happens inside the {{ film.type === "digital" ? "camera" : "film and in the lab" }}. Every
+    step can be changed.
+  </p>
   <div v-if="hasFormats(film)" class="format">
     <SelectField
       label="Film format"
@@ -65,7 +71,7 @@ const groups = computed(() =>
     <SliderRow v-for="control in group.controls" :key="control.key" :control="control" />
   </PanelSection>
 
-  <PanelSection title="Film data" icon="data">
+  <PanelSection :title="film.type === 'digital' ? 'Camera data' : 'Film data'" icon="data">
     <FilmData />
   </PanelSection>
 </template>

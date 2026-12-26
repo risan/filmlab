@@ -27,6 +27,7 @@ describe("borders", () => {
     const instax = makeFrame({ ...choice, border: "instax" })!.margins(2300, 3100);
     expect((2300 + 2 * instax.x) / 50).toBeCloseTo(54, 0);
     expect((3100 + instax.top + instax.bottom) / 50).toBeCloseTo(86, 0);
+    expect(instax.bottom / instax.top).toBeCloseTo(17 / 7, 1);
   });
 
   /** What a frame draws, as the names and arguments of all calls. */

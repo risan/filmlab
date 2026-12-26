@@ -52,6 +52,13 @@ it("tells search engines the right number of films", () => {
     total,
     total,
   ]);
+
+  for (const file of ["README.md", "package.json"]) {
+    expect(readFileSync(`packages/engine/${file}`, "utf8")).toMatch(
+      new RegExp(`${total} (real )?films`),
+    );
+  }
+
   // They come after a list of four films, and of five.
   expect([...html.matchAll(/and (\d+) more/g)].map(([, count]) => Number(count))).toEqual([
     total - 4,

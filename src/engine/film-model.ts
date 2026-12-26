@@ -665,7 +665,12 @@ function slideLut(
   const grayAt = (ev: number) => viewer.xyz(grayDensity(curves, ev))[1];
   const target = levels.black + grayAt(0) * (levels.white - levels.black);
   const grayOffsetEv = solve(target, -3, 3, grayAt) + settings.brightness;
-  const black = darkest.map((value) => value / darkest[1]) as Vec3;
+  // The black of an instant print is purple. Taking away gray there would make it stronger. Slides have a black so close
+  // to gray that they keep the simpler way.
+  const black =
+    film.info.use === "instant"
+      ? (darkest.map((value) => value / darkest[1]) as Vec3)
+      : viewer.white;
   const write = displayWriter(viewer.white, levels, settings, black);
   const steps = top.map((value) => (value * DENSITY_HEADROOM) / (size - 1)) as Vec3;
   const view = viewer.lookup(dyeTables(film.dyes, steps, size));
