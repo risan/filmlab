@@ -117,13 +117,19 @@ NEGATIVE_COUPLERS = 0.6
 # Without fitted couplers Velvia 50 would be paler than Provia. In scans of the same scene it is 5 to 15 % stronger.
 VELVIA_50_COUPLERS = np.array([[0, 0, 0.07], [0.29, 0, 0.31], [0.11, 0.45, 0]])
 # Fitted to a*, b* of the six strong colours of a chart that Fujifilm measured on these slides (not named, taken to be
-# the ColorChecker): FUJIFILM RESEARCH & DEVELOPMENT 49 (2004), figure 2, and to how strong they are on average, which sets the four films apart.
+# the ColorChecker): FUJIFILM RESEARCH & DEVELOPMENT 49 (2004), figure 2, and to how strong they are on average, which
+# sets the films apart. Provia 400X: the same chart on Provia 400F (No. 46, figure 16), moved by the difference between
+# 400X and the older films in No. 52, figure 3.
 # spektrafilm's values made Astia as strong as Velvia, and skies purple.
 FUJIFILM_SLIDE_COUPLERS = {
     "fujifilm_velvia_100": [[0.16, 0.05, 0.21], [0, 0.14, 0.01], [0.18, 0.13, 0.1]],
     "fujifilm_velvia_100f": [[0.16, 0.06, 0.21], [0, 0.13, 0.04], [0.18, 0.11, 0.08]],
     "fujifilm_provia_100f": [[0.15, 0.14, 0.24], [0, 0.18, 0.1], [0.17, 0.16, 0.11]],
+    "fujifilm_provia_400x": [[0.15, 0.03, 0.24], [0.01, 0.15, 0], [0.15, 0.12, 0.1]],
     "fujifilm_astia_100f": [[0.16, 0.06, 0.19], [0, 0.16, 0], [0.16, 0.09, 0.07]],
+    # Never measured. One set for the four films of No. 49, which also nearly halves the error of 400X, a film with
+    # almost the same dyes and curves as Sensia.
+    "fujifilm_sensia_100": [[0.164, 0.059, 0.203], [0, 0.139, 0.015], [0.157, 0.105, 0.094]],
 }
 COUPLER_LIMIT = 0.84
 INFRARED_FILM = "kodak_aerochrome_1443"

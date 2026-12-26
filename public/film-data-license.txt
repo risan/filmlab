@@ -25,5 +25,5 @@ Film Lab, https://github.com/risan/filmlab, made from the makers' data sheets
 
 Changes: converted to a compact binary format; exposure tables computed per film and reduced in size, with the
 average of two methods to guess spectra; base density subtracted from the curves; grain set per film from published
-data; dye couplers weakened for colour negatives and fitted for Velvia 50, Velvia 100, Velvia 100F, Provia 100F
-and Astia 100F; new light sensitivity for Aerochrome, with infrared light guessed from the colour.
+data; dye couplers weakened for colour negatives and fitted for Velvia 50, Velvia 100, Velvia 100F, Provia 100F,
+Provia 400X, Astia 100F and Sensia 100; new light sensitivity for Aerochrome, with infrared light guessed from the colour.

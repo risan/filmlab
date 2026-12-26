@@ -50,6 +50,19 @@ const MEASURED: { film: string; paper?: string; limit: number; colors: Colors }[
     },
   },
   {
+    // Provia 400F in No. 46 (2001), figure 16, moved by how 400X differs from the older films in No. 52, figure 3.
+    film: "fujifilm_provia_400x",
+    limit: 4,
+    colors: {
+      yellow: [4, 74.1],
+      red: [55.4, 40.8],
+      magenta: [45.5, -13.7],
+      blue: [25.8, -57.9],
+      cyan: [-16.1, -32.2],
+      green: [-34, 38.2],
+    },
+  },
+  {
     film: "fujifilm_provia_100f",
     limit: 6.5,
     colors: {
@@ -116,7 +129,8 @@ it.each(MEASURED)("shows a colour chart as measured on $film", ({ film, paper, l
 });
 
 it("keeps the slides as strong as measured, from Velvia 100 down to Astia 100F", () => {
-  const slides = MEASURED.filter(({ paper }) => !paper);
+  // Provia 400X comes from other figures, so its order among these four was not measured.
+  const slides = MEASURED.filter(({ film, paper }) => !paper && film !== "fujifilm_provia_400x");
   const ours = slides.map(({ film }) => strength(shown(film)));
 
   for (const [i, { colors }] of slides.entries()) {
