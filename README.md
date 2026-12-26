@@ -13,6 +13,7 @@ numbers that the film makers publish. No photo ever leaves the device.
 - Compare with the original by slider, side by side, or by holding a button; edit and save many photos at once, or copy the look of
   one photo to others
 - Tone curves, a colour mixer with a picker, colour grading, clarity, vignette and a histogram
+- Light leaks, dust and scratches, as from an old camera
 - Crop, straighten, turn and mirror, for each photo
 - Keeps your photos and edits in the browser, so a reload loses nothing, until you remove them
 - Simple sliders, a darkroom with every step of the process, and presets that can be shared as files or as a link

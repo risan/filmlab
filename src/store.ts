@@ -46,10 +46,12 @@ export interface PhotoItem {
  * Each version of the settings has its own place. An older version of this site can still be open in another tab, and
  * would write everything back without the settings that it does not know.
  */
-const LOOK_KEY = "filmlab.look3";
+const LOOK_KEY = "filmlab.look4";
+const THIRD_LOOK_KEY = "filmlab.look3";
 const SECOND_LOOK_KEY = "filmlab.look2";
 const FIRST_LOOK_KEY = "filmlab.look";
-const PRESETS_KEY = "filmlab.presets3";
+const PRESETS_KEY = "filmlab.presets4";
+const THIRD_PRESETS_KEY = "filmlab.presets3";
 const OLD_PRESETS_KEY = "filmlab.presets";
 const PANEL_KEY = "filmlab.panel";
 const ROLL_KEY = "filmlab.roll";
@@ -81,7 +83,8 @@ export function writeStorage(key: string, value: string): boolean {
 function savedLook(): Settings {
   const read = (text: string | null) =>
     sanitizeSettings(JSON.parse(text ?? "null"), FILM_IDS, PAPER_IDS);
-  const saved = readStorage(LOOK_KEY) ?? readStorage(SECOND_LOOK_KEY);
+  const saved =
+    readStorage(LOOK_KEY) ?? readStorage(THIRD_LOOK_KEY) ?? readStorage(SECOND_LOOK_KEY);
 
   try {
     return saved ? read(saved) : fromFirstVersion(read(readStorage(FIRST_LOOK_KEY)));
@@ -91,7 +94,8 @@ function savedLook(): Settings {
 }
 
 function savedPresets(): Preset[] {
-  const saved = readStorage(PRESETS_KEY) ?? readStorage(OLD_PRESETS_KEY);
+  const saved =
+    readStorage(PRESETS_KEY) ?? readStorage(THIRD_PRESETS_KEY) ?? readStorage(OLD_PRESETS_KEY);
 
   try {
     return saved ? parsePresets(saved) : [];

@@ -36,7 +36,7 @@ export type CompareMode = "slider" | "beside" | "off";
 export interface Photo {
   id: string;
   file: File;
-  /** Every photo gets its own grain pattern. */
+  /** Every photo gets its own pattern of grain and dust. */
   seed: number;
   crop?: Crop;
 }
@@ -675,7 +675,7 @@ export class Engine {
       return undefined;
     }
 
-    const plain = { ...drawn, vignette: 0 };
+    const plain = { ...drawn, vignette: 0, dust: 0 };
 
     for (const key of Object.keys(DEFAULTS) as (keyof Settings)[]) {
       if (/^(mix|tone|vibrance)/.test(key)) {

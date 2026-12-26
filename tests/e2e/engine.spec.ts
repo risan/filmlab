@@ -324,7 +324,7 @@ test("lamps in a RAW photo glow like the same ones in a JPEG", async ({ page }) 
     const glowOf = (pixels: unknown, look: object, id: string) => {
       const photo = renderer.uploadPhoto((context) => wholePhoto(context, pixels));
       const pipeline = new Pipeline(renderer, "half");
-      const framing = { toPhoto: [1, 0, 0, 0, 1, 0, 0, 0, 1], reach: 1 };
+      const framing = { toPhoto: [1, 0, 0, 0, 1, 0, 0, 0, 1], reach: 1, photo: { width, height } };
       const shot = { photo, overview: photo, look, framing, id, seed: 1 };
       const frame = { frameWidth: width, frameHeight: height, x: 0, y: 0, width, height };
       pipeline.render(shot, textures, settings, frame);
@@ -434,6 +434,9 @@ test("every part of a photo looks the same, wherever the drawing starts", async 
       softness: 400,
       couplerRadius: 60,
       grain: 0,
+      leak: 60,
+      leakPlace: 5,
+      dust: 100,
     };
     const file = await harness.paint(1601, 64, [
       { x: 0, y: 0, width: 1601, height: 64, color: "rgb(20 20 20)" },
@@ -463,7 +466,7 @@ test("every part of a photo looks the same, wherever the drawing starts", async 
     const frame = { frameWidth: 1601, frameHeight: 64 };
     const row = (x: number, width: number) => {
       const pipeline = new Pipeline(renderer, "half");
-      const framing = { toPhoto: [1, 0, 0, 0, 1, 0, 0, 0, 1], reach: 1 };
+      const framing = { toPhoto: [1, 0, 0, 0, 1, 0, 0, 0, 1], reach: 1, photo: bitmap };
       const shot = { photo, overview: photo, look, framing, id: "photo", seed: 1 };
       pipeline.render(shot, textures, settings, { ...frame, x, y: 0, width, height: 64 });
       const pixels = new Float32Array(width * 4);
@@ -1299,6 +1302,179 @@ test("edits change what they say, and nothing else", async ({ page }) => {
   // Tints also work on black and white film.
   expect(result.mono.grays[3]![0] - result.mono.grays[3]![2]).toBeGreaterThan(15);
   expect(spread(result.mono.grays[0]!)).toBeLessThan(2);
+});
+
+test("light leaks in where it is told to, and burns the film from red to white", async ({
+  page,
+}) => {
+  const result = await page.evaluate(async () => {
+    const { harness } = window;
+    const file = await harness.paint(600, 400, [
+      { x: 0, y: 0, width: 600, height: 400, color: "rgb(70 70 70)" },
+    ]);
+    const develop = async (change: object) => {
+      await harness.develop(file, { ...harness.FLAT, ...change });
+      const at = (x: number, y: number) => harness.measure({ x, y, width: 8, height: 8 }).mean;
+
+      return { left: at(4, 196), right: at(588, 196), top: at(296, 4), inside: at(440, 196) };
+    };
+
+    return {
+      plain: await develop({ leakPlace: 50 }),
+      right: await develop({ leak: 60 }),
+      left: await develop({ leak: 60, leakPlace: 50 }),
+      strong: await develop({ leak: 100 }),
+      top: await develop({ leak: 60, leakPlace: 75 }),
+      slide: await develop({ leak: 60, film: "fujifilm_velvia_50" }),
+      mono: await develop({ leak: 60, film: "kodak_tri_x_400" }),
+    };
+  });
+  const { plain, right, left, strong, top, slide, mono } = result;
+  // Without an amount, the place changes nothing.
+  expect(distance(plain.left, plain.right)).toBeLessThan(1);
+  expect(right.right[0]).toBeGreaterThan(plain.right[0] + 80);
+  expect(right.right[0] - right.right[2]).toBeGreaterThan(60);
+  // Further inside it is weaker and redder.
+  expect(right.inside[1]).toBeLessThan(right.right[1] - 40);
+  expect(right.inside[0] - right.inside[1]).toBeGreaterThan(10);
+  expect(distance(right.left, plain.left)).toBeLessThan(3);
+  expect(left.left[0]).toBeGreaterThan(plain.left[0] + 80);
+  expect(distance(left.right, plain.right)).toBeLessThan(3);
+  expect(top.top[0]).toBeGreaterThan(plain.top[0] + 80);
+  expect(strong.right[2]).toBeGreaterThan(right.right[2] + 20);
+  expect(slide.right[0]).toBeGreaterThan(slide.left[0] + 80);
+  expect(mono.right[0]).toBeGreaterThan(mono.left[0] + 80);
+  expect(Math.max(...mono.right) - Math.min(...mono.right)).toBeLessThan(1);
+});
+
+test("dust is white on negatives and dark on slides, and as large in every file", async ({
+  page,
+}) => {
+  const result = await page.evaluate(async () => {
+    const { harness } = window;
+    const file = await harness.paint(1800, 1200, [
+      { x: 0, y: 0, width: 1800, height: 1200, color: "rgb(110 110 110)" },
+    ]);
+    const develop = async (change: object, longSide = 0) => {
+      const size = await harness.develop(file, { ...harness.FLAT, ...change }, { longSide });
+      const { mean, noise } = harness.measure({ x: 0, y: 0, ...size });
+
+      return { light: mean[1], noise: noise[1] };
+    };
+    const slide = "fujifilm_velvia_50";
+
+    return {
+      clean: await develop({}),
+      some: await develop({ dust: 30 }),
+      much: await develop({ dust: 100 }),
+      small: await develop({ dust: 100 }, 900),
+      cleanSlide: await develop({ film: slide }),
+      slide: await develop({ dust: 100, film: slide }),
+    };
+  });
+  const { clean, some, much, small, cleanSlide, slide } = result;
+  expect(clean.noise).toBeLessThan(1);
+  expect(some.light).toBeGreaterThan(clean.light);
+  expect(much.light).toBeGreaterThan(some.light);
+  expect(much.noise).toBeGreaterThan(3);
+  expect(slide.light).toBeLessThan(cleanSlide.light);
+  // Nearly all of the photo stays free.
+  expect(much.light - clean.light).toBeLessThan(2);
+  expect((small.light - clean.light) / (much.light - clean.light)).toBeCloseTo(1, 0.5);
+});
+
+test("dust stays at its place on the film in every tile, crop and size", async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const { harness } = window;
+    const { DEFAULTS } = await import("/src/engine/settings.ts" as string);
+    const { decodeThumbnail } = await import("/src/io/decode.ts" as string);
+    const look = { ...harness.FLAT, dust: 100 };
+    const whole = { turns: 0, flip: false, angle: 0, x: 0, y: 0, width: 1, height: 1 };
+    const paint = (width: number, height: number) =>
+      harness.paint(width, height, [{ x: 0, y: 0, width, height, color: "rgb(90 90 90)" }]);
+    const pixels = async (picture: ImageBitmapSource) => {
+      const bitmap = await createImageBitmap(picture);
+      const { width, height } = bitmap;
+      const context = new OffscreenCanvas(width, height).getContext("2d")!;
+      context.drawImage(bitmap, 0, 0);
+      const { data } = context.getImageData(0, 0, width, height);
+
+      return { width, height, green: data.filter((_, i) => i % 4 === 1) };
+    };
+    /** Averages, because each browser makes a picture smaller in its own way. */
+    const shrink = (
+      large: { width: number; height: number; green: Uint8ClampedArray },
+      small: HTMLCanvasElement,
+    ) => {
+      const sums = new Float64Array(small.width * small.height);
+      const counts = new Float64Array(sums.length);
+
+      large.green.forEach((value, i) => {
+        const x = Math.floor(((i % large.width) * small.width) / large.width);
+        const y = Math.floor((Math.floor(i / large.width) * small.height) / large.height);
+        sums[y * small.width + x]! += value;
+        counts[y * small.width + x]!++;
+      });
+
+      return sums.map((sum, i) => sum / counts[i]!);
+    };
+    // Tiles of the crop start at other places than those of the whole photo.
+    const file = await paint(3000, 2000);
+    const full = await pixels(await harness.render(file, look));
+    const part = { ...whole, x: 0.25, y: 0.3, width: 0.5, height: 0.6 };
+    const cut = await pixels(await harness.render(file, look, {}, part));
+    let furthest = 0;
+    let dusty = 0;
+
+    cut.green.forEach((value, i) => {
+      const x = 750 + (i % cut.width);
+      const y = 600 + Math.floor(i / cut.width);
+      furthest = Math.max(furthest, Math.abs(value - full.green[y * full.width + x]!));
+      dusty += Number(value > cut.green[0]! + 20);
+    });
+
+    /** How alike the dust of a small picture and a large file is: 1 is the same, 0 has nothing in common. */
+    const alike = async (width: number, height: number, format: string, crop: object = whole) => {
+      const photo = await paint(width, height);
+      const canvas = document.createElement("canvas");
+      const settings = { ...DEFAULTS, ...look, format };
+      const small = await decodeThumbnail(photo);
+      await harness.engine.drawThumbnail(canvas, small, settings, 1, () => true, crop as never);
+      const a = Float64Array.from((await pixels(canvas)).green);
+      const large = await harness.render(photo, { ...look, format }, {}, crop as never);
+      const b = shrink(await pixels(large), canvas);
+      const mean = (list: Float64Array) => list.reduce((sum, v) => sum + v, 0) / list.length;
+      const [meanA, meanB] = [mean(a), mean(b)];
+      let [both, onlyA, onlyB] = [0, 0, 0];
+
+      a.forEach((value, i) => {
+        both += (value - meanA) * (b[i]! - meanB);
+        onlyA += (value - meanA) ** 2;
+        onlyB += (b[i]! - meanB) ** 2;
+      });
+
+      return { alike: both / Math.sqrt(onlyA * onlyB), strength: Math.sqrt(onlyA / onlyB) };
+    };
+
+    return {
+      furthest,
+      dusty,
+      wide: await alike(2400, 1600, "35mm"),
+      upright: await alike(1600, 2400, "35mm"),
+      // Rounded to the pixel, the small picture of this one is higher than wide.
+      square: await alike(2400, 1600, "35mm", { ...whole, width: 0.313 * (2 / 3), height: 0.313 }),
+      large: await alike(2400, 1600, "4x5"),
+    };
+  });
+  expect(result.dusty).toBeGreaterThan(200);
+  // The random numbers that hide the steps between colours start at the corner of the picture.
+  expect(result.furthest).toBeLessThanOrEqual(3);
+
+  for (const name of ["wide", "upright", "square", "large"] as const) {
+    expect(result[name].alike, name).toBeGreaterThan(0.75);
+    expect(result[name].strength, name).toBeGreaterThan(0.8);
+    expect(result[name].strength, name).toBeLessThan(1.3);
+  }
 });
 
 test("clarity sees the whole photo, so tiles and sizes match", async ({ page }) => {

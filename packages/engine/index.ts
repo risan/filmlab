@@ -20,7 +20,7 @@ export { exportPhoto, type ExportOptions, type FileFormat } from "../../src/io/e
 
 export interface DevelopOptions extends Partial<ExportOptions> {
   crop?: Crop;
-  /** Another number gives another grain pattern. The same number always gives the same picture. */
+  /** Another number gives another pattern of grain and dust. The same number always gives the same picture. */
   seed?: number;
 }
 

@@ -19,7 +19,7 @@ describe("presets", () => {
     const settings = { ...DEFAULTS, ...edits, curve: "0,9 255,250", curveBlue: "9,0 255,255" };
     const crop = { turns: 1, x: 0.5 };
     const [preset] = parsePresets(
-      file([{ name: "All", settings: { ...settings, crop }, crop }], 3),
+      file([{ name: "All", settings: { ...settings, crop }, crop }], 4),
     );
     expect(preset).toEqual({ name: "All", settings });
     expect(parsePresets(serializePresets([preset!]))).toEqual([preset]);
@@ -29,6 +29,9 @@ describe("presets", () => {
     const { film, contrast } = { film: "kodak_gold_200", contrast: 5 };
     const [preset] = parsePresets(file([{ name: "Old", settings: { film, contrast } }]));
     expect(preset!.settings).toEqual({ ...DEFAULTS, film, contrast });
+    const vignette = 30;
+    const [third] = parsePresets(file([{ name: "Old", settings: { film, vignette } }], 3));
+    expect(third!.settings).toEqual({ ...DEFAULTS, film, vignette });
   });
 
   it("from the first version follow the new defaults where nothing was changed", () => {
@@ -62,7 +65,7 @@ describe("presets", () => {
     expect(() => parsePresets("not json")).toThrow();
     expect(() => parsePresets('{"a":1}')).toThrow();
     expect(() => parsePresets(JSON.stringify(BUILT_IN))).toThrow();
-    expect(() => parsePresets(file(BUILT_IN, 4))).toThrow();
+    expect(() => parsePresets(file(BUILT_IN, 5))).toThrow();
     expect(() => parsePresets(file(Array.from({ length: 1001 }, () => BUILT_IN[0])))).toThrow();
   });
 

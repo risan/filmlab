@@ -75,6 +75,12 @@ export interface Settings
   /** Below zero the corners get darker, above it lighter. */
   vignette: number;
   vignetteSize: number;
+  /** Light that got into the camera. */
+  leak: number;
+  /** Where it comes in: a share of the way around the picture, from the right side on, clockwise. */
+  leakPlace: number;
+  /** Specks, hairs and scratches on the film while it is scanned. */
+  dust: number;
 }
 
 /** The same value for a list of settings. */
@@ -156,6 +162,9 @@ export const DEFAULTS: Settings = {
   clarity: 0,
   vignette: 0,
   vignetteSize: 50,
+  leak: 0,
+  leakPlace: 0,
+  dust: 0,
 };
 
 /** Frame width in millimetres along the long edge of the photo. */
@@ -228,6 +237,9 @@ export const RANGES: Record<NumericKey, Range> = {
   clarity: BOTH_WAYS,
   vignette: BOTH_WAYS,
   vignetteSize: { min: 0, max: 100, step: 1 },
+  leak: { min: 0, max: 100, step: 1 },
+  leakPlace: { min: 0, max: 100, step: 1 },
+  dust: { min: 0, max: 100, step: 1 },
 };
 
 /** Sliders that start lower than in the first version of Film Lab, where these positions looked weaker. */

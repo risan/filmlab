@@ -57,6 +57,8 @@ export interface Framing extends Size {
   toPhoto: Mat3;
   /** Long side of the picture as a share of the long side of the photo: a crop uses less of the film. */
   reach: number;
+  /** Size of the whole photo. */
+  photo: Size;
 }
 
 /** The picture that a crop makes, in pixels of the photo. */
@@ -96,6 +98,7 @@ export function framing(crop: Crop, photo: Size): Framing {
     height,
     toPhoto: [x1 - x0, x2 - x0, x0, y1 - y0, y2 - y0, y0, 0, 0, 1],
     reach: Math.max(width, height) / Math.max(photo.width, photo.height),
+    photo,
   };
 }
 
