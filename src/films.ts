@@ -84,7 +84,7 @@ const ABOUT: Record<string, string> = {
   agfa_agfachrome_100: "Slide film from Germany. Earthy, with deep reds and golden light.",
   kodak_aerochrome_1443:
     "Infrared film for photos from planes. Green plants turn red and pink, skies deep blue.",
-  fujifilm_velvia_100: "A little calmer than Velvia 50, with strong reds.",
+  fujifilm_velvia_100: "Very strong colour, with deep reds and blue skies.",
   kodak_tri_x_400: "The classic of news and street photography. Gritty, with deep blacks.",
   kodak_tmax_100: "Very fine grain and smooth grays.",
   kodak_tmax_400: "As fast as Tri-X, with finer grain.",

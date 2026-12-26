@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { apply } from "../../src/engine/color";
+import { apply, decodeSrgb, RGB_TO_XYZ } from "../../src/engine/color";
 import {
   buildTables,
   couplerMatrix,
@@ -116,4 +116,17 @@ export function simulate(colors: Vec3[], change: Partial<Settings>, size = SMALL
 
     return lookup(tables, developLayers(film, curves, matrix, exposure));
   });
+}
+
+/** CIE Lab of an sRGB colour, for the white of the given matrix. */
+export function lab(color: Vec3, toXyz = RGB_TO_XYZ.srgb): Vec3 {
+  const xyz = apply(toXyz, color.map(decodeSrgb) as Vec3);
+  const white = apply(toXyz, [1, 1, 1]);
+  const [x, y, z] = xyz.map((value, k) => {
+    const share = value / white[k]!;
+
+    return share > 216 / 24389 ? Math.cbrt(share) : ((24389 / 27) * share + 16) / 116;
+  }) as Vec3;
+
+  return [116 * y - 16, 500 * (x - y), 200 * (y - z)];
 }
