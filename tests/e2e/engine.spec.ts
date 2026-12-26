@@ -2192,3 +2192,73 @@ test("the colours of RAW photos stay", async ({ page }) => {
   });
   expect(distance(color, [189, 60, 35])).toBeLessThan(5);
 });
+
+test("the file for video programs has the colours of the photo", async ({ page }) => {
+  // Everything that a colour table cannot hold is on here, and must stay out of the file.
+  const local = { grain: 200, halation: 300, clarity: 80, vignette: -80, leak: 60, dust: 100 };
+  const looks = [
+    { film: "kodak_portra_400", contrast: 20, curve: "0,20 255,235", mixRedHue: 40 },
+    { film: "cinestill_800t" },
+    { film: "arri_alexa", strength: 70 },
+  ];
+  const colors: Rgb[] = [
+    [0, 0, 0],
+    [255, 255, 255],
+    [128, 128, 128],
+    [200, 60, 50],
+    [60, 170, 80],
+    [50, 80, 200],
+    [224, 172, 140],
+  ];
+
+  for (const look of looks) {
+    const [text, photo] = await page.evaluate(
+      async ([wanted, extra, list]) => {
+        const { harness } = window;
+        const file = await harness.paint(
+          list.length * 16,
+          16,
+          list.map((color, i) => ({
+            x: i * 16,
+            y: 0,
+            width: 16,
+            height: 16,
+            color: `rgb(${color.join(" ")})`,
+          })),
+        );
+        await harness.develop(file, { ...wanted, ...harness.FLAT });
+        const shown = list.map(
+          (_, i) => harness.measure({ x: i * 16 + 4, y: 4, width: 8, height: 8 }).mean,
+        );
+
+        return [await harness.cube({ ...wanted, ...extra }), shown] as const;
+      },
+      [look, local, colors] as const,
+    );
+    const rows = text.split("\n").filter((line) => /^\d/.test(line));
+    expect(text).toContain("LUT_3D_SIZE 33\n");
+    expect(rows).toHaveLength(33 ** 3);
+    const table = rows.map((row) => row.split(" ").map((value) => Number(value) * 255) as Rgb);
+
+    for (const [i, color] of colors.entries()) {
+      const place = color.map((value) => (value / 255) * 32);
+      const low = place.map((value) => Math.min(31, Math.floor(value)));
+      const mixed: Rgb = [0, 0, 0];
+
+      for (let corner = 0; corner < 8; corner++) {
+        const [r, g, b] = [corner & 1, (corner >> 1) & 1, corner >> 2] as const;
+        const share = [r, g, b].reduce((product, bit, k) => {
+          const part = place[k]! - low[k]!;
+
+          return product * (bit ? part : 1 - part);
+        }, 1);
+        const row = table[((low[2]! + b) * 33 + low[1]! + g) * 33 + low[0]! + r]!;
+        row.forEach((value, k) => {
+          mixed[k]! += share * value;
+        });
+      }
+
+      expect(distance(mixed, photo[i]!), `${look.film} ${color}`).toBeLessThan(3);
+    }
+  }
+});

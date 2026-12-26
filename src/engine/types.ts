@@ -5,10 +5,11 @@ export type Mat3 = [number, number, number, number, number, number, number, numb
 export interface FilmInfo {
   id: string;
   name: string;
-  type: "negative" | "positive";
+  /** A digital camera has no density. The signal that it sends to a screen takes its place. */
+  type: "negative" | "positive" | "digital";
   /** Black and white: the three layers are equal and add up to the silver in the film. */
   mono: boolean;
-  use: "still" | "cine";
+  use: "still" | "cine" | "instant";
   antihalation: "strong" | "weak" | "no";
   /** How strongly developed layers hold back each other: rows give, columns receive. */
   couplers: Mat3;

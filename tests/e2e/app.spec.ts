@@ -1034,6 +1034,23 @@ test("photos can be dropped and pasted, but not behind the save window", async (
   expect(await counted()).toEqual(["Add photos", "Add photos"]);
 });
 
+test("the colours of a look are saved as a file for video programs", async ({ page }) => {
+  const watch = await openApp(page);
+  await openTab(page, "Presets");
+  const usual = await save(page, "Save this look for video");
+  expect(usual.name).toBe("Portra 400.cube");
+  expect(usual.data.toString()).toMatch(
+    /TITLE "Portra 400"\nLUT_3D_SIZE 33\n\n(\d\.\d{6}[ \n]){3}/,
+  );
+  // The name that somebody types is the name of the file, but it cannot hold every sign.
+  await page.getByLabel("Preset name").fill('Rome: "day" 1/2');
+  const named = await save(page, "Save this look for video");
+  expect(named.name).toBe("Rome_ _day_ 1_2.cube");
+  expect(named.data.toString()).toContain('TITLE "Rome: day 1/2"');
+  await expect(page.getByText("Saved the colours of this look.")).toBeVisible();
+  expect(watch.problems).toEqual([]);
+});
+
 test("presets are saved, exported, imported and kept after a reload", async ({ page }) => {
   await openApp(page);
   await page.locator(".film", { hasText: "Gold 200" }).click();
@@ -2232,8 +2249,8 @@ test("favourite films stay on this device, also after a reload", async ({ page }
     .getByRole("group", { name: "Kind of film" })
     .locator("svg")
     .evaluateAll((all) => all.map((svg) => svg.innerHTML.replaceAll(/<!--.*?-->/g, "").trim()));
-  expect(pictures.filter(Boolean)).toHaveLength(6);
-  expect(new Set(pictures).size).toBe(6);
+  expect(pictures.filter(Boolean)).toHaveLength(7);
+  expect(new Set(pictures).size).toBe(7);
   await kind("Favourites").click();
   await expect(page.getByText("No favourites yet.")).toBeVisible();
   await expect(heart).toHaveAttribute("aria-pressed", "false");

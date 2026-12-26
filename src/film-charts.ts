@@ -60,6 +60,23 @@ export function filmCharts(film: FilmData, settings: Settings): FilmChart[] {
     xTicks: [400, 500, 600, 700],
   };
 
+  if (film.info.type === "digital") {
+    return [
+      {
+        title: "Tone curve",
+        about:
+          "How bright the camera shows more light, the same for red, green and blue. Zero is middle gray.",
+        x: exposures,
+        series: [
+          { name: "Signal", color: "var(--ink)", values: curveSamples.map((i) => final[i * 3]!) },
+        ],
+        xLabel: "Log exposure",
+        yLabel: "Video signal",
+        xTicks: [-4, -2, 0, 2, 4],
+      },
+    ];
+  }
+
   const charts: FilmChart[] = [
     {
       title: "Characteristic curves",

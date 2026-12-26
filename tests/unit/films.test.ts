@@ -7,6 +7,7 @@ import { AUTO_PAPER, DEFAULTS, FORMATS, RANGES, type NumericKey } from "../../sr
 import { filmInfo, FILMS, LAB_SCAN } from "../../src/engine/stocks";
 import {
   FILM_CARDS,
+  FILM_COUNT,
   FILM_GROUPS,
   filmsByMaker,
   filmsIn,
@@ -18,7 +19,7 @@ const CONTROLS = [...FILM, ...[...EDIT, ...DARKROOM].flatMap((group) => group.co
 
 it("shows every film in one group, with a name and a text of its own", () => {
   const [, , ...kinds] = FILM_GROUPS;
-  expect(kinds.map((kind) => filmsIn(kind).length)).toEqual([30, 13, 12, 8]);
+  expect(kinds.map((kind) => filmsIn(kind).length)).toEqual([30, 13, 1, 12, 9]);
   expect(
     kinds
       .flatMap((kind) => filmsIn(kind))
@@ -27,7 +28,7 @@ it("shows every film in one group, with a name and a text of its own", () => {
   ).toEqual(FILM_CARDS.map((film) => film.id).toSorted());
   expect(new Set(FILM_CARDS.map((film) => film.fullName)).size).toBe(FILM_CARDS.length);
   expect(new Set(FILM_CARDS.map((film) => film.about)).size).toBe(FILM_CARDS.length);
-  expect(new Set(filmsIn("Popular").map((film) => film.id)).size).toBe(12);
+  expect(new Set(filmsIn("Popular").map((film) => film.id)).size).toBe(14);
 
   // The headings of the makers must not lose a film.
   for (const group of FILM_GROUPS) {
@@ -45,7 +46,8 @@ it("shows every film in one group, with a name and a text of its own", () => {
 
 it("tells search engines the right number of films", () => {
   const html = readFileSync("index.html", "utf8");
-  const total = FILM_CARDS.length;
+  const total = FILM_COUNT;
+  expect(total).toBe(FILM_CARDS.length - 1);
   expect([...html.matchAll(/(\d+) films/g)].map(([, count]) => Number(count))).toEqual([
     total,
     total,
@@ -69,6 +71,8 @@ it.each([
   ["kodak_vision3_500t", "kodak_2383"],
   ["kodak_tri_x_400", "ilford_mgrc_deluxe_grade2"],
   ["fujifilm_velvia_50", null],
+  ["fujifilm_instax_mini", null],
+  ["arri_alexa", null],
 ])("scans or prints %s in its usual way", (film, usual) => {
   expect(paperFor(filmInfo(film), DEFAULTS)).toBe(usual);
   // A paper of the other kind, left over from another film.
@@ -77,7 +81,13 @@ it.each([
 });
 
 it("gives hidden sliders no effect and no cost", () => {
-  for (const film of ["kodak_portra_400", "kodak_tri_x_400", "fujifilm_velvia_50"]) {
+  for (const film of [
+    "kodak_portra_400",
+    "kodak_tri_x_400",
+    "fujifilm_velvia_50",
+    "fujifilm_instax_mini",
+    "arri_alexa",
+  ]) {
     const settings = { ...DEFAULTS, film };
     const moved = { ...settings };
     const shown = shownControls(CONTROLS, settings);
@@ -114,6 +124,16 @@ it("shows only the sliders that do something for the film", () => {
     "filterMagenta",
     "filterYellow",
     "preflash",
+  ]);
+  const instant = missing("fujifilm_instax_mini");
+  expect(instant).toEqual(expect.arrayContaining(["grain", "couplers", "halation", "development"]));
+  expect(instant).not.toEqual(expect.arrayContaining(["softness"]));
+  // What is left for a camera has nothing to do with film.
+  const darkroom = DARKROOM.flatMap((group) => group.controls.map(({ key }) => key));
+  expect(shown("arri_alexa").filter((key) => darkroom.includes(key))).toEqual([
+    "flatten",
+    "lights",
+    "filmExposure",
   ]);
   expect(missing("kodak_tri_x_400")).toEqual([
     "vibrance",

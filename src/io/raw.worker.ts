@@ -4,6 +4,7 @@ import wasmUrl from "@colorhythm/libraw-wasm/libraw.wasm?url";
 import { decodeSrgb } from "../engine/color";
 import { MIDDLE_GRAY } from "../engine/film-model";
 import { serve } from "../worker-client";
+import { toHalf } from "../engine/half";
 
 export interface RawPixels {
   /** Linear Rec. 2020 light as half floats, three per pixel, with middle gray at MIDDLE_GRAY. */
@@ -40,20 +41,6 @@ const REC2020 = 8;
 const METER_SIZE = 160;
 
 let ready: Promise<unknown> | undefined;
-const float = new Float32Array(1);
-const bits = new Uint32Array(float.buffer);
-
-function toHalf(value: number): number {
-  float[0] = value;
-  const f = bits[0]!;
-  const exponent = ((f >> 23) & 255) - 112;
-
-  if (exponent <= 0) {
-    return Math.round(value * 2 ** 24);
-  }
-
-  return Math.min(0x7bff, (exponent << 10) + ((f >> 13) & 1023) + ((f >> 12) & 1));
-}
 
 function median(values: number[]): number {
   values.sort((a, b) => a - b);

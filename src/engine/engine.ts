@@ -1146,6 +1146,51 @@ export class Engine {
     }
   }
 
+  /** What a look does to single colours. `light` holds linear sRGB as half floats, three per colour. */
+  async renderColors(
+    look: Settings,
+    light: Uint16Array<ArrayBuffer>,
+    width: number,
+  ): Promise<Float32Array> {
+    const { renderer } = this;
+    const settings = usedSettings(look);
+    const tables = await this.buildTables(settings, FINAL_SIZE);
+    const height = light.length / 3 / width;
+    const pipeline = new Pipeline(renderer, "half");
+    const textures = renderer.upload(tables);
+    let photo: PhotoTexture | undefined;
+
+    try {
+      photo = renderer.uploadPhoto((context) =>
+        wholePhoto(context, { kind: "raw", data: light, width, height }),
+      );
+      const shot: Shot = {
+        photo,
+        overview: photo,
+        look: { linear: false, space: "srgb", clip: 1 },
+        framing: framing(WHOLE, { width, height }),
+        id: "colors",
+        seed: 1,
+      };
+      pipeline.render(shot, textures, settings, {
+        frameWidth: width,
+        frameHeight: height,
+        x: 0,
+        y: 0,
+        width,
+        height,
+      });
+      const colors = new Float32Array(width * height * 4);
+      await this.readBack({ x: 0, y: 0, width, height }, colors);
+
+      return colors;
+    } finally {
+      pipeline.dispose();
+      renderer.release(textures);
+      renderer.releasePhoto(photo);
+    }
+  }
+
   /**
    * Copies the last result to normal memory without making the page wait for the GPU. The preview can draw
    * during the wait, so errors are checked before it, and its own errors are forgotten after it.

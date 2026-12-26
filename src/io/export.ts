@@ -183,12 +183,14 @@ function drawInBands(
   }
 }
 
+/** Signs that mean something in a path on any system must not end up in a file name, or in a ZIP file. */
+export const fileName = (name: string): string => name.replaceAll(/[\\/:*?"<>|\p{Cc}]/gu, "_");
+
 /** Original name plus the film, for example "IMG_1234 Portra 400.jpg". */
 export function exportName(photo: Photo, filmName: string, format: FileFormat): string {
   const { name } = photo.file;
   const dot = name.lastIndexOf(".");
-  // Signs that mean something in a path on any system must not end up in a ZIP file.
-  const base = (dot > 0 ? name.slice(0, dot) : name).replaceAll(/[\\/:*?"<>|\p{Cc}]/gu, "_");
+  const base = fileName(dot > 0 ? name.slice(0, dot) : name);
 
   return `${base} ${filmName}.${EXTENSION[format]}`;
 }

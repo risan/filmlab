@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { DARKROOM, isChanged, keysOf, resetValues, shownControls } from "../controls";
-import { paperFor } from "../engine/film-model";
+import { hasFormats, paperFor } from "../engine/film-model";
 import { AUTO_PAPER } from "../engine/settings";
 import { filmInfo } from "../engine/stocks";
 import { FORMAT_CHOICES, outputChoices } from "../films";
@@ -34,7 +34,7 @@ const groups = computed(() =>
 <template>
   <h2>Darkroom</h2>
   <p class="intro">What happens inside the film and in the lab. Every step can be changed.</p>
-  <div class="format">
+  <div v-if="hasFormats(film)" class="format">
     <SelectField
       label="Film format"
       :choices="FORMAT_CHOICES"

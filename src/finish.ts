@@ -16,6 +16,7 @@ export const BORDERS: Choice<Border>[] = [
     name: "Polaroid",
     detail: "Wide at the bottom. Crop to 1:1 for the real shape",
   },
+  { value: "instax", name: "Instax Mini", detail: "Crop to 3:4, upright, for the real shape" },
 ];
 type Stamp = "none" | "taken" | "own";
 export const STAMPS: Choice<Stamp>[] = [

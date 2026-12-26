@@ -21,7 +21,8 @@ spektrafilm-rs contributors, taken from Negs
   Tri-X 400 and the Ilford Multigrade paper
 
 Film Lab, https://github.com/risan/filmlab, made from the makers' data sheets
-  Velvia 50, T-MAX 400, Fomapan 100 and 400, Delta 100, XP2 Super; CineStill 800T, based on spektrafilm's Vision3 500T
+  Velvia 50, T-MAX 400, Fomapan 100 and 400, Delta 100, XP2 Super, Instax Mini; CineStill 800T, based on spektrafilm's
+  Vision3 500T; ARRI Alexa, from formulas and a graph that ARRI published
 
 Changes: converted to a compact binary format; exposure tables computed per film and reduced in size, with the
 average of two methods to guess spectra; base density subtracted from the curves; grain set per film from published

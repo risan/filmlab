@@ -5,6 +5,7 @@
   it for C-41 chemistry, which develops it to a higher contrast.
 - Kodak T-MAX 400, Fomapan 100 and 400: built from the curves traced by digitize_black_white.py.
 - Ilford Delta 100 and XP2 Super: built from the curves traced by digitize_ilford.py.
+- Fujifilm Instax Mini: built from the curves traced by digitize_instax.py.
 
 Usage: python make_profiles.py   (needs spektrafilm installed; writes into tools/data/)
 """
@@ -29,6 +30,8 @@ MIDGRAY = 0.184
 SPEED_TO_GRAY = 1.1
 # Contrast of 500T in C-41 chemistry relative to its own; estimate.
 CINESTILL_CONTRAST = 1.1
+# What the dyes of Fujifilm's photo paper (Crystal Archive Type II) absorb where they absorb least, for a peak of 1.
+LOWEST_DYE_DENSITY = 0.04
 # ISO 5-3 Status A passbands, as Gaussians: peak and sigma in nm for red, green, blue.
 STATUS_A = [(620, 10), (530, 13), (440, 11)]
 
@@ -93,31 +96,20 @@ def balanced(log_sensitivity):
     return log_sensitivity - np.log10(gray @ 10**log_sensitivity)
 
 
-def velvia_50():
-    sheet = json.load(open(DATA / "velvia50_curves.json"))
+def positive(stock, name, sheet, dyes, log_h, source):
+    """A slide or an instant print from the curves of its data sheet. `dyes` are in the order cyan, magenta, yellow, and
+    `log_h` are the exposures that its curves cover."""
     profile = read_profile("fujifilm_velvia_100")
     log_exposure = np.asarray(profile["data"]["log_exposure"], float)
-
-    # Spectral density of each dye, in the order cyan, magenta, yellow (red, green, blue layers).
-    dyes = np.zeros((81, 3))
-
-    for column, name in enumerate(("cyan", "magenta", "yellow")):
-        x, y = sorted_curve(sheet["dye_density"][name])
-        dyes[:, column] = np.interp(WAVELENGTHS, x, np.maximum(y, 0))
-
-    # The sheet stops at 720 nm; cyan keeps falling there, where the eye barely sees.
-    beyond = WAVELENGTHS > 718
-    dyes[beyond, 0] *= np.exp(-(WAVELENGTHS[beyond] - 718) / 60)
 
     bands = np.stack([np.exp(-0.5 * ((WAVELENGTHS - peak) / sigma) ** 2) for peak, sigma in STATUS_A], axis=1)
     bands /= bands.sum(0)
     dyes /= np.array([-np.log10(10 ** -dyes[:, k] @ bands[:, k]) for k in range(3)])
 
-    curves = [sorted_curve(sheet["status_a_density"][name]) for name in ("red", "green", "blue")]
+    curves = [sorted_curve(sheet["status_a_density"][layer]) for layer in ("red", "green", "blue")]
     base = min(y.min() for _, y in curves)
 
     # The sheet gives the density of all three dyes together through each filter. Find the dye amounts.
-    log_h = np.linspace(-2.8, 1.0, 153)
     measured = np.stack([np.interp(log_h, x, y) for x, y in curves], axis=1)
     amounts = np.zeros_like(measured)
     start = np.zeros(3)
@@ -140,15 +132,15 @@ def velvia_50():
         params[:3] -= offset
         layers[:, :, k] = sublayer_cdfs(log_exposure, params)
         density[:, k] = layers[:, :, k].sum(1)
-        print(f"velvia 50 layer {k}: neutral density {neutral[k]:.3f}, speed point {speed:+.3f}, worst fit error {worst:.3f} D")
+        print(f"{name} layer {k}: neutral density {neutral[k]:.3f}, speed point {speed:+.3f}, worst fit error {worst:.3f} D")
 
         for key, part in zip(("centers", "amplitudes", "sigmas"), np.split(params, 3)):
             model[key].append(part.tolist())
 
     log_sensitivity = np.zeros((81, 3))
 
-    for column, name in enumerate(("red", "green", "blue")):
-        log_sensitivity[:, column] = beyond_graph(WAVELENGTHS, *sorted_curve(sheet["log_sensitivity"][name]), ends=0.03)
+    for column, layer in enumerate(("red", "green", "blue")):
+        log_sensitivity[:, column] = beyond_graph(WAVELENGTHS, *sorted_curve(sheet["log_sensitivity"][layer]), ends=0.03)
 
     data = profile["data"]
     data["channel_density"] = dyes.tolist()
@@ -158,9 +150,48 @@ def velvia_50():
     data["density_curves_layers"] = layers.tolist()
     data["density_curves_model"] = {"model_type": "norm_cdfs", **model}
     data["log_sensitivity"] = balanced(log_sensitivity).tolist()
-    profile["info"] |= {"stock": "fujifilm_velvia_50", "name": "Fujifilm Velvia 50", "log_sensitivity_density_over_min": 1.0}
-    profile["metadata"]["datasource"] = sheet["source"] + "; spectral window parameters from spektrafilm's Velvia 100 profile."
+    profile["info"] |= {"stock": stock, "name": name, "log_sensitivity_density_over_min": 1.0}
+    profile["metadata"]["datasource"] = source
+
+    return profile
+
+
+def velvia_50():
+    sheet = json.load(open(DATA / "velvia50_curves.json"))
+    dyes = np.zeros((81, 3))
+
+    for column, name in enumerate(("cyan", "magenta", "yellow")):
+        x, y = sorted_curve(sheet["dye_density"][name])
+        dyes[:, column] = np.interp(WAVELENGTHS, x, np.maximum(y, 0))
+
+    # The sheet stops at 720 nm; cyan keeps falling there, where the eye barely sees.
+    beyond = WAVELENGTHS > 718
+    dyes[beyond, 0] *= np.exp(-(WAVELENGTHS[beyond] - 718) / 60)
+    source = sheet["source"] + "; spectral window parameters from spektrafilm's Velvia 100 profile."
+    profile = positive(
+        "fujifilm_velvia_50", "Fujifilm Velvia 50", sheet, dyes, np.linspace(-2.8, 1.0, 153), source
+    )
     write_profile(profile, "fujifilm_velvia_50")
+
+
+def instax():
+    sheet = json.load(open(DATA / "instax_mini_curves.json"))
+    dyes = np.zeros((81, 3))
+
+    for column, name in enumerate(("cyan", "magenta", "yellow")):
+        x, y = sorted_curve(sheet["dye_density"][name])
+        # All three curves end at the same density, 0.17: the paper, and the little that every dye absorbs everywhere.
+        y -= y.min() - LOWEST_DYE_DENSITY
+        dyes[:, column] = np.interp(WAVELENGTHS, x, y)
+        # Outside the graph, a dye keeps the little that it absorbs at shorter waves. At longer ones it fades out.
+        beyond = WAVELENGTHS > x[-1]
+        dyes[beyond, column] = y[-1] * np.exp(-(WAVELENGTHS[beyond] - x[-1]) / 60)
+
+    profile = positive(
+        "fujifilm_instax_mini", "Fujifilm Instax Mini", sheet, dyes, np.linspace(-3.6, -0.8, 113), sheet["source"]
+    )
+    profile["info"] |= {"use": "instant", "antihalation": "strong"}
+    write_profile(profile, "fujifilm_instax_mini")
 
 
 def cinestill_800t():
@@ -233,6 +264,7 @@ def black_white(stock):
 
 if __name__ == "__main__":
     velvia_50()
+    instax()
     cinestill_800t()
 
     for film in BLACK_WHITE:

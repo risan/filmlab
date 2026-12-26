@@ -15,12 +15,13 @@ import {
   CURVE_SIZE,
   DENSITY_HEADROOM,
   filmTraits,
+  filmWidth,
   layerExposure,
   normalCdf,
   paperFor,
   sceneMatrix,
 } from "../film-model";
-import { FORMATS, type Settings } from "../settings";
+import type { Settings } from "../settings";
 import { filmInfo, LAB_SCAN, TC_SIZE } from "../stocks";
 import type { FilmInfo, Mat3, Tables, Vec3 } from "../types";
 import { Context, Program, type Target, type TargetFormat } from "./context";
@@ -403,7 +404,7 @@ export class Pipeline {
       settings.development,
       settings.leak,
       settings.leakPlace,
-      film.type === "positive" ? settings.contrast : 0,
+      film.type === "negative" ? 0 : settings.contrast,
     ].join("|");
 
     if (developKey !== this.developed?.key) {
@@ -735,8 +736,9 @@ export class Pipeline {
     const frame = Math.max(frameWidth, frameHeight);
     const { halation, lamps } = filmTraits(film);
     // Sigmas as a share of the picture's long side.
-    const filmWidth = FORMATS[settings.format]!.width * 1000 * shot.framing.reach;
-    const scale = settings.halationSize / 100 / filmWidth;
+    const width = filmWidth(settings) * 1000 * shot.framing.reach;
+    // Without halation the size is zero as well.
+    const scale = Math.max(settings.halationSize, 1) / 100 / width;
     const long = Math.round(
       Math.min(
         HALATION_MAP_LIMIT,
@@ -845,7 +847,8 @@ function blurReach(blurs: Vec3[]): number {
 /** Light spread in the emulsion as sigmas in pixels: the narrow and the wide curve. */
 function emulsionBlur(settings: Settings, pixel: number): { narrow: Vec3; wide: Vec3 } {
   // Negative softness sharpens against the normal amount of spread.
-  const scale = (settings.softness < 0 ? 1 : settings.softness / 100) / pixel;
+  const { spread } = filmTraits(filmInfo(settings.film));
+  const scale = ((settings.softness < 0 ? 1 : settings.softness / 100) * spread) / pixel;
 
   return {
     narrow: EMULSION.narrow.map((value) => value * scale) as Vec3,
@@ -855,7 +858,7 @@ function emulsionBlur(settings: Settings, pixel: number): { narrow: Vec3; wide: 
 
 /** Size of one pixel on the film, in micrometres. */
 function pixelSize(settings: Settings, { frameWidth, frameHeight }: Frame, reach: number): number {
-  return (FORMATS[settings.format]!.width * 1000 * reach) / Math.max(frameWidth, frameHeight);
+  return (filmWidth(settings) * 1000 * reach) / Math.max(frameWidth, frameHeight);
 }
 
 /** From pixels of the picture to places in a texture that holds all of a photo or a part of it. */
@@ -886,7 +889,7 @@ function filmMap(
   { toPhoto: m, photo }: Shot["framing"],
   { frameWidth, frameHeight }: Frame,
 ): Mat3 {
-  const scale = FORMATS[settings.format]!.width / Math.max(photo.width, photo.height);
+  const scale = filmWidth(settings) / Math.max(photo.width, photo.height);
   const [across, down] = [photo.width * scale, photo.height * scale];
   const x = [(m[0] * across) / frameWidth, (m[1] * across) / frameHeight, m[2] * across] as const;
   const y = [(m[3] * down) / frameWidth, (m[4] * down) / frameHeight, m[5] * down] as const;
