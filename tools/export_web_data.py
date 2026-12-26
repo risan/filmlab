@@ -117,12 +117,13 @@ NEGATIVE_COUPLERS = 0.6
 # Without fitted couplers Velvia 50 would be paler than Provia. In scans of the same scene it is 5 to 15 % stronger.
 VELVIA_50_COUPLERS = np.array([[0, 0, 0.07], [0.29, 0, 0.31], [0.11, 0.45, 0]])
 # Fitted to a*, b* of the six strong ColorChecker colours that Fujifilm measured on these slides: FUJIFILM RESEARCH &
-# DEVELOPMENT 49 (2004), figure 2. spektrafilm's values made Astia as strong as Velvia, and skies purple.
+# DEVELOPMENT 49 (2004), figure 2, and to how strong they are on average, which sets the four films apart.
+# spektrafilm's values made Astia as strong as Velvia, and skies purple.
 FUJIFILM_SLIDE_COUPLERS = {
-    "fujifilm_velvia_100": [[0.16, 0.04, 0.21], [0.01, 0.15, 0], [0.18, 0.12, 0.10]],
-    "fujifilm_velvia_100f": [[0.16, 0.06, 0.21], [0, 0.14, 0.03], [0.17, 0.11, 0.09]],
-    "fujifilm_provia_100f": [[0.16, 0.12, 0.21], [0, 0.17, 0.05], [0.18, 0.13, 0.09]],
-    "fujifilm_astia_100f": [[0.16, 0.07, 0.21], [0, 0.16, 0], [0.17, 0.09, 0.08]],
+    "fujifilm_velvia_100": [[0.16, 0.05, 0.21], [0, 0.14, 0.01], [0.18, 0.13, 0.1]],
+    "fujifilm_velvia_100f": [[0.16, 0.06, 0.21], [0, 0.13, 0.04], [0.18, 0.11, 0.08]],
+    "fujifilm_provia_100f": [[0.15, 0.14, 0.24], [0, 0.18, 0.1], [0.17, 0.16, 0.11]],
+    "fujifilm_astia_100f": [[0.16, 0.06, 0.19], [0, 0.16, 0], [0.16, 0.09, 0.07]],
 }
 # One set for those four together. It also fits a film that is left out of the fit, so it serves the two without
 # measurements.

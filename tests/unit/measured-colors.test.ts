@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import type { Mat3, Vec3 } from "../../src/engine/types";
-import { lab, simulate } from "./simulate";
+import { films, lab, simulate } from "./simulate";
 
 /** From linear sRGB to XYZ for D50, the light that slides and prints are measured in (Bradford adaptation). */
 const TO_D50: Mat3 = [
@@ -27,7 +27,7 @@ type Colors = Record<keyof typeof CHART, [a: number, b: number]>;
 const MEASURED: { film: string; paper?: string; limit: number; colors: Colors }[] = [
   {
     film: "fujifilm_velvia_100",
-    limit: 6.5,
+    limit: 6,
     colors: {
       yellow: [2.7, 78.5],
       red: [63.5, 44],
@@ -63,7 +63,7 @@ const MEASURED: { film: string; paper?: string; limit: number; colors: Colors }[
   },
   {
     film: "fujifilm_astia_100f",
-    limit: 6.5,
+    limit: 5.3,
     colors: {
       yellow: [2.7, 62],
       red: [51.7, 36.3],
@@ -88,16 +88,51 @@ const MEASURED: { film: string; paper?: string; limit: number; colors: Colors }[
   },
 ];
 
-it.each(MEASURED)("shows a colour chart as measured on $film", ({ film, paper, limit, colors }) => {
-  const names = Object.keys(CHART) as (keyof typeof CHART)[];
-  const ours = simulate(
-    names.map((name) => CHART[name] as Vec3),
-    { film, paper: paper ?? "auto", levels: 0 },
-  );
-  const errors = names.map((name, i) => {
-    const [, a, b] = lab(ours[i]!, TO_D50);
+const NAMES = Object.keys(CHART) as (keyof typeof CHART)[];
 
-    return Math.hypot(a - colors[name][0], b - colors[name][1]);
+/** a* and b* of the chart as we show it. */
+function shown(film: string, paper = "auto"): [a: number, b: number][] {
+  const change = { film, paper, levels: 0 };
+
+  return simulate(Object.values(CHART) as Vec3[], change).map((color) => {
+    const [, a, b] = lab(color, TO_D50);
+
+    return [a, b];
   });
-  expect(errors.reduce((sum, error) => sum + error, 0) / errors.length).toBeLessThan(limit);
+}
+
+const mean = (values: number[]) => values.reduce((sum, value) => sum + value, 0) / values.length;
+const strength = (colors: [a: number, b: number][]) =>
+  mean(colors.map(([a, b]) => Math.hypot(a, b)));
+
+it.each(MEASURED)("shows a colour chart as measured on $film", ({ film, paper, limit, colors }) => {
+  const errors = shown(film, paper).map(([a, b], i) => {
+    const real = colors[NAMES[i]!];
+
+    return Math.hypot(a - real[0], b - real[1]);
+  });
+  expect(mean(errors)).toBeLessThan(limit);
+  expect(Math.max(...errors)).toBeLessThan(13);
+});
+
+it("keeps the slides as strong as measured, from Velvia 100 down to Astia 100F", () => {
+  const slides = MEASURED.filter(({ paper }) => !paper);
+  const ours = slides.map(({ film }) => strength(shown(film)));
+
+  for (const [i, { colors }] of slides.entries()) {
+    const real = strength(NAMES.map((name) => colors[name]));
+    expect(Math.abs(ours[i]! / real - 1)).toBeLessThan(0.09);
+  }
+
+  expect(ours).toEqual(ours.toSorted((a, b) => b - a));
+  // Fujifilm measured 10 %.
+  expect(ours[2]! / ours[3]!).toBeGreaterThan(1.05);
+});
+
+it("gives the two slides without measurements what fits the four measured ones", () => {
+  const [provia, sensia] = ["fujifilm_provia_400x", "fujifilm_sensia_100"].map(
+    (id) => films.get(id)!.info.couplers,
+  );
+  expect(provia).toEqual(sensia);
+  expect(provia).toEqual([0.164, 0.059, 0.203, 0, 0.139, 0.015, 0.157, 0.105, 0.094]);
 });
