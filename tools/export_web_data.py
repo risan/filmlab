@@ -151,6 +151,14 @@ WIDE_GAMUT_TO_SCREEN = [
 RGB_TO_XYZ = np.array([
     [0.4124564, 0.3575761, 0.1804375], [0.2126729, 0.7151522, 0.0721750], [0.0193339, 0.1191920, 0.9503041],
 ])
+REC2020_TO_XYZ = np.array([
+    [0.6369580, 0.1446169, 0.1688810], [0.2627002, 0.6779981, 0.0593017], [0.0, 0.0280727, 1.0609851],
+])
+# The film simulations are trademarks of Fujifilm, so the looks have plain names.
+XT4_NAMES = {
+    "provia": "Standard", "velvia": "Vivid", "astia": "Soft", "classic-chrome": "Muted", "pro-neg-hi": "Strong Portrait",
+    "pro-neg-std": "Portrait", "eterna": "Cinema", "classic-neg": "Snapshot", "eterna-bleach-bypass": "Bleach Bypass",
+}
 CAMERA_LIGHT = MIDGRAY * 10 ** np.linspace(-3, 4, 256)
 INFRARED_FILM = "kodak_aerochrome_1443"
 # Leaves reflect several times more infrared than red light; estimate.
@@ -385,11 +393,12 @@ def export_film(stock):
     }
 
 
-def export_camera(stock, name, use, matrix, signal, screen):
+def export_camera(stock, name, use, matrix, signal, screen, table=None):
     """A digital camera in the shape of a film: the signal on a video screen takes the place of density.
 
     `matrix` goes from XYZ to the colours of the camera, and `signal` is its curve over CAMERA_LIGHT, where a gray card is
-    MIDGRAY. `screen` goes from the light of that signal to Rec. 709.
+    MIDGRAY. `screen` goes from the light of that signal to Rec. 709. `table` then turns this into the colours that the
+    camera shows, for a camera that needs more than a matrix.
     """
     grid = np.linspace(0, 1, TC_SIZE)
     xy = _quad2tri(np.stack(np.meshgrid(grid, grid, indexing="ij"), axis=-1))
@@ -402,11 +411,13 @@ def export_camera(stock, name, use, matrix, signal, screen):
         floats(np.repeat(signal[:, None], 3, axis=1)),
         floats(np.zeros((GRAIN_SAMPLES, 3))),
         floats(np.zeros((81, 7))),
+        b"" if table is None else table.astype("<u2").tobytes(),
     ]))
 
     return {
         "id": stock, "name": name, "type": "digital", "mono": False, "use": use, "antihalation": "strong",
         "couplers": [0.0] * 9, "filters": {}, "screen": np.ravel(screen).tolist(),
+        **({} if table is None else {"table": True}),
     }
 
 
@@ -428,6 +439,33 @@ def hasselblad_x2d():
     matrix = np.array(look["rgb_to_camera"]) @ np.linalg.inv(RGB_TO_XYZ)
 
     return export_camera("hasselblad_x2d", "Hasselblad X2D II", "still", matrix, signal, look["camera_to_rgb"])
+
+
+def fujifilm_xt4():
+    """Tables that JackalCOB measured for LightCraft, see public/film-data-license.txt.
+
+    They start from the colour that the camera's sensor saw, in CIELAB. Here that is the colour of the scene, so a wide
+    colour space takes the place of the camera's. The app knows the grid of the tables.
+    """
+    source = json.loads((OWN / "fujifilm_xt4.json").read_text())
+    rec2020 = np.linalg.inv(REC2020_TO_XYZ)
+    screen = np.linalg.inv(RGB_TO_XYZ) @ REC2020_TO_XYZ
+    films = []
+
+    for look in source["looks"]:
+        name = XT4_NAMES[look["id"]]
+        table = np.frombuffer(bytes.fromhex(look["nodes"]), ">u2")
+        # The tables count from the most light that the sensor can hold. Find the light that they show as middle gray.
+        grays = table.reshape(17, 29, 29, 3)[:, 14, 14, 1] * source["node_step"] + source["node_offset"]
+        lightness = np.interp(MIDGRAY ** (256 / 563), grays, np.linspace(0, 100, 17))
+        middle = ((lightness + 16) / 116) ** 3
+        signal = np.minimum(CAMERA_LIGHT / MIDGRAY * middle, 1) ** (1 / 2.4)
+        films.append(export_camera(
+            f"fujifilm_xt4_{name.lower().replace(' ', '_')}", f"Fujifilm X-T4 {name}", "still", rec2020, signal, screen,
+            table,
+        ))
+
+    return films
 
 
 def export_core():
@@ -570,7 +608,7 @@ def main():
         return
 
     NEXT.mkdir(parents=True, exist_ok=True)
-    papers, films = export_core(), [*(export_film(stock) for stock in FILMS), arri_alexa(), hasselblad_x2d()]
+    papers, films = export_core(), [*(export_film(stock) for stock in FILMS), arri_alexa(), hasselblad_x2d(), *fujifilm_xt4()]
     data = b"".join(path.read_bytes() for path in sorted(NEXT.glob("*.bin")))
     version = hashlib.sha256(data).hexdigest()[:12]
 

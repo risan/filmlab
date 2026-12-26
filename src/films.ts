@@ -113,6 +113,19 @@ const ABOUT: Record<string, string> = {
   arri_alexa:
     "The digital camera of many films and series. Soft highlights, calm colour, no grain.",
   hasselblad_x2d: "The large digital camera from Sweden. Clean, natural colour, no grain.",
+  fujifilm_xt4_standard: "Like Provia on the Fujifilm X-T4 camera. Balanced, for everything.",
+  fujifilm_xt4_vivid: "Like Velvia on the Fujifilm X-T4 camera. Strong colour, deep shadows.",
+  fujifilm_xt4_soft: "Like Astia on the Fujifilm X-T4 camera. Fresh colour, gentle on skin.",
+  fujifilm_xt4_muted:
+    "Like Classic Chrome on the Fujifilm X-T4 camera. Calm colour, clear contrast.",
+  fujifilm_xt4_strong_portrait:
+    "Like PRO Neg. Hi on the Fujifilm X-T4 camera. Quiet colour, with some contrast.",
+  fujifilm_xt4_portrait: "Like PRO Neg. Std on the Fujifilm X-T4 camera. The quietest for people.",
+  fujifilm_xt4_cinema: "Like Eterna on the Fujifilm X-T4 camera. Pale colour, light shadows.",
+  fujifilm_xt4_snapshot:
+    "Like Classic Neg. on the Fujifilm X-T4 camera. Cool shadows, warm lights, strong contrast.",
+  fujifilm_xt4_bleach_bypass:
+    "Like Eterna Bleach Bypass on the Fujifilm X-T4 camera. Little colour, hard contrast.",
 };
 
 const POPULAR = [

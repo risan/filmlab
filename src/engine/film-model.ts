@@ -5,6 +5,7 @@
  * Only the parts that work on single colours live here. They are baked into small tables; the GPU applies
  * the tables to every pixel and adds what happens between pixels (blur, halation, grain).
  */
+import { tableColor } from "./camera-table";
 import {
   adaptation,
   apply,
@@ -611,6 +612,8 @@ function displayWriter(
   settings: Settings,
   /** Colour of the darkest tone, for a brightness of 1. */
   black = paperWhite,
+  /** Of colours that already fit a screen. The strongest ones then stay as they are. */
+  fits = false,
 ): ColorWriter {
   const { toLms, toLab, fromLab, toRgb } = oklabMatrices();
   const toDisplayLms = multiply(toLms, adaptation(paperWhite, xyToXyz(D65_XY), "cat02"));
@@ -631,7 +634,7 @@ function displayWriter(
     const chroma = (Math.hypot(lab[1], lab[2]) * saturation * lightness) / Math.max(before, 1e-6);
     const hue = Math.atan2(lab[2], lab[1]);
     const most = Math.max(limit(lightness, hue), 1e-9);
-    const fitted = knee(chroma / most, 0, 6) * most;
+    const fitted = fits ? Math.min(chroma, most) : knee(chroma / most, 0, 6) * most;
     const cone = apply(fromLab, [lightness, fitted * Math.cos(hue), fitted * Math.sin(hue)]);
     const rgb = apply(toRgb, [cone[0] ** 3, cone[1] ** 3, cone[2] ** 3]);
     target[index] = encodeSrgb(rgb[0]);
@@ -692,18 +695,33 @@ function slideLut(
 /** Of a video screen, ITU-R BT.1886. */
 const VIDEO_GAMMA = 2.4;
 
-/** The film data holds the signal of each colour after the camera's tone curve. What is left is its colour matrix. */
-function cameraLut(screen: Mat3, curves: FilmCurves, settings: Settings, size: number): LutResult {
-  const show = (signal: Vec3): Vec3 => {
-    const light = signal.map((value) => value ** VIDEO_GAMMA) as Vec3;
+/**
+ * What a digital camera shows for the signal of each colour, in linear Rec. 709. The film data holds the signal after the
+ * camera's tone curve.
+ */
+export function cameraPicture({ info, table }: FilmData): (signal: Vec3) => Vec3 {
+  return (signal) => {
+    const light = apply(info.screen!, signal.map((value) => value ** VIDEO_GAMMA) as Vec3);
+
+    if (table) {
+      return tableColor(table, light);
+    }
 
     // No signal goes below zero, or deep blue would have a negative brightness and turn black. Screens of computers get
     // the video signal as it is, so it is read as sRGB here.
-    return apply(screen, light).map((value) =>
-      decodeSrgb(Math.max(value, 0) ** (1 / VIDEO_GAMMA)),
-    ) as Vec3;
+    return light.map((value) => decodeSrgb(Math.max(value, 0) ** (1 / VIDEO_GAMMA))) as Vec3;
   };
-  const write = displayWriter(xyToXyz(D65_XY), { black: 0, white: 1 }, settings);
+}
+
+function cameraLut(
+  film: FilmData,
+  curves: FilmCurves,
+  settings: Settings,
+  size: number,
+): LutResult {
+  const show = cameraPicture(film);
+  const white = xyToXyz(D65_XY);
+  const write = displayWriter(white, { black: 0, white: 1 }, settings, white, !!film.table);
   const lut = new Float32Array(size ** 3 * 4);
   const target = new Float64Array(3);
   const step = DENSITY_HEADROOM / (size - 1);
@@ -1001,7 +1019,7 @@ function makeLut(
   const paper = paperFor(film.info, settings);
 
   if (film.info.type === "digital") {
-    return cameraLut(film.info.screen!, curves, settings, size);
+    return cameraLut(film, curves, settings, size);
   }
 
   if (!paper) {

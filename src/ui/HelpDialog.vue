@@ -59,9 +59,11 @@ defineExpose({ open: () => dialog.value!.showModal() });
     </section>
     <h3>What Film Lab does</h3>
     <p>
-      Film Lab does not use filters or preset colour tables. It calculates what film does with
-      light: how each layer reacts to colour, how the dyes form, and how a lab scans the negative or
-      prints it on paper. The numbers come from the data sheets that the film makers publish.
+      For film, Film Lab does not use filters or preset colour tables. It calculates what film does
+      with light: how each layer reacts to colour, how the dyes form, and how a lab scans the
+      negative or prints it on paper. The numbers come from the data sheets that the film makers
+      publish. The looks of digital cameras come from published formulas or from measurements. For
+      the Fujifilm X-T4, these are measured colour tables.
     </p>
     <h3>Your photos stay with you</h3>
     <p>
@@ -90,8 +92,10 @@ defineExpose({ open: () => dialog.value!.showModal() });
       for CineStill: 800T is built from Kodak Vision3 500T, the film it is made from. CineStill
       400D, Lomography 100, both LomoChrome films, Superia 200 and Phoenix 200 are less exact than
       the others. For Instax Mini, the strength of the colours is an estimate. The Hasselblad look
-      is fitted to colours that a photographer measured. Aerochrome is a guess: it saw infrared
-      light, which phones do not record, so here everything green turns red.{{ " " }}
+      is fitted to colours that a photographer measured, and the Fujifilm X-T4 looks are measured on
+      that camera. They expect what its sensor saw, so with a phone photo they are close, not
+      identical. Aerochrome is a guess: it saw infrared light, which phones do not record, so here
+      everything green turns red.{{ " " }}
       <a href="/films/" target="_blank" rel="noopener">See all films with pictures and data</a>.
     </p>
     <h3>Who made it</h3>
@@ -137,10 +141,20 @@ defineExpose({ open: () => dialog.value!.showModal() });
         (data CC BY 4.0)
       </li>
       <li>
+        <b>Fujifilm X-T4 colours:</b>{{ " " }}
+        <a
+          href="https://github.com/storytold/lightcraft/pull/2445"
+          target="_blank"
+          rel="noopener noreferrer"
+          >measured by JackalCOB for LightCraft</a
+        >
+        (data MIT)
+      </li>
+      <li>
         <b>Changed here:</b> rewritten for the browser, a lab scan, more films, new grain and dye
         coupler values
       </li>
-      <li><b>Film Lab itself:</b> code GPL-3.0, film data CC BY-SA 4.0</li>
+      <li><b>Film Lab itself:</b> code GPL-3.0, film data CC BY-SA 4.0 where no other is named</li>
       <li><b>File formats:</b> RAW by LibRaw, HEIC by libheif</li>
       <li><b>Sample photos:</b> public domain (CC0)</li>
       <li><a href="/licenses.txt" target="_blank">All licences</a></li>

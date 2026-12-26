@@ -1,8 +1,10 @@
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 import { apply, encodeSrgb } from "../../src/engine/color";
+import { DEFAULTS } from "../../src/engine/settings";
 import type { Mat3, Vec3 } from "../../src/engine/types";
-import { simulate } from "./simulate";
+import { type FilmChart, filmCharts } from "../../src/film-charts";
+import { films, simulate } from "./simulate";
 
 /** All from ARRI's papers. See tools/export_web_data.py and tools/digitize_arri.py. */
 const tones = JSON.parse(readFileSync("tools/data/arri_tone_curve.json", "utf8")) as {
@@ -214,5 +216,124 @@ it("shows colours close to those measured on Hasselblad's own pictures", () => {
   // Other neutral looks are much further away.
   for (const other of ["arri_alexa", "fujifilm_provia_100f"]) {
     expect(typical(other), other).toBeGreaterThan(15);
+  }
+});
+
+/** What the tables of the X-T4 give for these colours, calculated by a separate program from tools/data/fujifilm_xt4.json. */
+const XT4_COLORS: Vec3[] = [
+  [0.02, 0.02, 0.02],
+  [0.184, 0.184, 0.184],
+  [0.6, 0.6, 0.6],
+  [0.4, 0.21, 0.14],
+  [0.11, 0.19, 0.34],
+  [0.1, 0.15, 0.05],
+  [0.6, 0.45, 0.2],
+  [0.35, 0.1, 0.2],
+];
+
+it.each([
+  [
+    "standard",
+    [
+      [18, 19, 18],
+      [119, 119, 119],
+      [204, 204, 204],
+      [178, 125, 97],
+      [91, 130, 171],
+      [73, 95, 38],
+      [205, 178, 119],
+      [169, 92, 129],
+    ],
+  ],
+  [
+    "vivid",
+    [
+      [4, 4, 4],
+      [119, 119, 119],
+      [199, 199, 200],
+      [179, 125, 85],
+      [90, 128, 180],
+      [67, 103, 0],
+      [202, 174, 101],
+      [174, 83, 137],
+    ],
+  ],
+  [
+    "muted",
+    [
+      [10, 11, 10],
+      [119, 119, 119],
+      [207, 208, 208],
+      [177, 129, 107],
+      [89, 132, 161],
+      [75, 89, 47],
+      [206, 182, 139],
+      [163, 98, 125],
+    ],
+  ],
+  [
+    "cinema",
+    [
+      [29, 30, 30],
+      [119, 119, 119],
+      [200, 200, 200],
+      [165, 126, 104],
+      [101, 132, 159],
+      [80, 93, 57],
+      [195, 176, 132],
+      [153, 96, 124],
+    ],
+  ],
+  [
+    "snapshot",
+    [
+      [16, 18, 16],
+      [119, 119, 117],
+      [231, 220, 217],
+      [190, 130, 97],
+      [103, 138, 171],
+      [55, 80, 54],
+      [222, 191, 147],
+      [177, 98, 104],
+    ],
+  ],
+])("shows the colours of the X-T4's table: %s", (look, expected) => {
+  const result = simulate(XT4_COLORS, { film: `fujifilm_xt4_${look}` }, 33);
+
+  for (const [i, color] of XT4_COLORS.entries()) {
+    for (const k of [0, 1, 2]) {
+      const difference = result[i]![k]! * 255 - expected[i]![k]!;
+      expect(Math.abs(difference), `${color} ${k}`).toBeLessThan(4);
+    }
+  }
+});
+
+it("gives each look of the X-T4 the table of its film simulation, with middle gray at zero", () => {
+  const { looks } = JSON.parse(readFileSync("tools/data/fujifilm_xt4.json", "utf8")) as {
+    looks: { id: string; nodes: string }[];
+  };
+  const names = {
+    provia: "standard",
+    velvia: "vivid",
+    astia: "soft",
+    "classic-chrome": "muted",
+    "pro-neg-hi": "strong_portrait",
+    "pro-neg-std": "portrait",
+    eterna: "cinema",
+    "classic-neg": "snapshot",
+    "eterna-bleach-bypass": "bleach_bypass",
+  };
+  expect(looks.map(({ id }) => id).toSorted()).toEqual(Object.keys(names).toSorted());
+
+  for (const { id, nodes } of looks) {
+    const film = films.get(`fujifilm_xt4_${names[id as keyof typeof names]}`)!;
+    const table = Buffer.from(nodes, "hex").swap16();
+    expect(Buffer.from(film.table!.buffer).equals(table), id).toBe(true);
+
+    const [{ x, series }] = filmCharts(film, { ...DEFAULTS, film: film.info.id }) as [FilmChart];
+    const next = x.findIndex((exposure) => exposure > 0);
+    const [before, after] = [series[0]!.values[next - 1]!, series[0]!.values[next]!];
+    const gray = before + ((after - before) * -x[next - 1]!) / (x[next]! - x[next - 1]!);
+    expect(gray, id).toBeCloseTo(encodeSrgb(0.184), 1.7);
   }
 });
