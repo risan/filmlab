@@ -116,8 +116,8 @@ COLOR_NEGATIVE_GRAIN = {"particle_scale_sublayers": [1.0, 0.15, 0.05], "density_
 NEGATIVE_COUPLERS = 0.6
 # Without fitted couplers Velvia 50 would be paler than Provia. In scans of the same scene it is 5 to 15 % stronger.
 VELVIA_50_COUPLERS = np.array([[0, 0, 0.07], [0.29, 0, 0.31], [0.11, 0.45, 0]])
-# Fitted to a*, b* of the six strong ColorChecker colours that Fujifilm measured on these slides: FUJIFILM RESEARCH &
-# DEVELOPMENT 49 (2004), figure 2, and to how strong they are on average, which sets the four films apart.
+# Fitted to a*, b* of the six strong colours of a chart that Fujifilm measured on these slides (not named, taken to be
+# the ColorChecker): FUJIFILM RESEARCH & DEVELOPMENT 49 (2004), figure 2, and to how strong they are on average, which sets the four films apart.
 # spektrafilm's values made Astia as strong as Velvia, and skies purple.
 FUJIFILM_SLIDE_COUPLERS = {
     "fujifilm_velvia_100": [[0.16, 0.05, 0.21], [0, 0.14, 0.01], [0.18, 0.13, 0.1]],

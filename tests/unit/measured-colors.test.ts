@@ -20,7 +20,7 @@ const CHART = {
 type Colors = Record<keyof typeof CHART, [a: number, b: number]>;
 
 /**
- * a* and b* of that chart on real film, read from Fujifilm's own graphs in FUJIFILM RESEARCH & DEVELOPMENT:
+ * a* and b* of that chart on real film (No. 49 does not name its chart, but the colours fit), read from Fujifilm's own graphs in FUJIFILM RESEARCH & DEVELOPMENT:
  * slides from No. 49 (2004), figure 2, and Super 400, which X-TRA 400 followed, from No. 44 (1999), figure 6.
  * https://www.fujifilm.com/jp/ja/about/rd/report/049
  */
