@@ -49,7 +49,7 @@ it("sends an error of the live site to the address that the page allows", async 
     readFileSync("public/_headers", "utf8"),
   );
   expect(policy![1]!.split("; ")).toContain(
-    `connect-src 'self' ${endpoint} https://stats.risanb.com/api/v1/`,
+    `connect-src 'self' ${endpoint} https://patrol.risanb.com/api/v1/`,
   );
 });
 

@@ -59,7 +59,7 @@ the page shows that link. The build also writes `licenses.txt` with the licences
 
 ## Visits
 
-[Pagepulse](https://github.com/risan/pagepulse), the site owner's own analytics at `stats.risanb.com`, counts the
+[PagePatrol](https://github.com/risan/pagepatrol), the site owner's own analytics at `patrol.risanb.com`, counts the
 visits of `filmlab.risanb.com` without cookies. It gets the page address, the page before it, campaign tags such as
 `utm_source`, the time on the page, how far they scrolled, and clicks on links to other sites. It also counts when
 somebody adds photos, saves photos, or shares a look. It never gets a photo, its name or its settings. A copy of the site
@@ -68,8 +68,8 @@ on another address sends nothing. `src/visits.ts` starts it, `public/visits.js` 
 
 ## Error reports
 
-Errors on `filmlab.risanb.com` go to [Ooops!](https://github.com/risan/ooops), the site owner's own error tracker at
-`errors.risanb.com`. A copy of the site on another address sends nothing. `src/errors.ts` starts it.
+Errors on `filmlab.risanb.com` go to [PagePatrol](https://github.com/risan/pagepatrol), the site owner's own error tracker at
+`patrol.risanb.com`. A copy of the site on another address sends nothing. `src/errors.ts` starts it.
 
 Only a build in Workers Builds sends reports, because only that one has a release. After `npm run deploy` from a computer,
 the live site sends none until the next build there.
@@ -86,8 +86,8 @@ The build makes source maps, so that a report shows the original file and line. 
 uploads them with the build secret `OOOPS_UPLOAD_TOKEN`, which only production builds may have. Every build then deletes
 the maps from `dist/`.
 
-Do not edit `src/vendor/ooops`: a test compares it with its `manifest.json`. To update it, run
-`npm run export:app -- <this folder>/src/vendor/ooops` in a clean checkout of Ooops!.
+Do not edit `src/vendor/ooops`: a test compares it with its `manifest.json`. It is the error client of Ooops!, which PagePatrol
+continues, with the address of PagePatrol in `upload-maps.mjs`.
 
 ## Use the engine in another app
 

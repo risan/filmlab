@@ -66,7 +66,7 @@ export default defineConfig({
     onlyListedPackages(),
     licenses("https://github.com/risan/filmlab", [
       "Vue",
-      "Ooops! error reports",
+      "PagePatrol error reports",
       "Archivo font",
       "Cally calendar, with Atomico inside",
     ]),
