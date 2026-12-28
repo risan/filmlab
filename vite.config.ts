@@ -15,7 +15,7 @@ type Part = [name: string, folder: string, files: string[], inside?: string[]];
 const PARTS: Part[] = [
   ["Film Lab", ".", ["LICENSE", "public/film-data-license.txt"]],
   ["Vue", "node_modules/vue", ["LICENSE"]],
-  ["Ooops! error reports", "src/vendor/ooops", ["LICENSE"]],
+  ["PagePatrol error reports", "src/vendor/ooops", ["LICENSE"]],
   ["Archivo font", "node_modules/@fontsource-variable/archivo", ["LICENSE"]],
   [
     "LibRaw and its WebAssembly bindings",

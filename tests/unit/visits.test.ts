@@ -26,11 +26,11 @@ it("counts no visits outside the live site", () => {
 
 it("counts the visits of the live site", () => {
   expect(added(ORIGIN)).toEqual([
-    { src: "https://stats.risanb.com/script.js", dataset: { site: "filmlab.risanb.com" } },
+    { src: "https://patrol.risanb.com/script.js", dataset: { site: "filmlab.risanb.com" } },
   ]);
 });
 
-it("tells Pagepulse which site sends the time on the page", () => {
-  // With no-referrer, Firefox and Safari leave the site out of a beacon, and Pagepulse refuses it.
+it("tells PagePatrol which site sends the time on the page", () => {
+  // With no-referrer, Firefox and Safari leave the site out of a beacon, and PagePatrol refuses it.
   expect(readFileSync("public/_headers", "utf8")).toMatch(/^ {2}Referrer-Policy: strict-origin$/m);
 });

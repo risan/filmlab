@@ -387,7 +387,7 @@ function parseMap(text, sourceBudget) {
 }
 
 // instance.mjs
-var hostname = "errors.risanb.com";
+var hostname = "patrol.risanb.com";
 
 // scripts/upload-maps.mjs
 var origin = `https://${hostname}`;

@@ -109,7 +109,7 @@ test("counts visits and broken links on the live address, and sends nothing else
   baseURL,
 }) => {
   const live = "https://filmlab.risanb.com";
-  const stats = "https://stats.risanb.com";
+  const stats = "https://patrol.risanb.com";
   const sent: string[] = [];
   // The live address, served by this computer. No request may reach the real servers.
   await page.route("https://*.risanb.com/**", (route) => route.abort());
@@ -131,7 +131,7 @@ test("counts visits and broken links on the live address, and sends nothing else
     return route.fulfill({
       contentType: isScript ? "text/javascript" : "application/json",
       headers: { "access-control-allow-origin": "*" },
-      // Stands in for the script of Pagepulse.
+      // Stands in for the script of PagePatrol.
       body: isScript
         ? `fetch("${stats}/api/v1/views", { method: "POST", body: JSON.stringify(document.currentScript.dataset) });`
         : "{}",
@@ -144,7 +144,7 @@ test("counts visits and broken links on the live address, and sends nothing else
   await page.addInitScript(() => {
     const { fetch: send, navigator } = window;
     const stops = (url: unknown) => {
-      const isReport = String(url).startsWith("https://errors.risanb.com");
+      const isReport = String(url).startsWith("https://patrol.risanb.com/api/ingest");
 
       if (isReport) {
         (window as never as { onReport: (url: string) => void }).onReport(String(url));
@@ -973,11 +973,11 @@ test("broken files are named with the reason and do not stop the others", async 
   );
 });
 
-/** Stands in for the script of Pagepulse, and gives the names that were counted. */
+/** Stands in for the script of PagePatrol, and gives the names that were counted. */
 async function countedNames(page: Page): Promise<() => Promise<string[]>> {
   await page.addInitScript(() => {
     const names: string[] = [];
-    window.cfAnalytics = { click: (name) => void names.push(name) };
+    window.pagePatrol = { click: (name) => void names.push(name) };
     (window as never as { countedNames: string[] }).countedNames = names;
   });
 
@@ -1957,7 +1957,7 @@ test("the licences of all parts come with the site", async ({ request }) => {
     "CC BY-SA 4.0",
     "SIL OPEN FONT LICENSE",
     "Yuxi (Evan) You",
-    "Ooops!",
+    "PagePatrol",
     // LibRaw and what it contains.
     "LibRaw LLC",
     "This code is licensed under a (3-clause) BSD license as follows",
