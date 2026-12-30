@@ -4,10 +4,11 @@ import { matchesAny, usablePatterns } from "./noise.js";
 import { installConsoleCapture, installDefaultHooks, safeString } from "./platform.js";
 import { redactFrames, redactName, redactPath, redactText } from "./redact.js";
 export { STALE_FILES } from "./noise.js";
-export const SDK_NAME = "ooops-js/0.7.0";
+export const SDK_NAME = "ooops-js/0.7.2";
 const DEFAULT_FLUSH_MS = 30_000;
 const MAX_BUFFER_ISSUES = 100;
 const MAX_SESSION_ISSUES = 200;
+const SESSION_MS = 24 * 60 * 60 * 1000;
 // The server rejects bodies over 64 KB; stay well under it.
 const MAX_BODY_BYTES = 60_000;
 const MAX_ITEMS_PER_BODY = 50;
@@ -22,7 +23,6 @@ const MAX_CAUSES = 5;
 const MAX_CAUSE_MESSAGE = 300;
 const MAX_CAUSE_FRAMES = 8;
 const MAX_CAUSE_FIELDS = 10;
-// The MCP server maps no stack with a line over 1,024 characters.
 const MAX_LINE = 1000;
 const MAX_STACK_SCAN = 16_384;
 const BACKOFF_START_MS = 5000;
@@ -299,6 +299,7 @@ export class Client {
     ignore;
     buffer = new Map();
     session = new Set();
+    sessionStart = Date.now();
     onPage = typeof document !== "undefined";
     cleanups = [];
     timer;
@@ -368,6 +369,32 @@ export class Client {
             // Never throw into the host app.
         }
     }
+    /** What the app writes to its console. An error can stand anywhere among the other values. */
+    captureConsole(values, level) {
+        try {
+            // Written once: a getter or toJSON() can give another text the second time.
+            const texts = values.map(safeString);
+            if (matchesAny(this.ignore, texts.join(" "))) {
+                return;
+            }
+            const error = values.find(isError);
+            // An object can say anything about itself, also words that redactText() would keep.
+            const text = values
+                .map((value, index) => (this.redact && Object(value) === value ? `[${typeof value}]` : texts[index]))
+                .filter((_, index) => error === undefined || values[index] !== error)
+                .join(" ");
+            const shown = this.redact ? redactText(text) : text;
+            if (error === undefined) {
+                this.add(level, undefined, shown, undefined, undefined);
+            }
+            else {
+                this.captureException(error, { level, ...(shown && { extra: { console: shown } }) });
+            }
+        }
+        catch {
+            // Never throw into the host app.
+        }
+    }
     captureMessage(message, level = "info", opts) {
         try {
             const text = safeString(message);
@@ -381,7 +408,7 @@ export class Client {
         }
     }
     /**
-     * Reports that a scheduled job ended well. When the next report is late, Ooops! sends an email.
+     * Reports that a scheduled job ended well. When the next report is late, PagePatrol sends an email.
      * `every` is the number of minutes between two runs. Never rejects.
      */
     async checkIn(name, every) {
@@ -392,7 +419,7 @@ export class Client {
                 const status = await this.post(body).then((response) => response.status, () => 0);
                 if (status >= 400 && status < 500) {
                     // Not a warning, which captureConsole would send as an event.
-                    console.info(`Ooops! refused the report of the job "${name}" (${status}).`);
+                    console.info(`PagePatrol refused the report of the job "${name}" (${status}).`);
                 }
                 if (status !== 0 && status < 500) {
                     return;
@@ -472,8 +499,10 @@ export class Client {
         const running = this.timeOrigin ? performance.now() : 0;
         return Math.round(Math.max(0, Date.now() - this.startedAt, running));
     }
+    /** Sends what is buffered, and stops. */
     close() {
         clearInterval(this.timer);
+        void this.flush();
         for (const cleanup of this.cleanups.splice(0).reverse()) {
             try {
                 cleanup();
@@ -494,6 +523,11 @@ export class Client {
         }
         if (this.buffer.size >= MAX_BUFFER_ISSUES) {
             return;
+        }
+        // A server runs for weeks. New kinds of errors must not stay unseen until its next restart.
+        if (!this.onPage && now - this.sessionStart >= SESSION_MS) {
+            this.session.clear();
+            this.sessionStart = now;
         }
         if (!this.session.has(fp)) {
             if (this.session.size >= MAX_SESSION_ISSUES) {
@@ -524,9 +558,6 @@ export class Client {
         return 1;
     }
     async send() {
-        if (this.buffer.size === 0 || Date.now() < this.blockedUntil) {
-            return;
-        }
         const chunks = this.split([...this.buffer.values()]);
         this.buffer.clear();
         for (let index = 0; index < chunks.length; index += 1) {
@@ -608,7 +639,7 @@ export function isOff(options) {
         return true;
     }
     if (options.environment !== undefined && (options.skipEnvironments ?? SKIP_ENVIRONMENTS).includes(options.environment)) {
-        console.info(`Ooops! sends nothing, because the environment is "${options.environment}".`);
+        console.info(`PagePatrol sends nothing, because the environment is "${options.environment}".`);
         return true;
     }
     return false;

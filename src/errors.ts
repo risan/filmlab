@@ -1,4 +1,4 @@
-import { init, type Client } from "./vendor/ooops/index.js";
+import { init, type Client } from "./vendor/pagepatrol/index.js";
 
 export const ORIGIN = "https://filmlab.risanb.com";
 const ENDPOINT = "https://patrol.risanb.com/api/ingest";

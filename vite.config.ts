@@ -4,7 +4,7 @@ import { loadEnv, type Plugin } from "vite";
 import { defineConfig } from "vitest/config";
 import { filmPages } from "./build/film-pages.ts";
 import { offline } from "./build/offline.ts";
-import { buildRelease, publishMaps } from "./src/vendor/ooops/upload-maps.mjs";
+import { buildRelease, publishMaps } from "./src/vendor/pagepatrol/upload-maps.mjs";
 
 type Part = [name: string, folder: string, files: string[], inside?: string[]];
 
@@ -15,7 +15,7 @@ type Part = [name: string, folder: string, files: string[], inside?: string[]];
 const PARTS: Part[] = [
   ["Film Lab", ".", ["LICENSE", "public/film-data-license.txt"]],
   ["Vue", "node_modules/vue", ["LICENSE"]],
-  ["PagePatrol error reports", "src/vendor/ooops", ["LICENSE"]],
+  ["PagePatrol error reports", "src/vendor/pagepatrol", ["LICENSE"]],
   ["Archivo font", "node_modules/@fontsource-variable/archivo", ["LICENSE"]],
   [
     "LibRaw and its WebAssembly bindings",
@@ -106,7 +106,11 @@ function sourceMaps(): Plugin {
     configResolved(config) {
       directory = config.build.outDir;
     },
-    closeBundle: () => publishMaps(directory),
+    // The upload token was made in Ooops!, which PagePatrol replaced, and the build secret keeps that name.
+    closeBundle: () =>
+      publishMaps(directory, {
+        env: { ...process.env, PAGEPATROL_UPLOAD_TOKEN: process.env.OOOPS_UPLOAD_TOKEN },
+      }),
   };
 }
 

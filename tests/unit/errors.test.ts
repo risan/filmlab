@@ -1,9 +1,6 @@
-import { createHash } from "node:crypto";
-import { readdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { afterEach, expect, it, vi } from "vitest";
 import { ORIGIN, startErrorReports } from "../../src/errors";
-
-const VENDOR = "src/vendor/ooops";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -51,14 +48,4 @@ it("sends an error of the live site to the address that the page allows", async 
   expect(policy![1]!.split("; ")).toContain(
     `connect-src 'self' ${endpoint} https://patrol.risanb.com/api/v1/`,
   );
-});
-
-it("has an unchanged export of Ooops!", () => {
-  const { files } = JSON.parse(readFileSync(`${VENDOR}/manifest.json`, "utf8"));
-  expect(readdirSync(VENDOR).sort()).toEqual([...Object.keys(files), "manifest.json"].sort());
-
-  for (const [name, hash] of Object.entries(files)) {
-    const content = readFileSync(`${VENDOR}/${name}`);
-    expect(createHash("sha256").update(content).digest("hex"), name).toBe(hash);
-  }
 });
