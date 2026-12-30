@@ -1,5 +1,5 @@
 export { STALE_FILES } from "./noise.js";
-export declare const SDK_NAME = "ooops-js/0.7.0";
+export declare const SDK_NAME = "ooops-js/0.7.2";
 export type Level = "error" | "warning" | "info";
 export type Options = {
     endpoint: string;
@@ -43,6 +43,7 @@ export declare class Client {
     private readonly ignore;
     private readonly buffer;
     private readonly session;
+    private sessionStart;
     private readonly onPage;
     private readonly cleanups;
     private readonly timer;
@@ -53,9 +54,11 @@ export declare class Client {
     addBreadcrumb(message: string, category?: string): void;
     private addStep;
     captureException(error: unknown, opts?: CaptureOptions): void;
+    /** What the app writes to its console. An error can stand anywhere among the other values. */
+    captureConsole(values: unknown[], level: Level): void;
     captureMessage(message: string, level?: Level, opts?: CaptureOptions): void;
     /**
-     * Reports that a scheduled job ended well. When the next report is late, Ooops! sends an email.
+     * Reports that a scheduled job ended well. When the next report is late, PagePatrol sends an email.
      * `every` is the number of minutes between two runs. Never rejects.
      */
     checkIn(name: string, every: number): Promise<void>;
@@ -66,6 +69,7 @@ export declare class Client {
     flushOnHide(sendBeacon: (url: string, data: Blob) => boolean): void;
     private body;
     private age;
+    /** Sends what is buffered, and stops. */
     close(): void;
     private add;
     private countVisit;
